@@ -1,0 +1,979 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import type {
+  Business,
+  CatalogItem,
+  Customer,
+  Expense,
+  InventoryMovement,
+  PaymentEntry,
+  Quotation,
+  Shift,
+  StaffMember,
+  Supplier,
+  Transaction,
+  UserProfile,
+} from '../types/models';
+import { calcMovingAverageHpp, roundQty } from './calculator';
+import { makeId } from './crypto';
+import { db, handleFirestoreError, OperationType } from './firebase';
+import type { SampleSeedTemplate } from './sampleData';
+
+function clean<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      if (Array.isArray(v)) {
+        out[k] = v.map((item) =>
+          item && typeof item === 'object' && !('toDate' in item)
+            ? clean(item as Record<string, unknown>)
+            : item
+        );
+      } else if (
+        v !== null &&
+        typeof v === 'object' &&
+        !(v instanceof Date) &&
+        !('toDate' in v) &&
+        !('_methodName' in v)
+      ) {
+        out[k] = clean(v as Record<string, unknown>);
+      } else {
+        out[k] = v;
+      }
+    }
+  }
+  return out;
+}
+
+export async function ensureUserProfile(user: {
+  uid: string;
+  displayName: string | null;
+  email: string | null;
+  photoURL: string | null;
+}): Promise<UserProfile | null> {
+  const path = `users/${user.uid}`;
+  try {
+    const ref = doc(db, 'users', user.uid);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      return snap.data() as UserProfile;
+    }
+    const profile = clean({
+      uid: user.uid,
+      displayName: (user.displayName || user.email?.split('@')[0] || 'Pemilik Usaha').slice(0, 120),
+      email: user.email || '',
+      photoURL: user.photoURL || '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(ref, profile);
+    return {
+      uid: user.uid,
+      displayName: String(profile.displayName),
+      email: String(profile.email || ''),
+      photoURL: String(profile.photoURL || ''),
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function setUserActiveBusiness(uid: string, businessId: string): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      activeBusinessId: businessId,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function fetchBusinesses(uid: string): Promise<Business[]> {
+  const path = 'businesses';
+  try {
+    const q = query(collection(db, path), where('ownerId', '==', uid), limit(30));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Business, 'id'>) }));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function createBusiness(
+  uid: string,
+  payload: Omit<Business, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>
+): Promise<Business> {
+  const id = makeId('biz');
+  const path = `businesses/${id}`;
+  try {
+    const data = clean({
+      ...payload,
+      ownerId: uid,
+      nextSequence: payload.nextSequence ?? 1,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(doc(db, 'businesses', id), data);
+    return { id, ...(payload as Omit<Business, 'id'>), ownerId: uid, nextSequence: payload.nextSequence ?? 1 };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateBusiness(
+  businessId: string,
+  patch: Partial<Omit<Business, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>>
+): Promise<void> {
+  const path = `businesses/${businessId}`;
+  try {
+    const data = clean({
+      ...patch,
+      updatedAt: serverTimestamp(),
+    });
+    await updateDoc(doc(db, 'businesses', businessId), data);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteBusiness(businessId: string): Promise<void> {
+  const path = `businesses/${businessId}`;
+  try {
+    await deleteDoc(doc(db, 'businesses', businessId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function seedSampleBusiness(uid: string, tpl: SampleSeedTemplate): Promise<Business> {
+  const biz = await createBusiness(uid, tpl.business);
+  const batch = writeBatch(db);
+  for (const item of tpl.items) {
+    const itemId = makeId('itm');
+    batch.set(
+      doc(db, 'businesses', biz.id, 'items', itemId),
+      clean({
+        ...item,
+        businessId: biz.id,
+        ownerId: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  }
+  for (const c of tpl.customers) {
+    const cId = makeId('cst');
+    batch.set(
+      doc(db, 'businesses', biz.id, 'customers', cId),
+      clean({
+        ...c,
+        businessId: biz.id,
+        ownerId: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  }
+  for (const s of tpl.suppliers) {
+    const sId = makeId('sup');
+    batch.set(
+      doc(db, 'businesses', biz.id, 'suppliers', sId),
+      clean({
+        ...s,
+        businessId: biz.id,
+        ownerId: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  }
+  const ownerStaffId = makeId('stf');
+  batch.set(
+    doc(db, 'businesses', biz.id, 'staff', ownerStaffId),
+    clean({
+      businessId: biz.id,
+      ownerId: uid,
+      name: 'Pemilik Utama',
+      role: 'owner',
+      maxDiscountPercent: 100,
+      canViewHpp: true,
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `businesses/${biz.id}`);
+  }
+  return biz;
+}
+
+export interface BusinessBundle {
+  items: CatalogItem[];
+  customers: Customer[];
+  suppliers: Supplier[];
+  quotations: Quotation[];
+  transactions: Transaction[];
+  movements: InventoryMovement[];
+  expenses: Expense[];
+  shifts: Shift[];
+  staff: StaffMember[];
+}
+
+export async function fetchBusinessBundle(uid: string, businessId: string): Promise<BusinessBundle> {
+  const base = `businesses/${businessId}`;
+  const loadCol = async <T extends { id: string }>(
+    sub: string,
+    maxDocs: number,
+    orderField?: string
+  ): Promise<T[]> => {
+    const path = `${base}/${sub}`;
+    try {
+      const constraints = orderField
+        ? [where('ownerId', '==', uid), orderBy(orderField, 'desc'), limit(maxDocs)]
+        : [where('ownerId', '==', uid), limit(maxDocs)];
+      const snap = await getDocs(query(collection(db, base, sub), ...constraints));
+      return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T);
+    } catch (err) {
+      // Fallback if composite index isn't ready yet: query without orderBy and sort client-side
+      if (orderField) {
+        try {
+          const snap = await getDocs(
+            query(collection(db, base, sub), where('ownerId', '==', uid), limit(maxDocs))
+          );
+          return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) }) as T);
+        } catch (fallbackErr) {
+          handleFirestoreError(fallbackErr, OperationType.LIST, path);
+        }
+      }
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  };
+
+  const [items, customers, suppliers, quotations, transactions, movements, expenses, shifts, staff] =
+    await Promise.all([
+      loadCol<CatalogItem>('items', 200),
+      loadCol<Customer>('customers', 150),
+      loadCol<Supplier>('suppliers', 100),
+      loadCol<Quotation>('quotations', 100),
+      loadCol<Transaction>('transactions', 150),
+      loadCol<InventoryMovement>('inventoryMovements', 120),
+      loadCol<Expense>('expenses', 120),
+      loadCol<Shift>('shifts', 60),
+      loadCol<StaffMember>('staff', 50),
+    ]);
+
+  const toMillis = (v: unknown): number => {
+    if (!v) return 0;
+    if (typeof v === 'object' && v !== null && 'toMillis' in v && typeof (v as { toMillis: () => number }).toMillis === 'function') {
+      return (v as { toMillis: () => number }).toMillis();
+    }
+    if (typeof v === 'string' || typeof v === 'number') {
+      const t = new Date(v).getTime();
+      return Number.isNaN(t) ? 0 : t;
+    }
+    return 0;
+  };
+
+  const byCreatedDesc = <T extends { createdAt?: unknown }>(arr: T[]) =>
+    [...arr].sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+
+  return {
+    items: byCreatedDesc(items),
+    customers: byCreatedDesc(customers),
+    suppliers: byCreatedDesc(suppliers),
+    quotations: byCreatedDesc(quotations),
+    transactions: byCreatedDesc(transactions),
+    movements: byCreatedDesc(movements),
+    expenses: byCreatedDesc(expenses),
+    shifts: byCreatedDesc(shifts),
+    staff: byCreatedDesc(staff),
+  };
+}
+
+// ---- Catalog Items ----
+export async function saveCatalogItem(
+  uid: string,
+  businessId: string,
+  item: Omit<CatalogItem, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>,
+  existingId?: string
+): Promise<string> {
+  const id = existingId || makeId('itm');
+  const path = `businesses/${businessId}/items/${id}`;
+  try {
+    if (existingId) {
+      await updateDoc(
+        doc(db, 'businesses', businessId, 'items', id),
+        clean({ ...item, updatedAt: serverTimestamp() })
+      );
+    } else {
+      await setDoc(
+        doc(db, 'businesses', businessId, 'items', id),
+        clean({
+          ...item,
+          businessId,
+          ownerId: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function deleteCatalogItem(businessId: string, itemId: string): Promise<void> {
+  const path = `businesses/${businessId}/items/${itemId}`;
+  try {
+    await deleteDoc(doc(db, 'businesses', businessId, 'items', itemId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+// ---- Customers ----
+export async function saveCustomer(
+  uid: string,
+  businessId: string,
+  payload: Omit<Customer, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>,
+  existingId?: string
+): Promise<string> {
+  const id = existingId || makeId('cst');
+  const path = `businesses/${businessId}/customers/${id}`;
+  try {
+    if (existingId) {
+      await updateDoc(
+        doc(db, 'businesses', businessId, 'customers', id),
+        clean({ ...payload, updatedAt: serverTimestamp() })
+      );
+    } else {
+      await setDoc(
+        doc(db, 'businesses', businessId, 'customers', id),
+        clean({
+          ...payload,
+          businessId,
+          ownerId: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function deleteCustomer(businessId: string, customerId: string): Promise<void> {
+  const path = `businesses/${businessId}/customers/${customerId}`;
+  try {
+    await deleteDoc(doc(db, 'businesses', businessId, 'customers', customerId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+// ---- Suppliers ----
+export async function saveSupplier(
+  uid: string,
+  businessId: string,
+  payload: Omit<Supplier, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>,
+  existingId?: string
+): Promise<string> {
+  const id = existingId || makeId('sup');
+  const path = `businesses/${businessId}/suppliers/${id}`;
+  try {
+    if (existingId) {
+      await updateDoc(
+        doc(db, 'businesses', businessId, 'suppliers', id),
+        clean({ ...payload, updatedAt: serverTimestamp() })
+      );
+    } else {
+      await setDoc(
+        doc(db, 'businesses', businessId, 'suppliers', id),
+        clean({
+          ...payload,
+          businessId,
+          ownerId: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function deleteSupplier(businessId: string, supplierId: string): Promise<void> {
+  const path = `businesses/${businessId}/suppliers/${supplierId}`;
+  try {
+    await deleteDoc(doc(db, 'businesses', businessId, 'suppliers', supplierId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+// ---- Inventory Movements (Restock w/ Moving Average, Opname, Waste) ----
+export async function recordInventoryAdjustment(params: {
+  uid: string;
+  businessId: string;
+  item: CatalogItem;
+  type: 'restock' | 'opname' | 'waste';
+  qtyInput: number; // for restock: positive added; for waste: positive removed; for opname: target actual stock
+  unitCost?: number;
+  supplierId?: string;
+  supplierName?: string;
+  notes?: string;
+  createdBy: string;
+}): Promise<{ newStock: number; newAvgHpp: number }> {
+  const { uid, businessId, item, type, qtyInput, unitCost, supplierId, supplierName, notes, createdBy } = params;
+  const currentStock = Number(item.stock ?? 0);
+  const currentHpp = Number(item.hpp ?? 0);
+
+  let qtyDelta = 0;
+  let newStock = currentStock;
+  let newAvgHpp = currentHpp;
+  let totalCost = 0;
+
+  if (type === 'restock') {
+    const qty = Math.max(0, qtyInput);
+    const cost = Math.max(0, unitCost ?? currentHpp);
+    qtyDelta = qty;
+    newStock = roundQty(currentStock + qty);
+    newAvgHpp = item.manualHpp ? currentHpp : calcMovingAverageHpp(currentStock, currentHpp, qty, cost);
+    totalCost = Math.round(qty * cost);
+  } else if (type === 'waste') {
+    const qty = Math.max(0, qtyInput);
+    qtyDelta = -qty;
+    newStock = Math.max(0, roundQty(currentStock - qty));
+    totalCost = Math.round(qty * currentHpp);
+  } else {
+    // opname: set stock to actual count
+    const actual = Math.max(0, qtyInput);
+    qtyDelta = roundQty(actual - currentStock);
+    newStock = roundQty(actual);
+    totalCost = Math.round(Math.abs(qtyDelta) * currentHpp);
+  }
+
+  const batch = writeBatch(db);
+  const itemRef = doc(db, 'businesses', businessId, 'items', item.id);
+  batch.update(
+    itemRef,
+    clean({
+      stock: newStock,
+      hpp: newAvgHpp,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  const movId = makeId('mov');
+  batch.set(
+    doc(db, 'businesses', businessId, 'inventoryMovements', movId),
+    clean({
+      businessId,
+      ownerId: uid,
+      itemId: item.id,
+      itemName: item.name,
+      type,
+      qtyDelta,
+      unit: item.unit,
+      unitCost: unitCost ?? currentHpp,
+      totalCost,
+      newAvgHpp,
+      newStock,
+      supplierId,
+      supplierName,
+      notes,
+      createdBy,
+      createdAt: serverTimestamp(),
+    })
+  );
+
+  try {
+    await batch.commit();
+    return { newStock, newAvgHpp };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `businesses/${businessId}/inventoryMovements`);
+  }
+}
+
+// ---- Quotations ----
+export async function saveQuotation(
+  uid: string,
+  businessId: string,
+  payload: Omit<Quotation, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>,
+  existingId?: string
+): Promise<string> {
+  const id = existingId || makeId('quo');
+  const path = `businesses/${businessId}/quotations/${id}`;
+  try {
+    if (existingId) {
+      await updateDoc(
+        doc(db, 'businesses', businessId, 'quotations', id),
+        clean({
+          title: payload.title,
+          customerId: payload.customerId,
+          customerName: payload.customerName,
+          customerPhone: payload.customerPhone,
+          channel: payload.channel,
+          lines: payload.lines,
+          charges: payload.charges,
+          settings: payload.settings,
+          summary: payload.summary,
+          notes: payload.notes,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } else {
+      await setDoc(
+        doc(db, 'businesses', businessId, 'quotations', id),
+        clean({
+          ...payload,
+          businessId,
+          ownerId: uid,
+          status: 'draft',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function markQuotationConverted(
+  businessId: string,
+  quotationId: string,
+  transactionId: string
+): Promise<void> {
+  const path = `businesses/${businessId}/quotations/${quotationId}`;
+  try {
+    await updateDoc(doc(db, 'businesses', businessId, 'quotations', quotationId), {
+      status: 'converted',
+      convertedTransactionId: transactionId,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteQuotation(businessId: string, quotationId: string): Promise<void> {
+  const path = `businesses/${businessId}/quotations/${quotationId}`;
+  try {
+    await deleteDoc(doc(db, 'businesses', businessId, 'quotations', quotationId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+// ---- Transactions ----
+export async function createTransactionAtomic(params: {
+  uid: string;
+  business: Business;
+  payload: Omit<Transaction, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>;
+  catalogItems: CatalogItem[];
+  customer?: Customer | null;
+  activeShift?: Shift | null;
+}): Promise<string> {
+  const { uid, business, payload, catalogItems, customer, activeShift } = params;
+  const txId = makeId('trx');
+  const batch = writeBatch(db);
+
+  batch.set(
+    doc(db, 'businesses', business.id, 'transactions', txId),
+    clean({
+      ...payload,
+      businessId: business.id,
+      ownerId: uid,
+      voided: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Increment business document sequence
+  batch.update(doc(db, 'businesses', business.id), {
+    nextSequence: (business.nextSequence ?? 1) + 1,
+    updatedAt: serverTimestamp(),
+  });
+
+  // Deduct stock for direct items and create audit movement
+  const stockDeltas = new Map<string, { item: CatalogItem; qty: number }>();
+  for (const line of payload.lines) {
+    if (!line.itemId || line.isPassThrough) continue;
+    const item = catalogItems.find((i) => i.id === line.itemId);
+    if (!item) continue;
+    if (item.mode === 'direct') {
+      const prev = stockDeltas.get(item.id);
+      stockDeltas.set(item.id, { item, qty: roundQty((prev?.qty ?? 0) + line.effectiveQty) });
+    }
+  }
+  stockDeltas.forEach(({ item, qty }) => {
+    const newStock = Math.max(0, roundQty((item.stock ?? 0) - qty));
+    batch.update(doc(db, 'businesses', business.id, 'items', item.id), {
+      stock: newStock,
+      updatedAt: serverTimestamp(),
+    });
+    const movId = makeId('mov');
+    batch.set(
+      doc(db, 'businesses', business.id, 'inventoryMovements', movId),
+      clean({
+        businessId: business.id,
+        ownerId: uid,
+        itemId: item.id,
+        itemName: item.name,
+        type: 'sale',
+        qtyDelta: -qty,
+        unit: item.unit,
+        unitCost: item.hpp,
+        totalCost: Math.round(qty * item.hpp),
+        newAvgHpp: item.hpp,
+        newStock,
+        referenceDoc: payload.docNumber,
+        createdBy: payload.cashierName || 'Owner',
+        createdAt: serverTimestamp(),
+      })
+    );
+  });
+
+  // Update customer receivable balance if unpaid / partial
+  if (customer && payload.balanceDue > 0) {
+    batch.update(doc(db, 'businesses', business.id, 'customers', customer.id), {
+      receivableBalance: Math.max(0, Math.round((customer.receivableBalance || 0) + payload.balanceDue)),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  // Update active shift cash totals
+  if (activeShift && activeShift.status === 'open') {
+    const cashPaid = payload.payments
+      .filter((p) => p.method.toLowerCase().includes('tunai') || p.method.toLowerCase().includes('cash'))
+      .reduce((s, p) => s + p.amount, 0);
+    const nextCashSales = Math.round((activeShift.cashSales ?? 0) + cashPaid);
+    const nextRounding = Math.round((activeShift.roundingDiff ?? 0) + (payload.summary.roundingDiff ?? 0));
+    const expected = Math.round(
+      activeShift.openingCash + nextCashSales + (activeShift.cashIn ?? 0) - (activeShift.cashOut ?? 0)
+    );
+    batch.update(doc(db, 'businesses', business.id, 'shifts', activeShift.id), {
+      cashSales: nextCashSales,
+      roundingDiff: nextRounding,
+      expectedCash: expected,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+    return txId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `businesses/${business.id}/transactions`);
+  }
+}
+
+export async function updateTransactionOrderStatus(
+  businessId: string,
+  txId: string,
+  patch: { orderStatus?: string; estimatedFinish?: string; tableOrRef?: string; notes?: string }
+): Promise<void> {
+  const path = `businesses/${businessId}/transactions/${txId}`;
+  try {
+    await updateDoc(doc(db, 'businesses', businessId, 'transactions', txId), clean({ ...patch, updatedAt: serverTimestamp() }));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function addTransactionPayment(params: {
+  businessId: string;
+  tx: Transaction;
+  payment: PaymentEntry;
+  customer?: Customer | null;
+}): Promise<void> {
+  const { businessId, tx, payment, customer } = params;
+  const payments = [...tx.payments, payment];
+  const paidTotal = Math.round(payments.reduce((s, p) => s + p.amount, 0));
+  const balanceDue = Math.max(0, Math.round(tx.summary.grandTotal - paidTotal));
+  const paymentStatus = balanceDue <= 0 ? 'paid' : paidTotal > 0 ? 'partial' : 'unpaid';
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'businesses', businessId, 'transactions', tx.id), {
+    payments: payments.map((p) => clean(p as unknown as Record<string, unknown>)),
+    paidTotal,
+    balanceDue,
+    paymentStatus,
+    updatedAt: serverTimestamp(),
+  });
+  if (customer) {
+    batch.update(doc(db, 'businesses', businessId, 'customers', customer.id), {
+      receivableBalance: Math.max(0, Math.round((customer.receivableBalance || 0) - payment.amount)),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `businesses/${businessId}/transactions/${tx.id}`);
+  }
+}
+
+export async function voidTransactionAtomic(params: {
+  uid: string;
+  businessId: string;
+  tx: Transaction;
+  reason: string;
+  voidedBy: string;
+  catalogItems: CatalogItem[];
+  customer?: Customer | null;
+}): Promise<void> {
+  const { uid, businessId, tx, reason, voidedBy, catalogItems, customer } = params;
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'businesses', businessId, 'transactions', tx.id), {
+    voided: true,
+    voidReason: reason.slice(0, 300),
+    voidedBy: voidedBy.slice(0, 120),
+    voidedAt: new Date().toISOString(),
+    orderStatus: 'Dibatalkan',
+    updatedAt: serverTimestamp(),
+  });
+
+  // Restore direct item stock
+  for (const line of tx.lines) {
+    if (!line.itemId || line.isPassThrough) continue;
+    const item = catalogItems.find((i) => i.id === line.itemId);
+    if (!item || item.mode !== 'direct') continue;
+    const restored = roundQty((item.stock ?? 0) + line.effectiveQty);
+    batch.update(doc(db, 'businesses', businessId, 'items', item.id), {
+      stock: restored,
+      updatedAt: serverTimestamp(),
+    });
+    const movId = makeId('mov');
+    batch.set(
+      doc(db, 'businesses', businessId, 'inventoryMovements', movId),
+      clean({
+        businessId,
+        ownerId: uid,
+        itemId: item.id,
+        itemName: item.name,
+        type: 'void_return',
+        qtyDelta: line.effectiveQty,
+        unit: item.unit,
+        unitCost: line.unitHpp,
+        totalCost: Math.round(line.effectiveQty * line.unitHpp),
+        newAvgHpp: item.hpp,
+        newStock: restored,
+        referenceDoc: tx.docNumber,
+        notes: `Void: ${reason}`,
+        createdBy: voidedBy,
+        createdAt: serverTimestamp(),
+      })
+    );
+  }
+
+  // Reverse remaining receivable on customer
+  if (customer && tx.balanceDue > 0) {
+    batch.update(doc(db, 'businesses', businessId, 'customers', customer.id), {
+      receivableBalance: Math.max(0, Math.round((customer.receivableBalance || 0) - tx.balanceDue)),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `businesses/${businessId}/transactions/${tx.id}`);
+  }
+}
+
+// ---- Expenses (OpEx) ----
+export async function saveExpense(
+  uid: string,
+  businessId: string,
+  payload: Omit<Expense, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>,
+  existingId?: string
+): Promise<string> {
+  const id = existingId || makeId('exp');
+  const path = `businesses/${businessId}/expenses/${id}`;
+  try {
+    if (existingId) {
+      await updateDoc(doc(db, 'businesses', businessId, 'expenses', id), clean({ ...payload, updatedAt: serverTimestamp() }));
+    } else {
+      await setDoc(
+        doc(db, 'businesses', businessId, 'expenses', id),
+        clean({
+          ...payload,
+          businessId,
+          ownerId: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function deleteExpense(businessId: string, expenseId: string): Promise<void> {
+  const path = `businesses/${businessId}/expenses/${expenseId}`;
+  try {
+    await deleteDoc(doc(db, 'businesses', businessId, 'expenses', expenseId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+// ---- Shifts ----
+export async function openShift(
+  uid: string,
+  businessId: string,
+  cashierName: string,
+  openingCash: number
+): Promise<string> {
+  const id = makeId('shf');
+  const path = `businesses/${businessId}/shifts/${id}`;
+  try {
+    await setDoc(
+      doc(db, 'businesses', businessId, 'shifts', id),
+      clean({
+        businessId,
+        ownerId: uid,
+        cashierName: cashierName.slice(0, 120),
+        openingCash: Math.max(0, Math.round(openingCash)),
+        cashSales: 0,
+        cashIn: 0,
+        cashOut: 0,
+        roundingDiff: 0,
+        expectedCash: Math.max(0, Math.round(openingCash)),
+        cashLogs: [],
+        status: 'open',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function addShiftCashLog(
+  businessId: string,
+  shift: Shift,
+  type: 'in' | 'out',
+  amount: number,
+  reason: string
+): Promise<void> {
+  const path = `businesses/${businessId}/shifts/${shift.id}`;
+  const cleanAmt = Math.max(0, Math.round(amount));
+  const nextCashIn = Math.round((shift.cashIn ?? 0) + (type === 'in' ? cleanAmt : 0));
+  const nextCashOut = Math.round((shift.cashOut ?? 0) + (type === 'out' ? cleanAmt : 0));
+  const expectedCash = Math.round(shift.openingCash + (shift.cashSales ?? 0) + nextCashIn - nextCashOut);
+  const nextLogs = [
+    ...(shift.cashLogs ?? []).slice(-48),
+    { id: makeId('log'), type, amount: cleanAmt, reason: reason.slice(0, 120), at: new Date().toISOString() },
+  ];
+  try {
+    await updateDoc(doc(db, 'businesses', businessId, 'shifts', shift.id), {
+      cashIn: nextCashIn,
+      cashOut: nextCashOut,
+      expectedCash,
+      cashLogs: nextLogs,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function closeShift(
+  businessId: string,
+  shift: Shift,
+  actualCash: number,
+  notes?: string
+): Promise<void> {
+  const path = `businesses/${businessId}/shifts/${shift.id}`;
+  const expectedCash = Math.round(
+    shift.openingCash + (shift.cashSales ?? 0) + (shift.cashIn ?? 0) - (shift.cashOut ?? 0)
+  );
+  const cleanActual = Math.max(0, Math.round(actualCash));
+  try {
+    await updateDoc(
+      doc(db, 'businesses', businessId, 'shifts', shift.id),
+      clean({
+        status: 'closed',
+        expectedCash,
+        actualCash: cleanActual,
+        difference: cleanActual - expectedCash,
+        closedAt: new Date().toISOString(),
+        notes: notes?.slice(0, 300) || '',
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+// ---- Staff ----
+export async function saveStaffMember(
+  uid: string,
+  businessId: string,
+  payload: Omit<StaffMember, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>,
+  existingId?: string
+): Promise<string> {
+  const id = existingId || makeId('stf');
+  const path = `businesses/${businessId}/staff/${id}`;
+  try {
+    if (existingId) {
+      await updateDoc(doc(db, 'businesses', businessId, 'staff', id), clean({ ...payload, updatedAt: serverTimestamp() }));
+    } else {
+      await setDoc(
+        doc(db, 'businesses', businessId, 'staff', id),
+        clean({
+          ...payload,
+          businessId,
+          ownerId: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function deleteStaffMember(businessId: string, staffId: string): Promise<void> {
+  const path = `businesses/${businessId}/staff/${staffId}`;
+  try {
+    await deleteDoc(doc(db, 'businesses', businessId, 'staff', staffId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}

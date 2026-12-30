@@ -1,0 +1,137 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --color-accent: #0f766e;
+  --color-accent-hover: #0d625c;
+  --color-accent-soft: #e6f4f2;
+  --color-canvas: #eef3f2;
+  --color-ink: #102120;
+  --color-muted: #556b68;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    touch-action: manipulation;
+    background-color: #eef3f2;
+    color: #102120;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    font-family: var(--font-sans);
+    background:
+      radial-gradient(circle at 12% 8%, rgba(20, 184, 166, 0.14), transparent 40%),
+      radial-gradient(circle at 88% 12%, rgba(94, 234, 212, 0.16), transparent 38%),
+      radial-gradient(circle at 50% 96%, rgba(15, 118, 110, 0.08), transparent 45%),
+      #f2f6f5;
+    background-attachment: fixed;
+    color: #102120;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Critical iOS Safari anti-auto-zoom: keep all form controls >= 16px */
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+    font-family: var(--font-sans);
+  }
+
+  button,
+  a,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Liquid Glass utility classes — soft, translucent, high-contrast */
+.glass-surface {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.9) inset,
+    0 10px 30px -16px rgba(15, 45, 43, 0.14),
+    0 2px 6px -2px rgba(15, 45, 43, 0.06);
+}
+
+.glass-bar {
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(24px) saturate(170%);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.95) inset,
+    0 12px 32px -12px rgba(15, 45, 43, 0.18),
+    0 2px 8px -2px rgba(15, 45, 43, 0.06);
+}
+
+.solid-card {
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(16, 33, 32, 0.07);
+  box-shadow: 0 2px 10px -6px rgba(15, 45, 43, 0.1);
+}
+
+/* Safe area helpers */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.px-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* Scrollbar polish */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Compact landscape mobile header/nav adaptation */
+@media (max-height: 500px) and (orientation: landscape) {
+  .compact-landscape-hide {
+    display: none;
+  }
+  .compact-landscape-py {
+    padding-top: 0.35rem;
+    padding-bottom: 0.35rem;
+  }
+}
+
+/* Print layout for Thermal 58mm/80mm & A4 Invoice */
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  .print-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+}

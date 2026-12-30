@@ -1,0 +1,6 @@
+{
+  "name": "Tera",
+  "description": "Aplikasi kasir, perhitungan HPP, manajemen stok, simulasi tagihan, dan invoicing multi-usaha universal untuk barang, jasa, F&B, serta profesional.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

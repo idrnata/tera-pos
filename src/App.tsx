@@ -1,0 +1,1128 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  Briefcase,
+  Calculator,
+  Home,
+  Package,
+  ShoppingCart,
+} from 'lucide-react';
+import { BusinessOnboarding, SignInScreen } from './components/AuthOnboarding';
+import { DocumentModal, type PrintableDocument } from './components/DocumentModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
+import { Toast } from './components/UI';
+import { calcMovingAverageHpp, roundQty } from './lib/calculator';
+import { formatDocNumber, makeId } from './lib/crypto';
+import { auth, googleProvider, testConnection } from './lib/firebase';
+import type { SampleSeedTemplate } from './lib/sampleData';
+import {
+  addShiftCashLog,
+  addTransactionPayment,
+  closeShift,
+  createBusiness,
+  createTransactionAtomic,
+  deleteCatalogItem,
+  deleteCustomer,
+  deleteExpense,
+  deleteQuotation,
+  deleteStaffMember,
+  deleteSupplier,
+  ensureUserProfile,
+  fetchBusinessBundle,
+  fetchBusinesses,
+  markQuotationConverted,
+  openShift,
+  recordInventoryAdjustment,
+  saveCatalogItem,
+  saveCustomer,
+  saveExpense,
+  saveQuotation,
+  saveStaffMember,
+  saveSupplier,
+  seedSampleBusiness,
+  setUserActiveBusiness,
+  updateBusiness,
+  updateTransactionOrderStatus,
+  voidTransactionAtomic,
+  type BusinessBundle,
+} from './lib/store';
+import { buildTesterDataset } from './lib/testerData';
+import {
+  APP_BRAND,
+  type AppTab,
+  type Business,
+  type CatalogItem,
+  type Customer,
+  type Expense,
+  type InventoryMovement,
+  type PaymentEntry,
+  type Quotation,
+  type Shift,
+  type StaffMember,
+  type StaffRole,
+  type Supplier,
+  type Transaction,
+} from './types/models';
+import { BusinessView } from './views/BusinessView';
+import { CatalogView } from './views/CatalogView';
+import { HomeView } from './views/HomeView';
+import { POSView } from './views/POSView';
+import { SimulationView } from './views/SimulationView';
+
+const NAV_ITEMS: { id: AppTab; label: string; icon: typeof Home }[] = [
+  { id: 'home', label: 'Beranda', icon: Home },
+  { id: 'pos', label: 'Kasir', icon: ShoppingCart },
+  { id: 'catalog', label: 'Katalog', icon: Package },
+  { id: 'simulation', label: 'Simulasi', icon: Calculator },
+  { id: 'business', label: 'Bisnis', icon: Briefcase },
+];
+
+const EMPTY_BUNDLE: BusinessBundle = {
+  items: [],
+  customers: [],
+  suppliers: [],
+  quotations: [],
+  transactions: [],
+  movements: [],
+  expenses: [],
+  shifts: [],
+  staff: [],
+};
+
+function MainApp() {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [isTesterMode, setIsTesterMode] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState('');
+
+  const [businesses, setBusinesses] = useState<Business[]>([]);
+  const [testerBundles, setTesterBundles] = useState<Record<string, BusinessBundle>>({});
+  const [activeBusinessId, setActiveBusinessId] = useState<string>('');
+  const [dataLoading, setDataLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const [items, setItems] = useState<CatalogItem[]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [quotations, setQuotations] = useState<Quotation[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [movements, setMovements] = useState<InventoryMovement[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [shifts, setShifts] = useState<Shift[]>([]);
+  const [staff, setStaff] = useState<StaffMember[]>([]);
+
+  const [tab, setTab] = useState<AppTab>('home');
+  const [activeRole, setActiveRole] = useState<StaffRole>('owner');
+  const [previewDoc, setPreviewDoc] = useState<PrintableDocument | null>(null);
+  const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' | 'info' } | null>(null);
+
+  const showToast = useCallback((message: string, tone: 'success' | 'error' | 'info' = 'success') => {
+    setToast({ message, tone });
+    window.setTimeout(() => {
+      setToast((prev) => (prev?.message === message ? null : prev));
+    }, 3200);
+  }, []);
+
+  const applyBundle = useCallback((bundle: BusinessBundle) => {
+    setItems(bundle.items);
+    setCustomers(bundle.customers);
+    setSuppliers(bundle.suppliers);
+    setQuotations(bundle.quotations);
+    setTransactions(bundle.transactions);
+    setMovements(bundle.movements);
+    setExpenses(bundle.expenses);
+    setShifts(bundle.shifts);
+    setStaff(bundle.staff);
+  }, []);
+
+  const updateTesterBundle = useCallback(
+    (bizId: string, updater: (prev: BusinessBundle) => BusinessBundle) => {
+      setTesterBundles((prevMap) => {
+        const current = prevMap[bizId] || EMPTY_BUNDLE;
+        const next = updater(current);
+        if (bizId === activeBusinessId) {
+          applyBundle(next);
+        }
+        return { ...prevMap, [bizId]: next };
+      });
+    },
+    [activeBusinessId, applyBundle]
+  );
+
+  useEffect(() => {
+    testConnection();
+    const unsub = onAuthStateChanged(auth, async (u) => {
+      setUser(u);
+      setAuthReady(true);
+      if (!u) {
+        if (!isTesterMode) {
+          setBusinesses([]);
+          setActiveBusinessId('');
+        }
+        return;
+      }
+      setIsTesterMode(false);
+      setDataLoading(true);
+      try {
+        const profile = await ensureUserProfile(u);
+        const list = await fetchBusinesses(u.uid);
+        setBusinesses(list);
+        if (list.length > 0) {
+          const preferred =
+            profile?.activeBusinessId && list.some((b) => b.id === profile.activeBusinessId)
+              ? profile.activeBusinessId
+              : list[0].id;
+          setActiveBusinessId(preferred);
+        }
+      } catch {
+        showToast('Gagal memuat profil usaha.', 'error');
+      } finally {
+        setDataLoading(false);
+      }
+    });
+    return unsub;
+  }, [showToast, isTesterMode]);
+
+  const reloadBundle = useCallback(
+    async (uid: string, bizId: string) => {
+      if (!uid || !bizId) return;
+      setDataLoading(true);
+      try {
+        const bundle = await fetchBusinessBundle(uid, bizId);
+        applyBundle(bundle);
+      } finally {
+        setDataLoading(false);
+      }
+    },
+    [applyBundle]
+  );
+
+  useEffect(() => {
+    if (!activeBusinessId) return;
+    if (isTesterMode) {
+      applyBundle(testerBundles[activeBusinessId] || EMPTY_BUNDLE);
+      return;
+    }
+    if (!user?.uid) return;
+    reloadBundle(user.uid, activeBusinessId);
+  }, [user?.uid, activeBusinessId, isTesterMode, reloadBundle, applyBundle, testerBundles]);
+
+  const activeBusiness = useMemo(
+    () => businesses.find((b) => b.id === activeBusinessId) || null,
+    [businesses, activeBusinessId]
+  );
+
+  const activeShift = useMemo(
+    () => shifts.find((s) => s.status === 'open') || null,
+    [shifts]
+  );
+
+  const canViewHpp = activeRole === 'owner' || activeRole === 'admin';
+  const maxDiscountPct = activeRole === 'cashier' ? 10 : 100;
+  const effectiveUid = isTesterMode ? 'tester_local_uid' : user?.uid || '';
+  const actorName = isTesterMode ? 'Tester Owner' : user?.displayName || 'Owner';
+
+  const handleEnterTesterMode = () => {
+    const dataset = buildTesterDataset();
+    setIsTesterMode(true);
+    setBusinesses(dataset.businesses);
+    setTesterBundles(dataset.bundles);
+    const firstId = dataset.businesses[0].id;
+    setActiveBusinessId(firstId);
+    applyBundle(dataset.bundles[firstId]);
+    setActiveRole('owner');
+    setTab('home');
+    showToast('Mode Tester aktif — 4 usaha & transaksi uji siap dicoba.');
+  };
+
+  const handleExitSession = async () => {
+    if (isTesterMode) {
+      setIsTesterMode(false);
+      setBusinesses([]);
+      setTesterBundles({});
+      setActiveBusinessId('');
+      applyBundle(EMPTY_BUNDLE);
+      setTab('home');
+      showToast('Keluar dari Mode Tester.', 'info');
+      return;
+    }
+    await signOut(auth);
+  };
+
+  const handleSignIn = async () => {
+    setAuthBusy(true);
+    setAuthError('');
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      setAuthError(
+        err instanceof Error && err.message.includes('popup')
+          ? 'Jendela login dibatalkan atau diblokir browser.'
+          : 'Tidak dapat masuk dengan Google saat ini.'
+      );
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSwitchBusiness = async (bizId: string) => {
+    setActiveBusinessId(bizId);
+    if (!isTesterMode && user) {
+      await setUserActiveBusiness(user.uid, bizId);
+    }
+    showToast('Usaha aktif diperbarui.', 'info');
+  };
+
+  const handleCreateBlankBusiness = async (
+    name: string,
+    category: string,
+    taxEnabled = false,
+    taxLabel = 'PPN',
+    taxRate = 11
+  ) => {
+    if (!effectiveUid) return;
+    setBusy(true);
+    try {
+      const payload = {
+        name,
+        category,
+        timezone: 'Asia/Jakarta' as const,
+        taxEnabled,
+        taxLabel,
+        taxRate,
+        taxMode: 'exclusive' as const,
+        serviceEnabled: false,
+        serviceLabel: 'Biaya Layanan',
+        serviceRate: 0,
+        serviceTaxable: false,
+        pphEnabled: false,
+        pphLabel: 'PPh 23',
+        pphRate: 2,
+        roundingEnabled: false,
+        roundingStep: 100,
+        allowStackDiscount: true,
+        enableOrderStatus: true,
+        enableInvoices: true,
+        enableShifts: true,
+        orderStatuses: ['Masuk', 'Diproses', 'Siap Ambil', 'Selesai'],
+        prefixSale: 'SL',
+        prefixOrder: 'ORD',
+        prefixInvoice: 'INV',
+        prefixQuotation: 'QUO',
+        nextSequence: 1,
+      };
+      if (isTesterMode) {
+        const biz: Business = {
+          id: makeId('biz'),
+          ownerId: effectiveUid,
+          ...payload,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        setBusinesses((prev) => [...prev, biz]);
+        setTesterBundles((prev) => ({ ...prev, [biz.id]: EMPTY_BUNDLE }));
+        setActiveBusinessId(biz.id);
+        setTab('catalog');
+        showToast(`Usaha "${biz.name}" ditambahkan ke Mode Tester.`);
+        return;
+      }
+      const biz = await createBusiness(effectiveUid, payload);
+      setBusinesses((prev) => [...prev, biz]);
+      setActiveBusinessId(biz.id);
+      await setUserActiveBusiness(effectiveUid, biz.id);
+      setTab('catalog');
+      showToast(`Usaha "${biz.name}" berhasil dibuat.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLoadTemplate = async (tpl: SampleSeedTemplate) => {
+    if (!effectiveUid) return;
+    setBusy(true);
+    try {
+      if (isTesterMode) {
+        const now = new Date().toISOString();
+        const biz: Business = { id: makeId('biz'), ownerId: effectiveUid, ...tpl.business, createdAt: now, updatedAt: now };
+        const bundle: BusinessBundle = {
+          items: tpl.items.map((it) => ({ ...it, id: makeId('itm'), businessId: biz.id, ownerId: effectiveUid, createdAt: now, updatedAt: now })),
+          customers: tpl.customers.map((c) => ({ ...c, id: makeId('cst'), businessId: biz.id, ownerId: effectiveUid, createdAt: now, updatedAt: now })),
+          suppliers: tpl.suppliers.map((s) => ({ ...s, id: makeId('sup'), businessId: biz.id, ownerId: effectiveUid, createdAt: now, updatedAt: now })),
+          quotations: [],
+          transactions: [],
+          movements: [],
+          expenses: [],
+          shifts: [],
+          staff: [{ id: makeId('stf'), businessId: biz.id, ownerId: effectiveUid, name: 'Tester Owner', role: 'owner', maxDiscountPercent: 100, canViewHpp: true, active: true, createdAt: now, updatedAt: now }],
+        };
+        setBusinesses((prev) => [...prev, biz]);
+        setTesterBundles((prev) => ({ ...prev, [biz.id]: bundle }));
+        setActiveBusinessId(biz.id);
+        setTab('pos');
+        showToast(`Contoh "${biz.name}" siap dicoba.`);
+        return;
+      }
+      const biz = await seedSampleBusiness(effectiveUid, tpl);
+      setBusinesses((prev) => [...prev, biz]);
+      setActiveBusinessId(biz.id);
+      await setUserActiveBusiness(effectiveUid, biz.id);
+      await reloadBundle(effectiveUid, biz.id);
+      setTab('pos');
+      showToast(`Contoh "${biz.name}" siap dicoba.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const refreshBusinesses = async () => {
+    if (isTesterMode || !user) return;
+    const list = await fetchBusinesses(user.uid);
+    setBusinesses(list);
+  };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-dvh flex items-center justify-center p-6">
+        <div className="text-sm font-medium text-[#556b68]">Memuat {APP_BRAND}...</div>
+      </div>
+    );
+  }
+
+  if (!user && !isTesterMode) {
+    return (
+      <>
+        <OfflineIndicator />
+        <SignInScreen
+          onSignIn={handleSignIn}
+          onEnterTester={handleEnterTesterMode}
+          loading={authBusy}
+          error={authError}
+        />
+      </>
+    );
+  }
+
+  if (businesses.length === 0 && !dataLoading) {
+    return (
+      <>
+        <OfflineIndicator />
+        <BusinessOnboarding
+          onCreateBlank={handleCreateBlankBusiness}
+          onLoadTemplate={handleLoadTemplate}
+          busy={busy}
+        />
+        {toast && <Toast message={toast.message} tone={toast.tone} onClose={() => setToast(null)} />}
+      </>
+    );
+  }
+
+  return (
+    <div className="min-h-dvh flex flex-col lg:flex-row">
+      <OfflineIndicator />
+
+      {/* Desktop / Tablet Landscape Sidebar */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-dvh p-4 no-print">
+        <div className="glass-surface rounded-3xl flex flex-col h-full p-4 justify-between">
+          <div className="space-y-5">
+            <div className="flex items-center gap-2.5 px-2">
+              <img src="/icon.svg" alt={APP_BRAND} className="w-8 h-8 rounded-xl shadow-xs" />
+              <span className="text-lg font-bold tracking-tight text-[#102120]">{APP_BRAND}</span>
+            </div>
+
+            {businesses.length > 1 && (
+              <div className="px-1">
+                <select
+                  value={activeBusinessId}
+                  onChange={(e) => handleSwitchBusiness(e.target.value)}
+                  aria-label="Pilih usaha aktif"
+                  className="w-full min-h-[42px] px-3 rounded-xl bg-white/90 border border-[#102120]/10 text-[#102120] font-medium focus:outline-none focus:border-[#0F766E]"
+                >
+                  {businesses.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <nav className="space-y-1">
+              {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+                const active = tab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setTab(id)}
+                    className={`w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium transition-all ${
+                      active
+                        ? 'bg-[#0F766E] text-white shadow-sm'
+                        : 'text-[#455b58] hover:bg-[#0F766E]/8 hover:text-[#102120]'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+
+          <div className="space-y-3 pt-4 border-t border-[#102120]/8">
+            <PWAInstallButton compact />
+            {activeBusiness && (
+              <div className="px-2">
+                <div className="text-xs font-semibold text-[#102120] truncate">
+                  {isTesterMode ? 'Mode Tester (Lokal)' : activeBusiness.name}
+                </div>
+                <div className="text-[11px] text-[#697f7c] truncate">
+                  Role: {activeRole}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </aside>
+
+      {/* Main content area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Compact Top Bar for Mobile / Tablet Portrait */}
+        <header className="lg:hidden sticky top-0 z-30 px-4 pt-safe no-print">
+          <div className="glass-bar rounded-2xl mt-2 px-3 py-2 compact-landscape-py flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <img src="/icon.svg" alt={APP_BRAND} className="w-7 h-7 rounded-lg shrink-0" />
+              {businesses.length > 1 ? (
+                <select
+                  value={activeBusinessId}
+                  onChange={(e) => handleSwitchBusiness(e.target.value)}
+                  aria-label="Pilih usaha aktif"
+                  className="flex-1 min-w-0 min-h-[36px] px-2 rounded-lg bg-white/80 border border-[#102120]/10 font-semibold text-[#102120] truncate"
+                >
+                  {businesses.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="text-sm font-bold text-[#102120] truncate">
+                  {activeBusiness?.name || APP_BRAND}
+                </span>
+              )}
+            </div>
+            <PWAInstallButton compact />
+          </div>
+        </header>
+
+        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 pb-28 lg:pb-8 px-safe">
+          {isTesterMode && (
+            <div className="mb-4 px-4 py-2.5 rounded-2xl bg-[#E6F4F2]/85 border border-[#0F766E]/15 flex flex-wrap items-center justify-between gap-2 text-xs text-[#0F766E]">
+              <span>
+                Mode Tester aktif — 4 usaha contoh &amp; transaksi uji tersimpan sementara di browser.
+              </span>
+              <button
+                type="button"
+                onClick={handleExitSession}
+                className="font-semibold underline hover:text-[#0D625C] whitespace-nowrap"
+              >
+                Keluar / Login Google
+              </button>
+            </div>
+          )}
+
+          {!activeBusiness || dataLoading ? (
+            <div className="py-20 text-center text-sm text-[#59706d]">Menyiapkan ruang kerja...</div>
+          ) : tab === 'home' ? (
+            <HomeView
+              business={activeBusiness}
+              items={items}
+              transactions={transactions}
+              quotations={quotations}
+              expenses={expenses}
+              activeShift={activeShift}
+              canViewHpp={canViewHpp}
+              onNavigate={setTab}
+            />
+          ) : tab === 'catalog' ? (
+            <CatalogView
+              items={items}
+              suppliers={suppliers}
+              canViewHpp={canViewHpp}
+              onSaveItem={async (payload, existingId) => {
+                if (isTesterMode) {
+                  const now = new Date().toISOString();
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    items: existingId
+                      ? prev.items.map((x) => (x.id === existingId ? { ...x, ...payload, updatedAt: now } : x))
+                      : [{ ...payload, id: makeId('itm'), businessId: activeBusiness.id, ownerId: effectiveUid, createdAt: now, updatedAt: now }, ...prev.items],
+                  }));
+                  showToast(existingId ? 'Item diperbarui.' : 'Item baru ditambahkan.');
+                  return;
+                }
+                await saveCatalogItem(effectiveUid, activeBusiness.id, payload, existingId);
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast(existingId ? 'Item diperbarui.' : 'Item baru ditambahkan.');
+              }}
+              onDeleteItem={async (id) => {
+                if (isTesterMode) {
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    items: prev.items.filter((x) => x.id !== id),
+                  }));
+                  showToast('Item dihapus.', 'info');
+                  return;
+                }
+                await deleteCatalogItem(activeBusiness.id, id);
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast('Item dihapus.', 'info');
+              }}
+              onAdjustStock={async (params) => {
+                if (isTesterMode) {
+                  const currentStock = Number(params.item.stock ?? 0);
+                  const currentHpp = Number(params.item.hpp ?? 0);
+                  let qtyDelta = 0;
+                  let newStock = currentStock;
+                  let newAvgHpp = currentHpp;
+                  if (params.type === 'restock') {
+                    qtyDelta = Math.max(0, params.qtyInput);
+                    newStock = roundQty(currentStock + qtyDelta);
+                    newAvgHpp = params.item.manualHpp ? currentHpp : calcMovingAverageHpp(currentStock, currentHpp, qtyDelta, params.unitCost ?? currentHpp);
+                  } else if (params.type === 'waste') {
+                    qtyDelta = -Math.max(0, params.qtyInput);
+                    newStock = Math.max(0, roundQty(currentStock + qtyDelta));
+                  } else {
+                    newStock = Math.max(0, roundQty(params.qtyInput));
+                    qtyDelta = roundQty(newStock - currentStock);
+                  }
+                  const now = new Date().toISOString();
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    items: prev.items.map((x) => (x.id === params.item.id ? { ...x, stock: newStock, hpp: newAvgHpp, updatedAt: now } : x)),
+                    movements: [
+                      {
+                        id: makeId('mov'),
+                        businessId: activeBusiness.id,
+                        ownerId: effectiveUid,
+                        itemId: params.item.id,
+                        itemName: params.item.name,
+                        type: params.type,
+                        qtyDelta,
+                        unit: params.item.unit,
+                        unitCost: params.unitCost ?? currentHpp,
+                        totalCost: Math.round(Math.abs(qtyDelta) * (params.unitCost ?? currentHpp)),
+                        newAvgHpp,
+                        newStock,
+                        supplierName: params.supplierName,
+                        notes: params.notes,
+                        createdBy: actorName,
+                        createdAt: now,
+                      },
+                      ...prev.movements,
+                    ],
+                  }));
+                  showToast(`Stok diperbarui (${newStock} ${params.item.unit}).`);
+                  return;
+                }
+                const res = await recordInventoryAdjustment({
+                  uid: effectiveUid,
+                  businessId: activeBusiness.id,
+                  ...params,
+                  createdBy: actorName,
+                });
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast(`Stok diperbarui (${res.newStock} ${params.item.unit}).`);
+              }}
+            />
+          ) : tab === 'simulation' ? (
+            <SimulationView
+              key={activeBusiness.id}
+              business={activeBusiness}
+              items={items}
+              customers={customers}
+              quotations={quotations}
+              canViewHpp={canViewHpp}
+              onSaveQuotation={async (payload, existingId) => {
+                if (isTesterMode) {
+                  const now = new Date().toISOString();
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    quotations: existingId
+                      ? prev.quotations.map((q) => (q.id === existingId ? { ...q, ...payload, updatedAt: now } : q))
+                      : [{ ...payload, id: makeId('quo'), businessId: activeBusiness.id, ownerId: effectiveUid, createdAt: now, updatedAt: now }, ...prev.quotations],
+                  }));
+                  showToast('Draft simulasi disimpan.');
+                  return;
+                }
+                await saveQuotation(effectiveUid, activeBusiness.id, payload, existingId);
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast('Draft simulasi disimpan.');
+              }}
+              onDeleteQuotation={async (id) => {
+                if (isTesterMode) {
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    quotations: prev.quotations.filter((q) => q.id !== id),
+                  }));
+                  showToast('Draft dihapus.', 'info');
+                  return;
+                }
+                await deleteQuotation(activeBusiness.id, id);
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast('Draft dihapus.', 'info');
+              }}
+              onConvertToTransaction={async (q) => {
+                const docNumber = formatDocNumber(
+                  activeBusiness.prefixInvoice || 'INV',
+                  activeBusiness.nextSequence ?? 1
+                );
+                const txPayload: Omit<Transaction, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'> = {
+                  docNumber,
+                  docType: activeBusiness.enableInvoices ? 'invoice' : 'sale',
+                  channel: q.channel || 'takeaway',
+                  customerId: q.customerId,
+                  customerName: q.customerName || 'Umum',
+                  customerPhone: q.customerPhone,
+                  lines: q.lines,
+                  charges: q.charges || [],
+                  settings: q.settings,
+                  summary: q.summary,
+                  payments: [],
+                  paidTotal: 0,
+                  balanceDue: q.summary.grandTotal,
+                  paymentStatus: 'unpaid',
+                  notes: q.notes,
+                  voided: false,
+                };
+                if (isTesterMode) {
+                  const txId = makeId('trx');
+                  const now = new Date().toISOString();
+                  setBusinesses((prev) =>
+                    prev.map((b) => (b.id === activeBusiness.id ? { ...b, nextSequence: (b.nextSequence ?? 1) + 1 } : b))
+                  );
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    transactions: [{ ...txPayload, id: txId, businessId: activeBusiness.id, ownerId: effectiveUid, createdAt: now, updatedAt: now }, ...prev.transactions],
+                    quotations: prev.quotations.map((x) => (x.id === q.id ? { ...x, status: 'converted', convertedTransactionId: txId, updatedAt: now } : x)),
+                  }));
+                  setTab('pos');
+                  showToast(`Draft dikonversi ke ${docNumber}.`);
+                  return;
+                }
+                const cust = customers.find((c) => c.id === q.customerId) || null;
+                const txId = await createTransactionAtomic({
+                  uid: effectiveUid,
+                  business: activeBusiness,
+                  catalogItems: items,
+                  customer: cust,
+                  activeShift,
+                  payload: txPayload,
+                });
+                await markQuotationConverted(activeBusiness.id, q.id, txId);
+                await refreshBusinesses();
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                setTab('pos');
+                showToast(`Draft dikonversi ke ${docNumber}.`);
+              }}
+              onApplyPriceToItem={async (itemId, newPrice) => {
+                const item = items.find((i) => i.id === itemId);
+                if (!item) return;
+                if (isTesterMode) {
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    items: prev.items.map((x) => (x.id === itemId ? { ...x, price: newPrice } : x)),
+                  }));
+                  showToast(`Harga ${item.name} diperbarui.`);
+                  return;
+                }
+                await saveCatalogItem(
+                  effectiveUid,
+                  activeBusiness.id,
+                  {
+                    name: item.name, category: item.category, mode: item.mode, unit: item.unit,
+                    allowDecimal: item.allowDecimal, minOrder: item.minOrder, buyUnit: item.buyUnit,
+                    buyToBaseFactor: item.buyToBaseFactor, barcode: item.barcode, price: newPrice,
+                    hpp: item.hpp, manualHpp: item.manualHpp, stock: item.stock, minStock: item.minStock,
+                    yieldPercent: item.yieldPercent, directCost: item.directCost, taxable: item.taxable,
+                    discountable: item.discountable, pphApplicable: item.pphApplicable, isPassThrough: item.isPassThrough,
+                    active: item.active, variants: item.variants, priceTiers: item.priceTiers,
+                    channelPrices: item.channelPrices, recipe: item.recipe,
+                  },
+                  item.id
+                );
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast(`Harga ${item.name} diperbarui.`);
+              }}
+              onPreviewDoc={setPreviewDoc}
+            />
+          ) : tab === 'pos' ? (
+            <POSView
+              key={activeBusiness.id}
+              business={activeBusiness}
+              items={items}
+              customers={customers}
+              transactions={transactions}
+              activeShift={activeShift}
+              activeRole={activeRole}
+              maxDiscountPct={maxDiscountPct}
+              onCreateTransaction={async ({ payload, customer }) => {
+                if (isTesterMode) {
+                  const id = makeId('trx');
+                  const now = new Date().toISOString();
+                  setBusinesses((prev) =>
+                    prev.map((b) => (b.id === activeBusiness.id ? { ...b, nextSequence: (b.nextSequence ?? 1) + 1 } : b))
+                  );
+                  updateTesterBundle(activeBusiness.id, (prev) => {
+                    const nextItems = prev.items.map((it) => {
+                      if (it.mode !== 'direct') return it;
+                      const used = payload.lines
+                        .filter((l) => l.itemId === it.id && !l.isPassThrough)
+                        .reduce((s, l) => s + l.effectiveQty, 0);
+                      return used > 0 ? { ...it, stock: Math.max(0, roundQty((it.stock ?? 0) - used)) } : it;
+                    });
+                    const nextCustomers = customer && payload.balanceDue > 0
+                      ? prev.customers.map((c) => (c.id === customer.id ? { ...c, receivableBalance: Math.round((c.receivableBalance || 0) + payload.balanceDue) } : c))
+                      : prev.customers;
+                    const cashPaid = payload.payments
+                      .filter((p) => p.method.toLowerCase().includes('tunai') || p.method.toLowerCase().includes('cash'))
+                      .reduce((s, p) => s + p.amount, 0);
+                    const nextShifts = prev.shifts.map((s) => {
+                      if (s.status !== 'open') return s;
+                      const nextCashSales = Math.round((s.cashSales ?? 0) + cashPaid);
+                      const nextRounding = Math.round((s.roundingDiff ?? 0) + (payload.summary.roundingDiff ?? 0));
+                      return {
+                        ...s,
+                        cashSales: nextCashSales,
+                        roundingDiff: nextRounding,
+                        expectedCash: Math.round(s.openingCash + nextCashSales + (s.cashIn ?? 0) - (s.cashOut ?? 0)),
+                      };
+                    });
+                    return {
+                      ...prev,
+                      items: nextItems,
+                      customers: nextCustomers,
+                      shifts: nextShifts,
+                      transactions: [{ ...payload, id, businessId: activeBusiness.id, ownerId: effectiveUid, createdAt: now, updatedAt: now }, ...prev.transactions],
+                    };
+                  });
+                  showToast(`Transaksi ${payload.docNumber} tersimpan.`);
+                  return id;
+                }
+                const id = await createTransactionAtomic({
+                  uid: effectiveUid,
+                  business: activeBusiness,
+                  payload,
+                  catalogItems: items,
+                  customer,
+                  activeShift,
+                });
+                await refreshBusinesses();
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast(`Transaksi ${payload.docNumber} tersimpan.`);
+                return id;
+              }}
+              onUpdateOrderStatus={async (txId, orderStatus) => {
+                if (isTesterMode) {
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    transactions: prev.transactions.map((t) => (t.id === txId ? { ...t, orderStatus } : t)),
+                  }));
+                  showToast(`Status order: ${orderStatus}.`);
+                  return;
+                }
+                await updateTransactionOrderStatus(activeBusiness.id, txId, { orderStatus });
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast(`Status order: ${orderStatus}.`);
+              }}
+              onAddPayment={async (tx, payment: PaymentEntry, customer) => {
+                if (isTesterMode) {
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    transactions: prev.transactions.map((t) => {
+                      if (t.id !== tx.id) return t;
+                      const payments = [...t.payments, payment];
+                      const paidTotal = Math.round(payments.reduce((s, p) => s + p.amount, 0));
+                      const balanceDue = Math.max(0, Math.round(t.summary.grandTotal - paidTotal));
+                      return { ...t, payments, paidTotal, balanceDue, paymentStatus: balanceDue <= 0 ? 'paid' : 'partial' };
+                    }),
+                    customers: customer
+                      ? prev.customers.map((c) => (c.id === customer.id ? { ...c, receivableBalance: Math.max(0, c.receivableBalance - payment.amount) } : c))
+                      : prev.customers,
+                  }));
+                  showToast('Pembayaran berhasil dicatat.');
+                  return;
+                }
+                await addTransactionPayment({ businessId: activeBusiness.id, tx, payment, customer });
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast('Pembayaran berhasil dicatat.');
+              }}
+              onVoidTransaction={async (tx, reason, customer) => {
+                if (isTesterMode) {
+                  const now = new Date().toISOString();
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    transactions: prev.transactions.map((t) =>
+                      t.id === tx.id ? { ...t, voided: true, voidReason: reason, voidedBy: actorName, voidedAt: now, orderStatus: 'Dibatalkan' } : t
+                    ),
+                    items: prev.items.map((it) => {
+                      if (it.mode !== 'direct') return it;
+                      const ret = tx.lines.filter((l) => l.itemId === it.id && !l.isPassThrough).reduce((s, l) => s + l.effectiveQty, 0);
+                      return ret > 0 ? { ...it, stock: roundQty((it.stock ?? 0) + ret) } : it;
+                    }),
+                    customers: customer && tx.balanceDue > 0
+                      ? prev.customers.map((c) => (c.id === customer.id ? { ...c, receivableBalance: Math.max(0, c.receivableBalance - tx.balanceDue) } : c))
+                      : prev.customers,
+                  }));
+                  showToast('Transaksi di-void & stok dikembalikan.', 'info');
+                  return;
+                }
+                await voidTransactionAtomic({
+                  uid: effectiveUid,
+                  businessId: activeBusiness.id,
+                  tx,
+                  reason,
+                  voidedBy: actorName,
+                  catalogItems: items,
+                  customer,
+                });
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast('Transaksi di-void & stok dikembalikan.', 'info');
+              }}
+              onOpenShift={async (openingCash) => {
+                if (isTesterMode) {
+                  const now = new Date().toISOString();
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    shifts: [
+                      {
+                        id: makeId('shf'), businessId: activeBusiness.id, ownerId: effectiveUid, cashierName: actorName,
+                        openingCash, cashSales: 0, cashIn: 0, cashOut: 0, roundingDiff: 0, expectedCash: openingCash, cashLogs: [],
+                        status: 'open', createdAt: now, updatedAt: now,
+                      },
+                      ...prev.shifts,
+                    ],
+                  }));
+                  showToast('Shift kasir dibuka.');
+                  return;
+                }
+                await openShift(effectiveUid, activeBusiness.id, actorName, openingCash);
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast('Shift kasir dibuka.');
+              }}
+              onAddCashLog={async (shift, type, amount, reason) => {
+                if (isTesterMode) {
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    shifts: prev.shifts.map((s) => {
+                      if (s.id !== shift.id) return s;
+                      const cashIn = (s.cashIn ?? 0) + (type === 'in' ? amount : 0);
+                      const cashOut = (s.cashOut ?? 0) + (type === 'out' ? amount : 0);
+                      return {
+                        ...s,
+                        cashIn,
+                        cashOut,
+                        expectedCash: s.openingCash + (s.cashSales ?? 0) + cashIn - cashOut,
+                        cashLogs: [...(s.cashLogs ?? []), { id: makeId('log'), type, amount, reason, at: new Date().toISOString() }],
+                      };
+                    }),
+                  }));
+                  showToast('Arus kas dicatat.');
+                  return;
+                }
+                await addShiftCashLog(activeBusiness.id, shift, type, amount, reason);
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast('Arus kas dicatat.');
+              }}
+              onCloseShift={async (shift, actualCash, notes) => {
+                if (isTesterMode) {
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    shifts: prev.shifts.map((s) =>
+                      s.id === shift.id
+                        ? { ...s, status: 'closed', actualCash, difference: actualCash - (s.expectedCash ?? s.openingCash), closedAt: new Date().toISOString(), notes }
+                        : s
+                    ),
+                  }));
+                  showToast('Shift kasir ditutup.', 'info');
+                  return;
+                }
+                await closeShift(activeBusiness.id, shift, actualCash, notes);
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast('Shift kasir ditutup.', 'info');
+              }}
+              onPreviewDoc={setPreviewDoc}
+              onToast={showToast}
+            />
+          ) : (
+            <BusinessView
+              key={activeBusiness.id}
+              business={activeBusiness}
+              businesses={businesses}
+              items={items}
+              customers={customers}
+              suppliers={suppliers}
+              transactions={transactions}
+              movements={movements}
+              expenses={expenses}
+              shifts={shifts}
+              staff={staff}
+              activeRole={activeRole}
+              canViewHpp={canViewHpp}
+              onChangeActiveRole={setActiveRole}
+              onSwitchBusiness={handleSwitchBusiness}
+              onCreateBusiness={(name, category) => handleCreateBlankBusiness(name, category)}
+              onLoadTemplate={handleLoadTemplate}
+              onUpdateBusiness={async (patch) => {
+                if (isTesterMode) {
+                  setBusinesses((prev) => prev.map((b) => (b.id === activeBusiness.id ? { ...b, ...patch } : b)));
+                  showToast('Pengaturan usaha disimpan.');
+                  return;
+                }
+                await updateBusiness(activeBusiness.id, patch);
+                await refreshBusinesses();
+                showToast('Pengaturan usaha disimpan.');
+              }}
+              onSaveCustomer={async (payload) => {
+                if (isTesterMode) {
+                  const now = new Date().toISOString();
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    customers: [{ ...payload, id: makeId('cst'), businessId: activeBusiness.id, ownerId: effectiveUid, createdAt: now, updatedAt: now }, ...prev.customers],
+                  }));
+                  showToast('Pelanggan disimpan.');
+                  return;
+                }
+                await saveCustomer(effectiveUid, activeBusiness.id, payload);
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast('Pelanggan disimpan.');
+              }}
+              onDeleteCustomer={async (id) => {
+                if (isTesterMode) {
+                  updateTesterBundle(activeBusiness.id, (prev) => ({ ...prev, customers: prev.customers.filter((c) => c.id !== id) }));
+                  return;
+                }
+                await deleteCustomer(activeBusiness.id, id);
+                await reloadBundle(effectiveUid, activeBusiness.id);
+              }}
+              onSaveSupplier={async (payload) => {
+                if (isTesterMode) {
+                  const now = new Date().toISOString();
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    suppliers: [{ ...payload, id: makeId('sup'), businessId: activeBusiness.id, ownerId: effectiveUid, createdAt: now, updatedAt: now }, ...prev.suppliers],
+                  }));
+                  showToast('Supplier disimpan.');
+                  return;
+                }
+                await saveSupplier(effectiveUid, activeBusiness.id, payload);
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast('Supplier disimpan.');
+              }}
+              onDeleteSupplier={async (id) => {
+                if (isTesterMode) {
+                  updateTesterBundle(activeBusiness.id, (prev) => ({ ...prev, suppliers: prev.suppliers.filter((s) => s.id !== id) }));
+                  return;
+                }
+                await deleteSupplier(activeBusiness.id, id);
+                await reloadBundle(effectiveUid, activeBusiness.id);
+              }}
+              onSaveExpense={async (payload) => {
+                if (isTesterMode) {
+                  const now = new Date().toISOString();
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    expenses: [{ ...payload, id: makeId('exp'), businessId: activeBusiness.id, ownerId: effectiveUid, createdAt: now, updatedAt: now }, ...prev.expenses],
+                  }));
+                  showToast('Pengeluaran dicatat.');
+                  return;
+                }
+                await saveExpense(effectiveUid, activeBusiness.id, payload);
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast('Pengeluaran dicatat.');
+              }}
+              onDeleteExpense={async (id) => {
+                if (isTesterMode) {
+                  updateTesterBundle(activeBusiness.id, (prev) => ({ ...prev, expenses: prev.expenses.filter((e) => e.id !== id) }));
+                  return;
+                }
+                await deleteExpense(activeBusiness.id, id);
+                await reloadBundle(effectiveUid, activeBusiness.id);
+              }}
+              onSaveStaff={async (payload) => {
+                if (isTesterMode) {
+                  const now = new Date().toISOString();
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    staff: [{ ...payload, id: makeId('stf'), businessId: activeBusiness.id, ownerId: effectiveUid, createdAt: now, updatedAt: now }, ...prev.staff],
+                  }));
+                  showToast('Anggota tim ditambahkan.');
+                  return;
+                }
+                await saveStaffMember(effectiveUid, activeBusiness.id, payload);
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast('Anggota tim ditambahkan.');
+              }}
+              onDeleteStaff={async (id) => {
+                if (isTesterMode) {
+                  updateTesterBundle(activeBusiness.id, (prev) => ({ ...prev, staff: prev.staff.filter((s) => s.id !== id) }));
+                  return;
+                }
+                await deleteStaffMember(activeBusiness.id, id);
+                await reloadBundle(effectiveUid, activeBusiness.id);
+              }}
+              onSignOut={handleExitSession}
+              onToast={showToast}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Mobile / Tablet Portrait Floating Liquid Glass Bottom Tab Bar */}
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 px-3 pb-safe pointer-events-none no-print">
+        <div className="glass-bar rounded-2xl mb-2 grid grid-cols-5 items-center h-16 pointer-events-auto">
+          {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+            const active = tab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
+                  active ? 'text-[#0F766E]' : 'text-[#617774]'
+                }`}
+              >
+                <Icon className="w-5 h-5" strokeWidth={active ? 2.2 : 1.75} />
+                <span className={`text-[10px] tracking-tight ${active ? 'font-semibold' : 'font-medium'}`}>
+                  {label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Printable Document / WhatsApp Summary Modal */}
+      {activeBusiness && (
+        <DocumentModal
+          open={!!previewDoc}
+          onClose={() => setPreviewDoc(null)}
+          business={activeBusiness}
+          docData={previewDoc}
+          onCopied={(msg) => showToast(msg)}
+        />
+      )}
+
+      {toast && <Toast message={toast.message} tone={toast.tone} onClose={() => setToast(null)} />}
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <MainApp />
+    </ErrorBoundary>
+  );
+}

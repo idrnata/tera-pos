@@ -1,0 +1,335 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile isolated per authenticated UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 200 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "activeBusinessId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "Business": {
+      "title": "Business",
+      "description": "Isolated business profile containing branding, tax/service/PPh/rounding settings, prefixes, and feature toggles.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 300 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "npwp": { "type": "string", "maxLength": 40 },
+        "bankInfo": { "type": "string", "maxLength": 200 },
+        "receiptFooter": { "type": "string", "maxLength": 240 },
+        "timezone": { "type": "string", "enum": ["Asia/Jakarta", "Asia/Makassar", "Asia/Jayapura"] },
+        "taxEnabled": { "type": "boolean" },
+        "taxLabel": { "type": "string", "maxLength": 30 },
+        "taxRate": { "type": "number" },
+        "taxMode": { "type": "string", "enum": ["exclusive", "inclusive"] },
+        "serviceEnabled": { "type": "boolean" },
+        "serviceLabel": { "type": "string", "maxLength": 40 },
+        "serviceRate": { "type": "number" },
+        "serviceTaxable": { "type": "boolean" },
+        "pphEnabled": { "type": "boolean" },
+        "pphLabel": { "type": "string", "maxLength": 30 },
+        "pphRate": { "type": "number" },
+        "roundingEnabled": { "type": "boolean" },
+        "roundingStep": { "type": "number" },
+        "allowStackDiscount": { "type": "boolean" },
+        "enableOrderStatus": { "type": "boolean" },
+        "enableInvoices": { "type": "boolean" },
+        "enableShifts": { "type": "boolean" },
+        "orderStatuses": { "type": "array" },
+        "prefixSale": { "type": "string", "maxLength": 24 },
+        "prefixOrder": { "type": "string", "maxLength": 24 },
+        "prefixInvoice": { "type": "string", "maxLength": 24 },
+        "prefixQuotation": { "type": "string", "maxLength": 24 },
+        "nextSequence": { "type": "number" },
+        "managerPinHash": { "type": "string", "maxLength": 128 },
+        "qrisStaticPayload": { "type": "string", "maxLength": 1024 },
+        "qrisMerchantName": { "type": "string", "maxLength": 120 },
+        "qrisMerchantCity": { "type": "string", "maxLength": 80 },
+        "qrisFeeEnabled": { "type": "boolean" },
+        "qrisFeeType": { "type": "string", "enum": ["fixed", "percentage"] },
+        "qrisFeeValue": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "taxEnabled", "taxLabel", "taxRate", "taxMode", "createdAt", "updatedAt"]
+    },
+    "CatalogItem": {
+      "title": "CatalogItem",
+      "description": "Universal item supporting direct goods, recipe/component products, and pure services.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "maxLength": 60 },
+        "mode": { "type": "string", "enum": ["direct", "recipe", "service"] },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "allowDecimal": { "type": "boolean" },
+        "minOrder": { "type": "number" },
+        "buyUnit": { "type": "string", "maxLength": 24 },
+        "buyToBaseFactor": { "type": "number" },
+        "barcode": { "type": "string", "maxLength": 64 },
+        "price": { "type": "number" },
+        "hpp": { "type": "number" },
+        "manualHpp": { "type": "boolean" },
+        "stock": { "type": "number" },
+        "minStock": { "type": "number" },
+        "yieldPercent": { "type": "number" },
+        "directCost": { "type": "number" },
+        "taxable": { "type": "boolean" },
+        "discountable": { "type": "boolean" },
+        "pphApplicable": { "type": "boolean" },
+        "isPassThrough": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "variants": { "type": "array" },
+        "priceTiers": { "type": "array" },
+        "channelPrices": { "type": "object" },
+        "recipe": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "name", "mode", "unit", "price", "hpp", "active", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Customer or client profile for receivables, invoicing, and member pricing.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 300 },
+        "taxId": { "type": "string", "maxLength": 40 },
+        "tier": { "type": "string", "enum": ["retail", "member", "wholesale"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "receivableBalance": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "name", "tier", "receivableBalance", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Supplier profile for restock and Moving Average HPP tracking.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 300 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "name", "createdAt", "updatedAt"]
+    },
+    "Quotation": {
+      "title": "Quotation",
+      "description": "Draft simulation or quotation with client breakdown and internal HPP snapshot.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "docNumber": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 140 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "channel": { "type": "string", "enum": ["dine_in", "takeaway", "online"] },
+        "lines": { "type": "array" },
+        "charges": { "type": "array" },
+        "settings": { "type": "object" },
+        "summary": { "type": "object" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["draft", "converted"] },
+        "convertedTransactionId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "docNumber", "lines", "summary", "status", "createdAt", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Completed POS sale, status order, or staged invoice with snapshot HPP and payments.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "docNumber": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "docType": { "type": "string", "enum": ["sale", "order", "invoice"] },
+        "channel": { "type": "string", "enum": ["dine_in", "takeaway", "online"] },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "customerTaxId": { "type": "string", "maxLength": 40 },
+        "tableOrRef": { "type": "string", "maxLength": 80 },
+        "orderStatus": { "type": "string", "maxLength": 60 },
+        "estimatedFinish": { "type": "string", "maxLength": 40 },
+        "dueDate": { "type": "string", "maxLength": 40 },
+        "lines": { "type": "array" },
+        "charges": { "type": "array" },
+        "settings": { "type": "object" },
+        "summary": { "type": "object" },
+        "payments": { "type": "array" },
+        "paidTotal": { "type": "number" },
+        "balanceDue": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["unpaid", "partial", "paid"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "shiftId": { "type": "string", "maxLength": 128 },
+        "cashierName": { "type": "string", "maxLength": 120 },
+        "voided": { "type": "boolean" },
+        "voidReason": { "type": "string", "maxLength": 300 },
+        "voidedBy": { "type": "string", "maxLength": 120 },
+        "voidedAt": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "docNumber", "docType", "lines", "summary", "payments", "paidTotal", "balanceDue", "paymentStatus", "voided", "createdAt", "updatedAt"]
+    },
+    "InventoryMovement": {
+      "title": "InventoryMovement",
+      "description": "Audit log for restock, stock opname, waste, sale deduction, and void restoration.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "itemName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "type": { "type": "string", "enum": ["restock", "opname", "waste", "sale", "void_return"] },
+        "qtyDelta": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 24 },
+        "unitCost": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "newAvgHpp": { "type": "number" },
+        "newStock": { "type": "number" },
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "supplierName": { "type": "string", "maxLength": 120 },
+        "referenceDoc": { "type": "string", "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "itemId", "itemName", "type", "qtyDelta", "newStock", "createdAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Operational expense (OpEx) record for net profit reporting.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "maxLength": 20 },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "title", "category", "amount", "date", "createdAt", "updatedAt"]
+    },
+    "Shift": {
+      "title": "Shift",
+      "description": "Cashier shift log with opening balance, cash movements, closing count, and discrepancy.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cashierName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "openingCash": { "type": "number" },
+        "cashSales": { "type": "number" },
+        "cashIn": { "type": "number" },
+        "cashOut": { "type": "number" },
+        "roundingDiff": { "type": "number" },
+        "expectedCash": { "type": "number" },
+        "actualCash": { "type": "number" },
+        "difference": { "type": "number" },
+        "cashLogs": { "type": "array" },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "closedAt": { "type": "string", "maxLength": 60 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "cashierName", "openingCash", "status", "createdAt", "updatedAt"]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Team member role definition inside a business (owner, admin, cashier, staff, customer).",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["owner", "admin", "cashier", "staff", "customer"] },
+        "maxDiscountPercent": { "type": "number" },
+        "canViewHpp": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "name", "role", "maxDiscountPercent", "canViewHpp", "active", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user private profile."
+    },
+    "/businesses/{businessId}": {
+      "schema": { "$ref": "#/entities/Business" },
+      "description": "Multi-business root configuration isolated per owner."
+    },
+    "/businesses/{businessId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/CatalogItem" },
+      "description": "Universal catalog items (goods, recipes, services)."
+    },
+    "/businesses/{businessId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Customers and clients for invoices and receivables."
+    },
+    "/businesses/{businessId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Suppliers for inventory restock."
+    },
+    "/businesses/{businessId}/quotations/{quotationId}": {
+      "schema": { "$ref": "#/entities/Quotation" },
+      "description": "Draft quotations and tagihan simulations."
+    },
+    "/businesses/{businessId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "POS sales, status orders, and invoices."
+    },
+    "/businesses/{businessId}/inventoryMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/InventoryMovement" },
+      "description": "Stock audit logs and Moving Average HPP history."
+    },
+    "/businesses/{businessId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Operational expenses (OpEx) for net profit calculation."
+    },
+    "/businesses/{businessId}/shifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/Shift" },
+      "description": "Cashier shift logs and cash reconciliation."
+    },
+    "/businesses/{businessId}/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Business staff roster and role permissions."
+    }
+  }
+}

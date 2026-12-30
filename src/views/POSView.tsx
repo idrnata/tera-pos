@@ -1,0 +1,1433 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Ban,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  Minus,
+  PauseCircle,
+  Plus,
+  Printer,
+  QrCode,
+  Search,
+  ShoppingCart,
+  Trash2,
+  Wallet,
+} from 'lucide-react';
+import { QRISModal } from '../components/QRISModal';
+import {
+  calculateBilling,
+  defaultBillingSettingsFromBusiness,
+  formatDateTimeID,
+  formatQty,
+  formatRupiah,
+  resolveEffectiveUnitHpp,
+  resolveEffectiveUnitPrice,
+} from '../lib/calculator';
+import { formatDocNumber, hashPin, makeId } from '../lib/crypto';
+import type {
+  BillingLine,
+  BillingSettings,
+  Business,
+  CatalogItem,
+  Channel,
+  ChargeItem,
+  Customer,
+  DocType,
+  ItemVariant,
+  PaymentEntry,
+  Shift,
+  StaffRole,
+  Transaction,
+} from '../types/models';
+import type { PrintableDocument } from '../components/DocumentModal';
+import {
+  dangerBtnCls,
+  EmptyState,
+  Field,
+  inputCls,
+  Modal,
+  primaryBtnCls,
+  secondaryBtnCls,
+  selectCls,
+  SwitchRow,
+} from '../components/UI';
+
+interface HeldCart {
+  id: string;
+  label: string;
+  lines: BillingLine[];
+  channel: Channel;
+  customerId: string;
+}
+
+const PAYMENT_METHODS = ['Tunai', 'QRIS', 'Transfer Bank', 'Debit/Kredit', 'E-Wallet'];
+
+export const POSView: React.FC<{
+  business: Business;
+  items: CatalogItem[];
+  customers: Customer[];
+  transactions: Transaction[];
+  activeShift: Shift | null;
+  activeRole: StaffRole;
+  maxDiscountPct: number;
+  onCreateTransaction: (params: {
+    payload: Omit<Transaction, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>;
+    customer?: Customer | null;
+  }) => Promise<string>;
+  onUpdateOrderStatus: (txId: string, orderStatus: string) => Promise<void>;
+  onAddPayment: (tx: Transaction, payment: PaymentEntry, customer?: Customer | null) => Promise<void>;
+  onVoidTransaction: (tx: Transaction, reason: string, customer?: Customer | null) => Promise<void>;
+  onOpenShift: (openingCash: number) => Promise<void>;
+  onAddCashLog: (shift: Shift, type: 'in' | 'out', amount: number, reason: string) => Promise<void>;
+  onCloseShift: (shift: Shift, actualCash: number, notes?: string) => Promise<void>;
+  onPreviewDoc: (doc: PrintableDocument) => void;
+  onToast: (msg: string, tone?: 'success' | 'error' | 'info') => void;
+}> = ({
+  business,
+  items,
+  customers,
+  transactions,
+  activeShift,
+  activeRole,
+  maxDiscountPct,
+  onCreateTransaction,
+  onUpdateOrderStatus,
+  onAddPayment,
+  onVoidTransaction,
+  onOpenShift,
+  onAddCashLog,
+  onCloseShift,
+  onPreviewDoc,
+  onToast,
+}) => {
+  const [subTab, setSubTab] = useState<'register' | 'history'>(
+    activeRole === 'staff' ? 'history' : 'register'
+  );
+  const [search, setSearch] = useState('');
+  const [channel, setChannel] = useState<Channel>('takeaway');
+  const [customerId, setCustomerId] = useState('');
+  const [lines, setLines] = useState<BillingLine[]>([]);
+  const [charges, setCharges] = useState<ChargeItem[]>([]);
+  const [settings, setSettings] = useState<BillingSettings>(() =>
+    defaultBillingSettingsFromBusiness(business)
+  );
+  const [heldCarts, setHeldCarts] = useState<HeldCart[]>([]);
+  const [variantModalItem, setVariantModalItem] = useState<CatalogItem | null>(null);
+  const [mobileCartOpen, setMobileCartOpen] = useState(false);
+
+  // Checkout state
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [docType, setDocType] = useState<DocType>('sale');
+  const [tableOrRef, setTableOrRef] = useState('');
+  const [estimatedFinish, setEstimatedFinish] = useState('');
+  const [dueDate, setDueDate] = useState('');
+  const [notes, setNotes] = useState('');
+  const [payments, setPayments] = useState<{ id: string; method: string; amount: string }[]>([
+    { id: makeId('pay'), method: 'Tunai', amount: '' },
+  ]);
+  const [pinInput, setPinInput] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  // History / Order / Void / Shift modals
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'active_order' | 'unpaid' | 'voided'>('all');
+  const [payTx, setPayTx] = useState<Transaction | null>(null);
+  const [payMethod, setPayMethod] = useState('Tunai');
+  const [payAmount, setPayAmount] = useState('');
+  const [voidTx, setVoidTx] = useState<Transaction | null>(null);
+  const [voidReason, setVoidReason] = useState('');
+  const [voidPin, setVoidPin] = useState('');
+  const [shiftModalOpen, setShiftModalOpen] = useState(false);
+  const [openingCash, setOpeningCash] = useState('200000');
+  const [actualCash, setActualCash] = useState('');
+  const [cashLogType, setCashLogType] = useState<'in' | 'out'>('out');
+  const [cashLogAmount, setCashLogAmount] = useState('');
+  const [cashLogReason, setCashLogReason] = useState('');
+  const [qrisTarget, setQrisTarget] = useState<{ amount: number; title: string } | null>(null);
+
+  const selectedCustomer = useMemo(
+    () => customers.find((c) => c.id === customerId) || null,
+    [customers, customerId]
+  );
+
+  const summary = useMemo(
+    () => calculateBilling(lines, charges, settings),
+    [lines, charges, settings]
+  );
+
+  const activeItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return items.filter((it) => {
+      if (!it.active) return false;
+      if (!q) return true;
+      return (
+        it.name.toLowerCase().includes(q) ||
+        (it.barcode || '').toLowerCase().includes(q) ||
+        (it.category || '').toLowerCase().includes(q)
+      );
+    });
+  }, [items, search]);
+
+  const filteredHistory = useMemo(() => {
+    return transactions.filter((tx) => {
+      if (historyFilter === 'voided') return tx.voided;
+      if (historyFilter === 'unpaid') return !tx.voided && tx.balanceDue > 0;
+      if (historyFilter === 'active_order') {
+        return (
+          !tx.voided &&
+          tx.docType === 'order' &&
+          tx.orderStatus &&
+          !['selesai', 'dibatalkan'].includes(tx.orderStatus.toLowerCase())
+        );
+      }
+      return true;
+    });
+  }, [transactions, historyFilter]);
+
+  const pushItemToCart = (item: CatalogItem, variant?: ItemVariant | null) => {
+    const minOrd = item.minOrder ?? 1;
+    const defaultQty = minOrd > 0 ? minOrd : 1;
+    setLines((prev) => {
+      const idx = prev.findIndex(
+        (l) => l.itemId === item.id && (l.variantId || '') === (variant?.id || '')
+      );
+      if (idx >= 0) {
+        const nextQty = Math.round((prev[idx].qty + (item.allowDecimal ? 0.5 : 1)) * 1000) / 1000;
+        const unitPrice = resolveEffectiveUnitPrice(
+          item,
+          nextQty,
+          channel,
+          selectedCustomer?.tier || 'retail',
+          variant
+        );
+        return prev.map((x, i) =>
+          i === idx
+            ? {
+                ...x,
+                qty: nextQty,
+                effectiveQty: x.minOrder > 0 && nextQty < x.minOrder ? x.minOrder : nextQty,
+                unitPrice,
+              }
+            : x
+        );
+      }
+      const unitPrice = resolveEffectiveUnitPrice(
+        item,
+        defaultQty,
+        channel,
+        selectedCustomer?.tier || 'retail',
+        variant
+      );
+      const unitHpp = resolveEffectiveUnitHpp(item, variant);
+      return [
+        ...prev,
+        {
+          id: makeId('ln'),
+          itemId: item.id,
+          name: item.name,
+          mode: item.mode,
+          unit: item.unit,
+          qty: defaultQty,
+          minOrder: minOrd,
+          effectiveQty: defaultQty,
+          variantId: variant?.id,
+          variantName: variant?.name,
+          unitPrice,
+          unitHpp,
+          discountType: 'percent',
+          discountValue: 0,
+          taxable: item.isPassThrough ? false : (item.taxable ?? true),
+          discountable: item.isPassThrough ? false : (item.discountable ?? true),
+          pphApplicable: item.isPassThrough ? false : !!item.pphApplicable,
+          isPassThrough: !!item.isPassThrough,
+        },
+      ];
+    });
+  };
+
+  const handleItemClick = (item: CatalogItem) => {
+    if (item.variants && item.variants.length > 0) {
+      setVariantModalItem(item);
+      return;
+    }
+    pushItemToCart(item, null);
+  };
+
+  const updateLineQty = (id: string, qtyRaw: number) => {
+    const qty = Math.max(0, qtyRaw);
+    setLines((prev) =>
+      prev
+        .map((l) => {
+          if (l.id !== id) return l;
+          if (qty <= 0) return null;
+          const item = items.find((i) => i.id === l.itemId);
+          const variant = item?.variants?.find((v) => v.id === l.variantId) || null;
+          const unitPrice = item
+            ? resolveEffectiveUnitPrice(item, qty, channel, selectedCustomer?.tier || 'retail', variant)
+            : l.unitPrice;
+          return {
+            ...l,
+            qty,
+            effectiveQty: l.minOrder > 0 && qty < l.minOrder ? l.minOrder : qty,
+            unitPrice,
+          };
+        })
+        .filter(Boolean) as BillingLine[]
+    );
+  };
+
+  const handleBarcodeEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    const code = search.trim();
+    if (!code) return;
+    const exact = items.find((i) => i.active && i.barcode === code);
+    if (exact) {
+      e.preventDefault();
+      handleItemClick(exact);
+      setSearch('');
+      onToast(`${exact.name} ditambahkan.`);
+    }
+  };
+
+  const holdCurrentCart = () => {
+    if (lines.length === 0) return;
+    setHeldCarts((prev) => [
+      ...prev,
+      {
+        id: makeId('hld'),
+        label: selectedCustomer?.name || `Antrean ${prev.length + 1}`,
+        lines,
+        channel,
+        customerId,
+      },
+    ]);
+    setLines([]);
+    setCharges([]);
+    setCustomerId('');
+    setMobileCartOpen(false);
+    onToast('Transaksi ditahan sementara.', 'info');
+  };
+
+  const restoreHeldCart = (cart: HeldCart) => {
+    setLines(cart.lines);
+    setChannel(cart.channel);
+    setCustomerId(cart.customerId);
+    setHeldCarts((prev) => prev.filter((c) => c.id !== cart.id));
+  };
+
+  const openCheckout = () => {
+    if (lines.length === 0) return;
+    setPayments([{ id: makeId('pay'), method: 'Tunai', amount: String(summary.grandTotal) }]);
+    setPinInput('');
+    setMobileCartOpen(false);
+    setCheckoutOpen(true);
+  };
+
+  const totalEnteredPay = payments.reduce((s, p) => s + Math.max(0, Number(p.amount) || 0), 0);
+  const changeAmount = Math.max(0, totalEnteredPay - summary.grandTotal);
+  const balanceDuePreview = Math.max(0, summary.grandTotal - totalEnteredPay);
+
+  const checkDiscountExceedsLimit = () => {
+    if (activeRole === 'owner' || activeRole === 'admin') return false;
+    if (settings.notaDiscountType === 'percent' && settings.notaDiscountValue > maxDiscountPct) return true;
+    const gross = summary.revenueGrossSubtotal;
+    if (gross > 0 && (summary.discountTotal / gross) * 100 > maxDiscountPct) return true;
+    return false;
+  };
+
+  const submitCheckout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (lines.length === 0) return;
+    if (balanceDuePreview > 0 && !selectedCustomer && docType !== 'invoice') {
+      onToast('Pilih pelanggan/klien untuk mencatat pembayaran DP / kasbon.', 'error');
+      return;
+    }
+
+    if (checkDiscountExceedsLimit() && business.managerPinHash) {
+      const h = await hashPin(pinInput);
+      if (h !== business.managerPinHash) {
+        onToast(`Diskon melebihi batas kasir (${maxDiscountPct}%). Masukkan PIN otorisasi.`, 'error');
+        return;
+      }
+    }
+
+    setBusy(true);
+    try {
+      const prefix =
+        docType === 'order'
+          ? business.prefixOrder || 'ORD'
+          : docType === 'invoice'
+          ? business.prefixInvoice || 'INV'
+          : business.prefixSale || 'SL';
+      const docNumber = formatDocNumber(prefix, business.nextSequence ?? 1);
+
+      const finalPayments: PaymentEntry[] = payments
+        .map((p) => {
+          const amt = Math.max(0, Number(p.amount) || 0);
+          return { id: p.id, method: p.method, amount: amt, paidAt: new Date().toISOString() };
+        })
+        .filter((p) => p.amount > 0);
+
+      // Cap paidTotal at grandTotal for bookkeeping (change is returned to buyer)
+      const rawPaid = finalPayments.reduce((s, p) => s + p.amount, 0);
+      const effectivePaid = Math.min(summary.grandTotal, rawPaid);
+      const adjustedPayments =
+        rawPaid > summary.grandTotal && finalPayments.length > 0
+          ? finalPayments.map((p, i) =>
+              i === finalPayments.length - 1
+                ? { ...p, amount: Math.max(0, p.amount - (rawPaid - summary.grandTotal)) }
+                : p
+            )
+          : finalPayments;
+
+      const balanceDue = Math.max(0, summary.grandTotal - effectivePaid);
+      const paymentStatus = balanceDue <= 0 ? 'paid' : effectivePaid > 0 ? 'partial' : 'unpaid';
+      const firstStatus = (business.orderStatuses && business.orderStatuses[0]) || 'Masuk';
+
+      const payload: Omit<Transaction, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'> = {
+        docNumber,
+        docType,
+        channel,
+        customerId: selectedCustomer?.id,
+        customerName: selectedCustomer?.name || 'Umum',
+        customerPhone: selectedCustomer?.phone,
+        customerTaxId: selectedCustomer?.taxId,
+        tableOrRef: tableOrRef.trim(),
+        orderStatus: docType === 'order' ? firstStatus : undefined,
+        estimatedFinish: docType === 'order' ? estimatedFinish.trim() : undefined,
+        dueDate: docType === 'invoice' ? dueDate : undefined,
+        lines,
+        charges,
+        settings,
+        summary,
+        payments: adjustedPayments,
+        paidTotal: effectivePaid,
+        balanceDue,
+        paymentStatus,
+        notes: notes.trim(),
+        shiftId: activeShift?.id,
+        cashierName: activeRole === 'owner' ? 'Pemilik' : activeRole,
+        voided: false,
+      };
+
+      await onCreateTransaction({ payload, customer: selectedCustomer });
+      setCheckoutOpen(false);
+      setLines([]);
+      setCharges([]);
+      setSettings(defaultBillingSettingsFromBusiness(business));
+      setTableOrRef('');
+      setEstimatedFinish('');
+      setDueDate('');
+      setNotes('');
+      onPreviewDoc({
+        docNumber,
+        docLabel: docType === 'invoice' ? 'Invoice' : docType === 'order' ? 'Nota Order' : 'Struk Penjualan',
+        createdAt: new Date(),
+        customerName: payload.customerName,
+        customerPhone: payload.customerPhone,
+        customerTaxId: payload.customerTaxId,
+        tableOrRef: payload.tableOrRef,
+        orderStatus: payload.orderStatus,
+        estimatedFinish: payload.estimatedFinish,
+        dueDate: payload.dueDate,
+        lines,
+        settings,
+        summary,
+        payments: adjustedPayments,
+        paidTotal: effectivePaid,
+        balanceDue,
+        notes: payload.notes,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmVoid = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!voidTx || !voidReason.trim()) return;
+    if (activeRole === 'cashier' && business.managerPinHash) {
+      const h = await hashPin(voidPin);
+      if (h !== business.managerPinHash) {
+        onToast('PIN otorisasi salah.', 'error');
+        return;
+      }
+    }
+    setBusy(true);
+    try {
+      const cust = customers.find((c) => c.id === voidTx.customerId) || null;
+      await onVoidTransaction(voidTx, voidReason.trim(), cust);
+      setVoidTx(null);
+      setVoidReason('');
+      setVoidPin('');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cartPanelContent = (
+    <div className="flex flex-col h-full">
+      <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#102120]/8">
+        <div>
+          <h3 className="text-sm font-semibold text-[#102120]">Keranjang</h3>
+          <p className="text-xs text-[#697f7c] tabular-nums">{lines.length} baris item</p>
+        </div>
+        {lines.length > 0 && (
+          <button
+            type="button"
+            onClick={holdCurrentCart}
+            className="min-h-[38px] px-2.5 rounded-xl text-xs font-medium text-[#3c524f] hover:bg-[#102120]/6 inline-flex items-center gap-1"
+          >
+            <PauseCircle className="w-4 h-4" strokeWidth={1.75} />
+            <span>Tahan</span>
+          </button>
+        )}
+      </div>
+
+      {/* Customer & channel selectors */}
+      <div className="grid grid-cols-2 gap-2 py-3 border-b border-[#102120]/8">
+        <select
+          value={customerId}
+          onChange={(e) => setCustomerId(e.target.value)}
+          className={selectCls}
+          aria-label="Pilih pelanggan"
+        >
+          <option value="">Umum</option>
+          {customers.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <select
+          value={channel}
+          onChange={(e) => setChannel(e.target.value as Channel)}
+          className={selectCls}
+          aria-label="Kanal jual"
+        >
+          <option value="takeaway">Reguler / Takeaway</option>
+          <option value="dine_in">Dine-in</option>
+          <option value="online">Online / Ojol</option>
+        </select>
+      </div>
+
+      {/* Line items */}
+      <div className="flex-1 overflow-y-auto py-3 space-y-2.5 min-h-[120px]">
+        {lines.length === 0 ? (
+          <div className="h-full flex flex-col items-center justify-center text-center py-8 text-[#697f7c]">
+            <ShoppingCart className="w-7 h-7 opacity-40 mb-2" strokeWidth={1.5} />
+            <p className="text-xs">Ketuk item di sebelah kiri untuk menambahkan ke keranjang.</p>
+          </div>
+        ) : (
+          lines.map((l, idx) => {
+            const res = summary.lineResults[idx];
+            return (
+              <div key={l.id} className="p-3 rounded-2xl bg-white/80 border border-[#102120]/7 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-[#102120] truncate">
+                      {l.name}
+                      {l.variantName ? ` — ${l.variantName}` : ''}
+                    </div>
+                    <div className="text-xs text-[#697f7c] tabular-nums">
+                      {formatRupiah(l.unitPrice)} / {l.unit}
+                      {l.minOrder > 0 && l.qty < l.minOrder ? ` · Ditagih min ${l.minOrder}` : ''}
+                    </div>
+                  </div>
+                  <div className="text-sm font-semibold text-[#102120] tabular-nums shrink-0">
+                    {formatRupiah(res?.netAfterItemDiscount ?? 0)}
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => updateLineQty(l.id, l.qty - 1)}
+                      className="min-h-[38px] min-w-[38px] rounded-lg bg-[#eef3f2] flex items-center justify-center text-[#102120]"
+                    >
+                      <Minus className="w-4 h-4" strokeWidth={1.75} />
+                    </button>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      step="0.01"
+                      value={l.qty}
+                      onChange={(e) => updateLineQty(l.id, Number(e.target.value) || 0)}
+                      className="w-16 min-h-[38px] text-center rounded-lg border border-[#102120]/10 bg-white tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => updateLineQty(l.id, l.qty + 1)}
+                      className="min-h-[38px] min-w-[38px] rounded-lg bg-[#eef3f2] flex items-center justify-center text-[#102120]"
+                    >
+                      <Plus className="w-4 h-4" strokeWidth={1.75} />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLines((arr) => arr.filter((x) => x.id !== l.id))}
+                    className="min-h-[38px] w-9 rounded-lg flex items-center justify-center text-rose-600 hover:bg-rose-50"
+                  >
+                    <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Summary & CTA */}
+      <div className="pt-3 border-t border-[#102120]/10 space-y-2 tabular-nums">
+        <div className="flex justify-between text-xs text-[#59706d]">
+          <span>Subtotal</span>
+          <span>{formatRupiah(summary.subtotalAfterDiscount)}</span>
+        </div>
+        {settings.serviceEnabled && summary.serviceChargeAmount > 0 && (
+          <div className="flex justify-between text-xs text-[#59706d]">
+            <span>{settings.serviceLabel}</span>
+            <span>{formatRupiah(summary.serviceChargeAmount)}</span>
+          </div>
+        )}
+        {settings.taxEnabled && summary.taxAmount > 0 && (
+          <div className="flex justify-between text-xs text-[#59706d]">
+            <span>
+              {settings.taxLabel} ({settings.taxMode === 'inclusive' ? 'incl.' : 'excl.'})
+            </span>
+            <span>{formatRupiah(summary.taxAmount)}</span>
+          </div>
+        )}
+        {settings.pphEnabled && summary.pphAmount > 0 && (
+          <div className="flex justify-between text-xs text-[#59706d]">
+            <span>Potongan {settings.pphLabel}</span>
+            <span>-{formatRupiah(summary.pphAmount)}</span>
+          </div>
+        )}
+        {summary.passThroughTotal > 0 && (
+          <div className="flex justify-between text-xs text-amber-800">
+            <span>Titipan / Non-Omzet</span>
+            <span>{formatRupiah(summary.passThroughTotal)}</span>
+          </div>
+        )}
+        <div className="flex justify-between items-baseline text-lg font-bold text-[#102120] pt-1">
+          <span>Total</span>
+          <span>{formatRupiah(summary.grandTotal)}</span>
+        </div>
+        <button
+          type="button"
+          disabled={lines.length === 0}
+          onClick={openCheckout}
+          className={`${primaryBtnCls} w-full min-h-[48px] text-sm font-semibold`}
+        >
+          <CreditCard className="w-4 h-4" strokeWidth={1.75} />
+          <span>Bayar / Proses</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="space-y-4">
+      {/* Top toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex items-center p-1 rounded-xl bg-white/85 border border-[#102120]/10 gap-1">
+          {activeRole !== 'staff' && (
+            <button
+              type="button"
+              onClick={() => setSubTab('register')}
+              className={`min-h-[38px] px-3.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                subTab === 'register' ? 'bg-[#0F766E] text-white' : 'text-[#556b68]'
+              }`}
+            >
+              Kasir Cepat
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setSubTab('history')}
+            className={`min-h-[38px] px-3.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+              subTab === 'history' ? 'bg-[#0F766E] text-white' : 'text-[#556b68]'
+            }`}
+          >
+            Order &amp; Riwayat
+          </button>
+        </div>
+
+        {business.enableShifts && activeRole !== 'staff' && (
+          <button
+            type="button"
+            onClick={() => setShiftModalOpen(true)}
+            className={secondaryBtnCls}
+          >
+            <Wallet className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+            <span>{activeShift ? 'Shift Aktif' : 'Buka Shift'}</span>
+          </button>
+        )}
+      </div>
+
+      {/* Held carts */}
+      {subTab === 'register' && heldCarts.length > 0 && (
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+          {heldCarts.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => restoreHeldCart(c)}
+              className="min-h-[38px] px-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium whitespace-nowrap shrink-0"
+            >
+              Lanjutkan: {c.label} ({c.lines.length} item)
+            </button>
+          ))}
+        </div>
+      )}
+
+      {subTab === 'register' && activeRole !== 'staff' ? (
+        <div className="grid md:grid-cols-12 gap-5 items-start">
+          {/* Left catalog grid */}
+          <div className="md:col-span-7 lg:col-span-8 space-y-3.5">
+            <div className="relative">
+              <Search className="w-4 h-4 text-[#697f7c] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={handleBarcodeEnter}
+                placeholder="Cari nama item atau scan barcode lalu Enter..."
+                className={`${inputCls} pl-10`}
+              />
+            </div>
+
+            {activeItems.length === 0 ? (
+              <EmptyState
+                icon={<ShoppingCart className="w-6 h-6" strokeWidth={1.75} />}
+                title="Tidak ada item"
+                description="Tambahkan barang atau jasa di tab Katalog terlebih dahulu."
+              />
+            ) : (
+              <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 pb-20 md:pb-0">
+                {activeItems.map((it) => (
+                  <button
+                    key={it.id}
+                    type="button"
+                    onClick={() => handleItemClick(it)}
+                    className="solid-card rounded-2xl p-4 text-left hover:border-[#0F766E]/40 active:scale-[0.98] transition-all flex flex-col justify-between min-h-[112px]"
+                  >
+                    <div>
+                      <div className="text-[11px] text-[#697f7c] truncate">
+                        {it.category || it.unit}
+                        {it.isPassThrough ? ' · Titipan' : ''}
+                      </div>
+                      <div className="text-sm font-semibold text-[#102120] mt-1 line-clamp-2">
+                        {it.name}
+                      </div>
+                    </div>
+                    <div className="mt-2.5 flex items-baseline justify-between gap-2 tabular-nums">
+                      <span className="text-sm font-bold text-[#0F766E]">
+                        {formatRupiah(
+                          resolveEffectiveUnitPrice(it, it.minOrder ?? 1, channel, selectedCustomer?.tier || 'retail', null)
+                        )}
+                      </span>
+                      <span className="text-[11px] text-[#697f7c]">/{it.unit}</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Right Cart panel (Tablet Portrait/Landscape & Desktop) */}
+          <div className="hidden md:block md:col-span-5 lg:col-span-4 glass-surface rounded-3xl p-4 md:sticky md:top-20 max-h-[calc(100dvh-6.5rem)]">
+            {cartPanelContent}
+          </div>
+
+          {/* Smartphone floating cart trigger */}
+          {lines.length > 0 && (
+            <div className="md:hidden fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-4 right-4 z-30">
+              <button
+                type="button"
+                onClick={() => setMobileCartOpen(true)}
+                className="w-full min-h-[52px] px-4 rounded-2xl bg-[#0F766E] text-white shadow-xl flex items-center justify-between gap-3 tabular-nums"
+              >
+                <span className="flex items-center gap-2 text-sm font-medium">
+                  <ShoppingCart className="w-4 h-4" strokeWidth={1.75} />
+                  {lines.length} item
+                </span>
+                <span className="text-sm font-bold">{formatRupiah(summary.grandTotal)}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      ) : (
+        /* History & Status Orders */
+        <div className="space-y-4">
+          <div className="inline-flex items-center p-1 rounded-xl bg-white/85 border border-[#102120]/10 gap-1 overflow-x-auto no-scrollbar max-w-full">
+            {(
+              [
+                ['all', 'Semua'],
+                ['active_order', 'Order Aktif'],
+                ['unpaid', 'Belum Lunas'],
+                ['voided', 'Void'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setHistoryFilter(key)}
+                className={`min-h-[38px] px-3 rounded-lg text-xs font-medium whitespace-nowrap ${
+                  historyFilter === key ? 'bg-[#0F766E] text-white' : 'text-[#556b68]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {filteredHistory.length === 0 ? (
+            <EmptyState
+              icon={<Clock className="w-6 h-6" strokeWidth={1.75} />}
+              title="Belum ada transaksi di filter ini"
+              description="Transaksi baru, order berstatus, atau invoice akan muncul di sini."
+            />
+          ) : (
+            <div className="space-y-3">
+              {filteredHistory.map((tx) => (
+                <div key={tx.id} className="solid-card rounded-2xl p-4 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="text-sm font-semibold text-[#102120] tabular-nums">
+                        {tx.docNumber} · {tx.customerName || 'Umum'}
+                      </div>
+                      <div className="text-xs text-[#697f7c] mt-0.5 tabular-nums">
+                        {tx.docType === 'invoice' ? 'Invoice' : tx.docType === 'order' ? 'Order' : 'Struk'} ·{' '}
+                        {formatDateTimeID(tx.createdAt, business.timezone)}
+                        {tx.tableOrRef ? ` · ${tx.tableOrRef}` : ''}
+                      </div>
+                    </div>
+                    {activeRole !== 'staff' && (
+                      <div className="text-right tabular-nums">
+                        <div className="text-base font-bold text-[#102120]">
+                          {formatRupiah(tx.summary.grandTotal)}
+                        </div>
+                        <div
+                          className={`text-xs font-medium ${
+                            tx.voided
+                              ? 'text-rose-700'
+                              : tx.paymentStatus === 'paid'
+                              ? 'text-[#0F766E]'
+                              : 'text-amber-700'
+                          }`}
+                        >
+                          {tx.voided
+                            ? `Void: ${tx.voidReason || '-'}`
+                            : tx.balanceDue > 0
+                            ? `Sisa ${formatRupiah(tx.balanceDue)}`
+                            : 'Lunas'}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Order status buttons (accessible by Staf too!) */}
+                  {!tx.voided && tx.docType === 'order' && business.orderStatuses && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#102120]/7">
+                      {business.orderStatuses.map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => onUpdateOrderStatus(tx.id, st)}
+                          className={`min-h-[34px] px-3 rounded-lg text-xs font-medium border transition-colors ${
+                            tx.orderStatus === st
+                              ? 'bg-[#0F766E] border-[#0F766E] text-white'
+                              : 'bg-white border-[#102120]/10 text-[#4f6663] hover:border-[#0F766E]/40'
+                          }`}
+                        >
+                          {st}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {activeRole !== 'staff' && (
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#102120]/7">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onPreviewDoc({
+                            docNumber: tx.docNumber,
+                            docLabel: tx.docType === 'invoice' ? 'Invoice' : tx.docType === 'order' ? 'Nota Order' : 'Struk Penjualan',
+                            createdAt: tx.createdAt,
+                            customerName: tx.customerName,
+                            customerPhone: tx.customerPhone,
+                            customerTaxId: tx.customerTaxId,
+                            tableOrRef: tx.tableOrRef,
+                            orderStatus: tx.orderStatus,
+                            estimatedFinish: tx.estimatedFinish,
+                            dueDate: tx.dueDate,
+                            lines: tx.lines,
+                            settings: tx.settings,
+                            summary: tx.summary,
+                            payments: tx.payments,
+                            paidTotal: tx.paidTotal,
+                            balanceDue: tx.balanceDue,
+                            notes: tx.notes,
+                          })
+                        }
+                        className="min-h-[38px] px-3 rounded-xl border border-[#102120]/10 text-xs font-medium text-[#3c524f] inline-flex items-center gap-1.5 hover:bg-white"
+                      >
+                        <Printer className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        Struk / PDF / WA
+                      </button>
+                      {!tx.voided && tx.balanceDue > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPayTx(tx);
+                            setPayAmount(String(tx.balanceDue));
+                            setPayMethod('Transfer Bank');
+                          }}
+                          className="min-h-[38px] px-3 rounded-xl bg-[#E6F4F2] text-[#0F766E] text-xs font-medium inline-flex items-center gap-1.5"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                          Catat Pembayaran
+                        </button>
+                      )}
+                      {!tx.voided && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVoidTx(tx);
+                            setVoidReason('');
+                            setVoidPin('');
+                          }}
+                          className="min-h-[38px] px-3 rounded-xl text-rose-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-rose-50"
+                        >
+                          <Ban className="w-3.5 h-3.5" strokeWidth={1.75} />
+                          Void
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Mobile Cart Bottom Sheet */}
+      <Modal
+        open={mobileCartOpen}
+        onClose={() => setMobileCartOpen(false)}
+        title="Keranjang Belanja"
+      >
+        {cartPanelContent}
+      </Modal>
+
+      {/* Variant Picker Modal */}
+      <Modal
+        open={!!variantModalItem}
+        onClose={() => setVariantModalItem(null)}
+        title={variantModalItem?.name || 'Pilih Varian'}
+        maxWidth="max-w-sm"
+      >
+        <div className="space-y-2">
+          {(variantModalItem?.variants ?? []).map((v) => (
+            <button
+              key={v.id}
+              type="button"
+              onClick={() => {
+                if (variantModalItem) pushItemToCart(variantModalItem, v);
+                setVariantModalItem(null);
+              }}
+              className="w-full min-h-[52px] px-4 rounded-xl bg-white border border-[#102120]/10 hover:border-[#0F766E] flex items-center justify-between gap-3 transition-colors"
+            >
+              <span className="text-sm font-medium text-[#102120]">{v.name}</span>
+              <span className="text-sm font-semibold text-[#0F766E] tabular-nums">
+                {v.priceDelta >= 0 ? `+${formatRupiah(v.priceDelta)}` : formatRupiah(v.priceDelta)}
+              </span>
+            </button>
+          ))}
+        </div>
+      </Modal>
+
+      {/* Checkout Modal with Split Payment & Tax/Discount Controls */}
+      <Modal
+        open={checkoutOpen}
+        onClose={() => setCheckoutOpen(false)}
+        title="Proses & Pembayaran"
+        subtitle={`Total tagihan: ${formatRupiah(summary.grandTotal)}`}
+        maxWidth="max-w-lg"
+      >
+        <form onSubmit={submitCheckout} className="space-y-4">
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#102120]/6">
+            <button
+              type="button"
+              onClick={() => setDocType('sale')}
+              className={`min-h-[38px] rounded-lg text-xs font-medium ${docType === 'sale' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'}`}
+            >
+              Kasir Cepat
+            </button>
+            {business.enableOrderStatus && (
+              <button
+                type="button"
+                onClick={() => setDocType('order')}
+                className={`min-h-[38px] rounded-lg text-xs font-medium ${docType === 'order' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'}`}
+              >
+                Order Status
+              </button>
+            )}
+            {business.enableInvoices && (
+              <button
+                type="button"
+                onClick={() => setDocType('invoice')}
+                className={`min-h-[38px] rounded-lg text-xs font-medium ${docType === 'invoice' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'}`}
+              >
+                Invoice
+              </button>
+            )}
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Field label="Diskon Nota">
+              <div className="flex gap-2">
+                <select
+                  value={settings.notaDiscountType}
+                  onChange={(e) =>
+                    setSettings((s) => ({ ...s, notaDiscountType: e.target.value as 'percent' | 'fixed' }))
+                  }
+                  className={`${selectCls} w-20 shrink-0`}
+                >
+                  <option value="percent">%</option>
+                  <option value="fixed">Rp</option>
+                </select>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  value={settings.notaDiscountValue}
+                  onChange={(e) =>
+                    setSettings((s) => ({ ...s, notaDiscountValue: Number(e.target.value) || 0 }))
+                  }
+                  className={`${inputCls} tabular-nums`}
+                />
+              </div>
+            </Field>
+            <Field label={docType === 'invoice' ? 'Jatuh Tempo' : 'Meja / Referensi'}>
+              {docType === 'invoice' ? (
+                <input
+                  type="date"
+                  value={dueDate}
+                  onChange={(e) => setDueDate(e.target.value)}
+                  className={inputCls}
+                />
+              ) : (
+                <input
+                  type="text"
+                  value={tableOrRef}
+                  onChange={(e) => setTableOrRef(e.target.value)}
+                  placeholder="Meja 4 / Rak A"
+                  className={inputCls}
+                />
+              )}
+            </Field>
+          </div>
+
+          {docType === 'order' && (
+            <Field label="Estimasi Selesai">
+              <input
+                type="text"
+                value={estimatedFinish}
+                onChange={(e) => setEstimatedFinish(e.target.value)}
+                placeholder="Besok 16.00 / 2 jam lagi"
+                className={inputCls}
+              />
+            </Field>
+          )}
+
+          <div className="grid grid-cols-2 gap-2 py-1 border-y border-[#102120]/8">
+            <SwitchRow
+              label={settings.taxLabel}
+              checked={settings.taxEnabled}
+              onChange={(v) => setSettings((s) => ({ ...s, taxEnabled: v }))}
+            />
+            <SwitchRow
+              label="Pembulatan"
+              checked={settings.roundingEnabled}
+              onChange={(v) => setSettings((s) => ({ ...s, roundingEnabled: v }))}
+            />
+          </div>
+
+          {/* Split Payment */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-[#102120]">Pembayaran (Mendukung Split Payment)</span>
+              <button
+                type="button"
+                onClick={() =>
+                  setPayments((prev) => [
+                    ...prev,
+                    { id: makeId('pay'), method: 'QRIS', amount: String(Math.max(0, summary.grandTotal - totalEnteredPay)) },
+                  ])
+                }
+                className="text-xs font-medium text-[#0F766E] hover:underline"
+              >
+                + Tambah Metode
+              </button>
+            </div>
+            {payments.map((p, idx) => {
+              const rowAmount = Math.max(0, Number(p.amount) || 0);
+              const showQrisBtn = p.method === 'QRIS' && rowAmount > 0 && !!business.qrisStaticPayload;
+              return (
+                <div key={p.id} className="space-y-1.5">
+                  <div className="grid grid-cols-12 gap-2 items-center">
+                    <select
+                      value={p.method}
+                      onChange={(e) =>
+                        setPayments((arr) => arr.map((x, i) => (i === idx ? { ...x, method: e.target.value } : x)))
+                      }
+                      className={`${selectCls} col-span-5`}
+                    >
+                      {PAYMENT_METHODS.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      value={p.amount}
+                      onChange={(e) =>
+                        setPayments((arr) => arr.map((x, i) => (i === idx ? { ...x, amount: e.target.value } : x)))
+                      }
+                      placeholder="Nominal Rp"
+                      className={`${inputCls} col-span-6 tabular-nums`}
+                    />
+                    {payments.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setPayments((arr) => arr.filter((_, i) => i !== idx))}
+                        className="col-span-1 min-h-[44px] flex items-center justify-center text-rose-600"
+                      >
+                        <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                      </button>
+                    )}
+                  </div>
+                  {showQrisBtn && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setQrisTarget({
+                          amount: rowAmount,
+                          title: payments.length > 1 ? `QRIS Split #${idx + 1}` : 'Pembayaran QRIS Dinamis',
+                        })
+                      }
+                      className={`${secondaryBtnCls} w-full justify-center text-[#0F766E] border-[#0F766E]/25 bg-[#E6F4F2]/50`}
+                    >
+                      <QrCode className="w-4 h-4" strokeWidth={1.75} />
+                      <span>Tampilkan QRIS Dinamis ({formatRupiah(rowAmount)})</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="p-3.5 rounded-2xl bg-[#f4f8f7] border border-[#102120]/8 space-y-1 text-sm tabular-nums">
+            <div className="flex justify-between font-bold text-[#102120]">
+              <span>Grand Total</span>
+              <span>{formatRupiah(summary.grandTotal)}</span>
+            </div>
+            <div className="flex justify-between text-xs text-[#59706d]">
+              <span>Total Dibayar</span>
+              <span>{formatRupiah(totalEnteredPay)}</span>
+            </div>
+            {changeAmount > 0 && (
+              <div className="flex justify-between text-sm font-semibold text-[#0F766E]">
+                <span>Kembalian</span>
+                <span>{formatRupiah(changeAmount)}</span>
+              </div>
+            )}
+            {balanceDuePreview > 0 && (
+              <div className="flex justify-between text-sm font-semibold text-amber-700">
+                <span>Sisa / Piutang</span>
+                <span>{formatRupiah(balanceDuePreview)}</span>
+              </div>
+            )}
+          </div>
+
+          {checkDiscountExceedsLimit() && business.managerPinHash && (
+            <Field label={`PIN Otorisasi (Diskon > ${maxDiscountPct}%)`}>
+              <input
+                type="password"
+                inputMode="numeric"
+                value={pinInput}
+                onChange={(e) => setPinInput(e.target.value)}
+                placeholder="Masukkan PIN Manager/Owner"
+                className={inputCls}
+              />
+            </Field>
+          )}
+
+          <Field label="Catatan Transaksi">
+            <input
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Opsional"
+              className={inputCls}
+            />
+          </Field>
+
+          <button type="submit" disabled={busy} className={`${primaryBtnCls} w-full min-h-[48px]`}>
+            {busy ? 'Memproses...' : 'Selesaikan & Terbitkan Dokumen'}
+          </button>
+        </form>
+      </Modal>
+
+      {/* Installment Payment Modal */}
+      <Modal
+        open={!!payTx}
+        onClose={() => setPayTx(null)}
+        title={`Catat Pembayaran — ${payTx?.docNumber || ''}`}
+        subtitle={`Sisa tagihan: ${formatRupiah(payTx?.balanceDue ?? 0)}`}
+        maxWidth="max-w-sm"
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!payTx) return;
+            const amt = Math.min(payTx.balanceDue, Math.max(0, Number(payAmount) || 0));
+            if (amt <= 0) return;
+            setBusy(true);
+            try {
+              const cust = customers.find((c) => c.id === payTx.customerId) || null;
+              await onAddPayment(
+                payTx,
+                { id: makeId('pay'), method: payMethod, amount: amt, paidAt: new Date().toISOString() },
+                cust
+              );
+              setPayTx(null);
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="space-y-4"
+        >
+          <Field label="Metode Pembayaran">
+            <select value={payMethod} onChange={(e) => setPayMethod(e.target.value)} className={selectCls}>
+              {PAYMENT_METHODS.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Nominal Pembayaran (Rp)">
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              required
+              value={payAmount}
+              onChange={(e) => setPayAmount(e.target.value)}
+              className={`${inputCls} tabular-nums`}
+            />
+          </Field>
+          {payMethod === 'QRIS' && (Number(payAmount) || 0) > 0 && business.qrisStaticPayload && (
+            <button
+              type="button"
+              onClick={() =>
+                setQrisTarget({
+                  amount: Math.min(payTx?.balanceDue ?? 0, Math.max(0, Number(payAmount) || 0)),
+                  title: `QRIS Tagihan — ${payTx?.docNumber || ''}`,
+                })
+              }
+              className={`${secondaryBtnCls} w-full justify-center text-[#0F766E] border-[#0F766E]/25 bg-[#E6F4F2]/50`}
+            >
+              <QrCode className="w-4 h-4" strokeWidth={1.75} />
+              <span>Tampilkan QRIS Dinamis</span>
+            </button>
+          )}
+          <button type="submit" disabled={busy} className={`${primaryBtnCls} w-full`}>
+            {busy ? 'Menyimpan...' : 'Simpan Pembayaran'}
+          </button>
+        </form>
+      </Modal>
+
+      {/* Void Full Modal */}
+      <Modal
+        open={!!voidTx}
+        onClose={() => setVoidTx(null)}
+        title={`Void Transaksi — ${voidTx?.docNumber || ''}`}
+        subtitle="Stok barang jadi akan dikembalikan otomatis dan alasan tercatat di log."
+        maxWidth="max-w-sm"
+      >
+        <form onSubmit={handleConfirmVoid} className="space-y-4">
+          <Field label="Alasan Pembatalan *">
+            <input
+              type="text"
+              required
+              value={voidReason}
+              onChange={(e) => setVoidReason(e.target.value)}
+              placeholder="Salah input / dibatalkan pelanggan"
+              className={inputCls}
+            />
+          </Field>
+          {activeRole === 'cashier' && business.managerPinHash && (
+            <Field label="PIN Otorisasi Manager/Owner">
+              <input
+                type="password"
+                inputMode="numeric"
+                required
+                value={voidPin}
+                onChange={(e) => setVoidPin(e.target.value)}
+                className={inputCls}
+              />
+            </Field>
+          )}
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setVoidTx(null)} className={secondaryBtnCls}>
+              Batal
+            </button>
+            <button type="submit" disabled={busy} className={dangerBtnCls}>
+              Konfirmasi Void
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Shift & Kas Kasir Modal */}
+      <Modal
+        open={shiftModalOpen}
+        onClose={() => setShiftModalOpen(false)}
+        title={activeShift ? 'Shift Kasir Aktif' : 'Buka Shift Kasir'}
+        maxWidth="max-w-md"
+      >
+        {!activeShift ? (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await onOpenShift(Math.max(0, Number(openingCash) || 0));
+              setShiftModalOpen(false);
+            }}
+            className="space-y-4"
+          >
+            <Field label="Modal Awal Kas (Rp)">
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                value={openingCash}
+                onChange={(e) => setOpeningCash(e.target.value)}
+                className={`${inputCls} tabular-nums`}
+              />
+            </Field>
+            <button type="submit" className={`${primaryBtnCls} w-full`}>
+              Buka Shift Sekarang
+            </button>
+          </form>
+        ) : (
+          <div className="space-y-5">
+            <div className="p-4 rounded-2xl bg-[#f4f8f7] space-y-1.5 text-sm tabular-nums">
+              <div className="flex justify-between">
+                <span className="text-[#59706d]">Modal Awal</span>
+                <span>{formatRupiah(activeShift.openingCash)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#59706d]">Penjualan Tunai</span>
+                <span>{formatRupiah(activeShift.cashSales ?? 0)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#59706d]">Kas Masuk / Keluar</span>
+                <span>
+                  +{formatRupiah(activeShift.cashIn ?? 0)} / -{formatRupiah(activeShift.cashOut ?? 0)}
+                </span>
+              </div>
+              <div className="flex justify-between font-bold pt-2 border-t border-[#102120]/10">
+                <span>Ekspektasi Kas</span>
+                <span>{formatRupiah(activeShift.expectedCash ?? activeShift.openingCash)}</span>
+              </div>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!cashLogAmount || !cashLogReason.trim()) return;
+                await onAddCashLog(activeShift, cashLogType, Number(cashLogAmount) || 0, cashLogReason.trim());
+                setCashLogAmount('');
+                setCashLogReason('');
+              }}
+              className="space-y-2.5"
+            >
+              <div className="text-xs font-semibold text-[#102120]">Catat Kas Masuk / Keluar Kecil</div>
+              <div className="grid grid-cols-3 gap-2">
+                <select value={cashLogType} onChange={(e) => setCashLogType(e.target.value as 'in' | 'out')} className={selectCls}>
+                  <option value="out">Keluar</option>
+                  <option value="in">Masuk</option>
+                </select>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  placeholder="Rp"
+                  value={cashLogAmount}
+                  onChange={(e) => setCashLogAmount(e.target.value)}
+                  className={`${inputCls} col-span-2 tabular-nums`}
+                />
+              </div>
+              <input
+                type="text"
+                placeholder="Keterangan (beli es, bayar kurir)"
+                value={cashLogReason}
+                onChange={(e) => setCashLogReason(e.target.value)}
+                className={inputCls}
+              />
+              <button type="submit" className={`${secondaryBtnCls} w-full`}>
+                Simpan Arus Kas
+              </button>
+            </form>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                await onCloseShift(activeShift, Math.max(0, Number(actualCash) || 0));
+                setActualCash('');
+                setShiftModalOpen(false);
+              }}
+              className="space-y-3 pt-3 border-t border-[#102120]/10"
+            >
+              <Field label="Uang Fisik di Laci saat Tutup Shift (Rp)">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  required
+                  value={actualCash}
+                  onChange={(e) => setActualCash(e.target.value)}
+                  className={`${inputCls} tabular-nums`}
+                />
+              </Field>
+              <button type="submit" className={`${dangerBtnCls} w-full`}>
+                Tutup Shift Kasir
+              </button>
+            </form>
+          </div>
+        )}
+      </Modal>
+
+      <QRISModal
+        open={!!qrisTarget}
+        onClose={() => setQrisTarget(null)}
+        business={business}
+        amount={qrisTarget?.amount ?? 0}
+        title={qrisTarget?.title || 'Pembayaran QRIS Dinamis'}
+        confirmLabel="Tutup & Dana Sudah Masuk"
+        onConfirm={() => {
+          onToast('QRIS dikonfirmasi masuk. Lanjutkan simpan transaksi.', 'info');
+          setQrisTarget(null);
+        }}
+      />
+    </div>
+  );
+};
