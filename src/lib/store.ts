@@ -977,3 +977,25 @@ export async function deleteStaffMember(businessId: string, staffId: string): Pr
     handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
+
+// ---- Platform Admin (Read-only Monitoring) ----
+export async function fetchAllUsersAdmin(): Promise<UserProfile[]> {
+  const path = 'users';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(100)));
+    return snap.docs.map((d) => d.data() as UserProfile);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function fetchAllBusinessesAdmin(): Promise<Business[]> {
+  const path = 'businesses';
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(100)));
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Business, 'id'>) }));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+

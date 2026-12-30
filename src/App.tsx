@@ -3,10 +3,13 @@ import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebas
 import {
   Briefcase,
   Calculator,
+  ChevronDown,
   Home,
   Package,
+  ShieldCheck,
   ShoppingCart,
 } from 'lucide-react';
+import { isPlatformAdminEmail, isPreviewEnvironment } from './lib/admin';
 import { BusinessOnboarding, SignInScreen } from './components/AuthOnboarding';
 import { DocumentModal, type PrintableDocument } from './components/DocumentModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -64,6 +67,7 @@ import {
   type Supplier,
   type Transaction,
 } from './types/models';
+import { AdminView } from './views/AdminView';
 import { BusinessView } from './views/BusinessView';
 import { CatalogView } from './views/CatalogView';
 import { HomeView } from './views/HomeView';
@@ -217,6 +221,16 @@ function MainApp() {
   const activeShift = useMemo(
     () => shifts.find((s) => s.status === 'open') || null,
     [shifts]
+  );
+
+  const isAdmin = !isTesterMode && isPlatformAdminEmail(user?.email);
+  const showTesterInPreview = isPreviewEnvironment();
+  const navItems = useMemo(
+    () =>
+      isAdmin
+        ? [...NAV_ITEMS, { id: 'admin' as AppTab, label: 'Admin', icon: ShieldCheck }]
+        : NAV_ITEMS,
+    [isAdmin]
   );
 
   const canViewHpp = activeRole === 'owner' || activeRole === 'admin';
@@ -397,6 +411,7 @@ function MainApp() {
         <SignInScreen
           onSignIn={handleSignIn}
           onEnterTester={handleEnterTesterMode}
+          showTester={showTesterInPreview}
           loading={authBusy}
           error={authError}
         />
@@ -404,13 +419,14 @@ function MainApp() {
     );
   }
 
-  if (businesses.length === 0 && !dataLoading) {
+  if (businesses.length === 0 && !dataLoading && !(isAdmin && tab === 'admin')) {
     return (
       <>
         <OfflineIndicator />
         <BusinessOnboarding
           onCreateBlank={handleCreateBlankBusiness}
           onLoadTemplate={handleLoadTemplate}
+          onOpenAdmin={isAdmin ? () => setTab('admin') : undefined}
           busy={busy}
         />
         {toast && <Toast message={toast.message} tone={toast.tone} onClose={() => setToast(null)} />}
@@ -426,30 +442,37 @@ function MainApp() {
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-dvh p-4 no-print">
         <div className="glass-surface rounded-3xl flex flex-col h-full p-4 justify-between">
           <div className="space-y-5">
-            <div className="flex items-center gap-2.5 px-2">
-              <img src="/icon.svg" alt={APP_BRAND} className="w-8 h-8 rounded-xl shadow-xs" />
-              <span className="text-lg font-bold tracking-tight text-[#102120]">{APP_BRAND}</span>
+            <div className="flex items-center gap-2.5 px-2 min-w-0">
+              <img src="/icon.svg" alt={APP_BRAND} className="w-8 h-8 rounded-xl shadow-xs shrink-0" />
+              {businesses.length > 1 ? (
+                <div className="relative flex-1 min-w-0 flex items-center gap-1 group">
+                  <span className="text-base font-bold tracking-tight text-[#102120] truncate">
+                    {activeBusiness?.name || APP_BRAND}
+                  </span>
+                  <ChevronDown
+                    className="w-4 h-4 text-[#59706d] group-hover:text-[#0F766E] shrink-0 transition-colors"
+                    strokeWidth={2}
+                  />
+                  <select
+                    value={activeBusinessId}
+                    onChange={(e) => handleSwitchBusiness(e.target.value)}
+                    aria-label="Pilih usaha aktif"
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer border-0 bg-transparent"
+                  >
+                    {businesses.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <span className="text-lg font-bold tracking-tight text-[#102120] truncate">{APP_BRAND}</span>
+              )}
             </div>
 
-            {businesses.length > 1 && (
-              <div className="px-1">
-                <select
-                  value={activeBusinessId}
-                  onChange={(e) => handleSwitchBusiness(e.target.value)}
-                  aria-label="Pilih usaha aktif"
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-white/90 border border-[#102120]/10 text-[#102120] font-medium focus:outline-none focus:border-[#0F766E]"
-                >
-                  {businesses.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
             <nav className="space-y-1">
-              {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+              {navItems.map(({ id, label, icon: Icon }) => {
                 const active = tab === id;
                 return (
                   <button
@@ -494,20 +517,29 @@ function MainApp() {
             <div className="flex items-center gap-2 min-w-0 flex-1">
               <img src="/icon.svg" alt={APP_BRAND} className="w-7 h-7 rounded-lg shrink-0" />
               {businesses.length > 1 ? (
-                <select
-                  value={activeBusinessId}
-                  onChange={(e) => handleSwitchBusiness(e.target.value)}
-                  aria-label="Pilih usaha aktif"
-                  className="flex-1 min-w-0 min-h-[36px] px-2 rounded-lg bg-white/80 border border-[#102120]/10 font-semibold text-[#102120] truncate"
-                >
-                  {businesses.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative inline-flex items-center gap-1 min-w-0 max-w-full group">
+                  <span className="text-sm font-bold tracking-tight text-[#102120] truncate">
+                    {activeBusiness?.name || APP_BRAND}
+                  </span>
+                  <ChevronDown
+                    className="w-4 h-4 text-[#59706d] group-hover:text-[#0F766E] shrink-0 transition-colors"
+                    strokeWidth={2}
+                  />
+                  <select
+                    value={activeBusinessId}
+                    onChange={(e) => handleSwitchBusiness(e.target.value)}
+                    aria-label="Pilih usaha aktif"
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer border-0 bg-transparent"
+                  >
+                    {businesses.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               ) : (
-                <span className="text-sm font-bold text-[#102120] truncate">
+                <span className="text-sm font-bold tracking-tight text-[#102120] truncate">
                   {activeBusiness?.name || APP_BRAND}
                 </span>
               )}
@@ -532,7 +564,12 @@ function MainApp() {
             </div>
           )}
 
-          {!activeBusiness || dataLoading ? (
+          {tab === 'admin' && isAdmin ? (
+            <AdminView
+              adminEmail={user?.email || ''}
+              onToast={showToast}
+            />
+          ) : !activeBusiness || dataLoading ? (
             <div className="py-20 text-center text-sm text-[#59706d]">Menyiapkan ruang kerja...</div>
           ) : tab === 'home' ? (
             <HomeView
@@ -1081,8 +1118,12 @@ function MainApp() {
 
       {/* Mobile / Tablet Portrait Floating Liquid Glass Bottom Tab Bar */}
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 px-3 pb-safe pointer-events-none no-print">
-        <div className="glass-bar rounded-2xl mb-2 grid grid-cols-5 items-center h-16 pointer-events-auto">
-          {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+        <div
+          className={`glass-bar rounded-2xl mb-2 grid ${
+            navItems.length === 6 ? 'grid-cols-6' : 'grid-cols-5'
+          } items-center h-16 pointer-events-auto`}
+        >
+          {navItems.map(({ id, label, icon: Icon }) => {
             const active = tab === id;
             return (
               <button

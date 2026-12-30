@@ -393,4 +393,4 @@ export interface StaffMember {
   updatedAt?: unknown;
 }
 
-export type AppTab = 'home' | 'pos' | 'catalog' | 'simulation' | 'business';
+export type AppTab = 'home' | 'pos' | 'catalog' | 'simulation' | 'business' | 'admin';

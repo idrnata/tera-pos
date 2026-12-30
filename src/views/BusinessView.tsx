@@ -243,7 +243,6 @@ export const BusinessView: React.FC<{
       address: cfg.address,
       phone: cfg.phone,
       npwp: cfg.npwp,
-      bankInfo: cfg.bankInfo,
       receiptFooter: cfg.receiptFooter,
       taxEnabled: cfg.taxEnabled,
       taxLabel: cfg.taxLabel || 'PPN',
@@ -674,69 +673,21 @@ export const BusinessView: React.FC<{
               <Field label="Telepon"><input type="text" value={cfg.phone || ''} onChange={(e) => setCfg({ ...cfg, phone: e.target.value })} className={inputCls} /></Field>
               <Field label="Alamat"><input type="text" value={cfg.address || ''} onChange={(e) => setCfg({ ...cfg, address: e.target.value })} className={inputCls} /></Field>
               <Field label="NPWP (Opsional)"><input type="text" value={cfg.npwp || ''} onChange={(e) => setCfg({ ...cfg, npwp: e.target.value })} className={inputCls} /></Field>
-              <Field label="Info Rekening Bank"><input type="text" value={cfg.bankInfo || ''} onChange={(e) => setCfg({ ...cfg, bankInfo: e.target.value })} className={inputCls} /></Field>
-              <Field label="Footer Struk"><input type="text" value={cfg.receiptFooter || ''} onChange={(e) => setCfg({ ...cfg, receiptFooter: e.target.value })} className={inputCls} /></Field>
+              <div className="sm:col-span-2">
+                <Field label="Footer Struk"><input type="text" value={cfg.receiptFooter || ''} onChange={(e) => setCfg({ ...cfg, receiptFooter: e.target.value })} className={inputCls} /></Field>
+              </div>
             </div>
 
-            <div className="pt-3 border-t border-[#102120]/8 grid sm:grid-cols-3 gap-3.5">
-              <Field label="Label Pajak"><input type="text" value={cfg.taxLabel} onChange={(e) => setCfg({ ...cfg, taxLabel: e.target.value })} className={inputCls} /></Field>
-              <Field label="Tarif Pajak (%)"><input type="number" inputMode="decimal" value={cfg.taxRate} onChange={(e) => setCfg({ ...cfg, taxRate: Number(e.target.value) })} className={`${inputCls} tabular-nums`} /></Field>
-              <Field label="Mode Pajak">
-                <select value={cfg.taxMode} onChange={(e) => setCfg({ ...cfg, taxMode: e.target.value as 'exclusive' | 'inclusive' })} className={selectCls}>
-                  <option value="exclusive">Eksklusif</option>
-                  <option value="inclusive">Inklusif</option>
-                </select>
-              </Field>
-              <Field label="Label Biaya Layanan"><input type="text" value={cfg.serviceLabel || ''} onChange={(e) => setCfg({ ...cfg, serviceLabel: e.target.value })} className={inputCls} /></Field>
-              <Field label="Tarif Layanan (%)"><input type="number" inputMode="decimal" value={cfg.serviceRate ?? 0} onChange={(e) => setCfg({ ...cfg, serviceRate: Number(e.target.value) })} className={`${inputCls} tabular-nums`} /></Field>
-              <Field label="Tarif PPh (%)"><input type="number" inputMode="decimal" value={cfg.pphRate ?? 2} onChange={(e) => setCfg({ ...cfg, pphRate: Number(e.target.value) })} className={`${inputCls} tabular-nums`} /></Field>
-            </div>
-
-            <div className="pt-3 border-t border-[#102120]/8 divide-y divide-[#102120]/7">
-              <SwitchRow label="Aktifkan Pajak Default" checked={cfg.taxEnabled} onChange={(v) => setCfg({ ...cfg, taxEnabled: v })} />
-              <SwitchRow label="Aktifkan Biaya Layanan Default" checked={!!cfg.serviceEnabled} onChange={(v) => setCfg({ ...cfg, serviceEnabled: v })} />
-              <SwitchRow label="Biaya Layanan Ikut Kena Pajak" checked={!!cfg.serviceTaxable} onChange={(v) => setCfg({ ...cfg, serviceTaxable: v })} />
-              <SwitchRow label="Aktifkan Potongan PPh Default" checked={!!cfg.pphEnabled} onChange={(v) => setCfg({ ...cfg, pphEnabled: v })} />
-              <SwitchRow label="Aktifkan Pembulatan di Struk" checked={!!cfg.roundingEnabled} onChange={(v) => setCfg({ ...cfg, roundingEnabled: v })} />
-              <SwitchRow label="Modul Order Berstatus" checked={!!cfg.enableOrderStatus} onChange={(v) => setCfg({ ...cfg, enableOrderStatus: v })} />
-              <SwitchRow label="Modul Invoice & Termin" checked={!!cfg.enableInvoices} onChange={(v) => setCfg({ ...cfg, enableInvoices: v })} />
-              <SwitchRow label="Modul Shift & Kas Kasir" checked={!!cfg.enableShifts} onChange={(v) => setCfg({ ...cfg, enableShifts: v })} />
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-3.5 pt-2">
-              <Field label="Kelipatan Pembulatan">
-                <select value={cfg.roundingStep ?? 100} onChange={(e) => setCfg({ ...cfg, roundingStep: Number(e.target.value) })} className={selectCls}>
-                  <option value={100}>Rp 100</option>
-                  <option value={500}>Rp 500</option>
-                  <option value={1000}>Rp 1.000</option>
-                </select>
-              </Field>
-              <Field label="Urutan Status Order (pisah koma)">
-                <input type="text" value={statusesText} onChange={(e) => setStatusesText(e.target.value)} className={inputCls} />
-              </Field>
-              <Field label="Prefix Struk / Order / Invoice / Quotation">
-                <div className="grid grid-cols-4 gap-1.5">
-                  <input type="text" value={cfg.prefixSale || 'SL'} onChange={(e) => setCfg({ ...cfg, prefixSale: e.target.value })} className={inputCls} />
-                  <input type="text" value={cfg.prefixOrder || 'ORD'} onChange={(e) => setCfg({ ...cfg, prefixOrder: e.target.value })} className={inputCls} />
-                  <input type="text" value={cfg.prefixInvoice || 'INV'} onChange={(e) => setCfg({ ...cfg, prefixInvoice: e.target.value })} className={inputCls} />
-                  <input type="text" value={cfg.prefixQuotation || 'QUO'} onChange={(e) => setCfg({ ...cfg, prefixQuotation: e.target.value })} className={inputCls} />
-                </div>
-              </Field>
-              <Field label="PIN Otorisasi Manager/Owner (min 4 digit)" hint={business.managerPinHash ? 'PIN sudah aktif — isi hanya untuk mengganti.' : 'Kosongkan jika belum diperlukan.'}>
-                <input type="password" inputMode="numeric" value={newPin} onChange={(e) => setNewPin(e.target.value)} placeholder="****" className={inputCls} />
-              </Field>
-            </div>
-
-            {/* QRIS Statis -> Dinamis */}
+            {/* QRIS Statis (Pengganti Info Rekening Bank) */}
             <div className="pt-4 border-t border-[#102120]/10 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h4 className="text-sm font-semibold text-[#102120] flex items-center gap-2">
                     <QrCode className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
-                    <span>Pembayaran QRIS (Statis ke Dinamis)</span>
+                    <span>QRIS Statis (Pembayaran Utama)</span>
                   </h4>
                   <p className="text-xs text-[#59706d] mt-0.5">
-                    Tempel string EMVCo atau unggah gambar standee QRIS statis. Nominal transaksi otomatis disisipkan saat checkout.
+                    Tempel string EMVCo atau unggah gambar standee QRIS statis. Nominal belanja otomatis terisi saat pelanggan scan.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -762,7 +713,7 @@ export const BusinessView: React.FC<{
 
               <Field
                 label="String Payload QRIS Statis"
-                hint="Diproses 100% di perangkat Anda tanpa server luar. Status lunas tetap dikonfirmasi manual setelah notifikasi masuk."
+                hint="Diproses langsung di perangkat tanpa server luar. Tidak termasuk verifikasi otomatis — cek dana masuk tetap manual dari aplikasi atau soundbox merchant."
               >
                 <textarea
                   rows={2}
@@ -823,6 +774,55 @@ export const BusinessView: React.FC<{
                   </Field>
                 </div>
               )}
+            </div>
+
+            <div className="pt-3 border-t border-[#102120]/8 grid sm:grid-cols-3 gap-3.5">
+              <Field label="Label Pajak"><input type="text" value={cfg.taxLabel} onChange={(e) => setCfg({ ...cfg, taxLabel: e.target.value })} className={inputCls} /></Field>
+              <Field label="Tarif Pajak (%)"><input type="number" inputMode="decimal" value={cfg.taxRate} onChange={(e) => setCfg({ ...cfg, taxRate: Number(e.target.value) })} className={`${inputCls} tabular-nums`} /></Field>
+              <Field label="Mode Pajak">
+                <select value={cfg.taxMode} onChange={(e) => setCfg({ ...cfg, taxMode: e.target.value as 'exclusive' | 'inclusive' })} className={selectCls}>
+                  <option value="exclusive">Eksklusif</option>
+                  <option value="inclusive">Inklusif</option>
+                </select>
+              </Field>
+              <Field label="Label Biaya Layanan"><input type="text" value={cfg.serviceLabel || ''} onChange={(e) => setCfg({ ...cfg, serviceLabel: e.target.value })} className={inputCls} /></Field>
+              <Field label="Tarif Layanan (%)"><input type="number" inputMode="decimal" value={cfg.serviceRate ?? 0} onChange={(e) => setCfg({ ...cfg, serviceRate: Number(e.target.value) })} className={`${inputCls} tabular-nums`} /></Field>
+              <Field label="Tarif PPh (%)"><input type="number" inputMode="decimal" value={cfg.pphRate ?? 2} onChange={(e) => setCfg({ ...cfg, pphRate: Number(e.target.value) })} className={`${inputCls} tabular-nums`} /></Field>
+            </div>
+
+            <div className="pt-3 border-t border-[#102120]/8 divide-y divide-[#102120]/7">
+              <SwitchRow label="Aktifkan Pajak Default" checked={cfg.taxEnabled} onChange={(v) => setCfg({ ...cfg, taxEnabled: v })} />
+              <SwitchRow label="Aktifkan Biaya Layanan Default" checked={!!cfg.serviceEnabled} onChange={(v) => setCfg({ ...cfg, serviceEnabled: v })} />
+              <SwitchRow label="Biaya Layanan Ikut Kena Pajak" checked={!!cfg.serviceTaxable} onChange={(v) => setCfg({ ...cfg, serviceTaxable: v })} />
+              <SwitchRow label="Aktifkan Potongan PPh Default" checked={!!cfg.pphEnabled} onChange={(v) => setCfg({ ...cfg, pphEnabled: v })} />
+              <SwitchRow label="Aktifkan Pembulatan di Struk" checked={!!cfg.roundingEnabled} onChange={(v) => setCfg({ ...cfg, roundingEnabled: v })} />
+              <SwitchRow label="Modul Order Berstatus" checked={!!cfg.enableOrderStatus} onChange={(v) => setCfg({ ...cfg, enableOrderStatus: v })} />
+              <SwitchRow label="Modul Invoice & Termin" checked={!!cfg.enableInvoices} onChange={(v) => setCfg({ ...cfg, enableInvoices: v })} />
+              <SwitchRow label="Modul Shift & Kas Kasir" checked={!!cfg.enableShifts} onChange={(v) => setCfg({ ...cfg, enableShifts: v })} />
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3.5 pt-2">
+              <Field label="Kelipatan Pembulatan">
+                <select value={cfg.roundingStep ?? 100} onChange={(e) => setCfg({ ...cfg, roundingStep: Number(e.target.value) })} className={selectCls}>
+                  <option value={100}>Rp 100</option>
+                  <option value={500}>Rp 500</option>
+                  <option value={1000}>Rp 1.000</option>
+                </select>
+              </Field>
+              <Field label="Urutan Status Order (pisah koma)">
+                <input type="text" value={statusesText} onChange={(e) => setStatusesText(e.target.value)} className={inputCls} />
+              </Field>
+              <Field label="Prefix Struk / Order / Invoice / Quotation">
+                <div className="grid grid-cols-4 gap-1.5">
+                  <input type="text" value={cfg.prefixSale || 'SL'} onChange={(e) => setCfg({ ...cfg, prefixSale: e.target.value })} className={inputCls} />
+                  <input type="text" value={cfg.prefixOrder || 'ORD'} onChange={(e) => setCfg({ ...cfg, prefixOrder: e.target.value })} className={inputCls} />
+                  <input type="text" value={cfg.prefixInvoice || 'INV'} onChange={(e) => setCfg({ ...cfg, prefixInvoice: e.target.value })} className={inputCls} />
+                  <input type="text" value={cfg.prefixQuotation || 'QUO'} onChange={(e) => setCfg({ ...cfg, prefixQuotation: e.target.value })} className={inputCls} />
+                </div>
+              </Field>
+              <Field label="PIN Otorisasi Manager/Owner (min 4 digit)" hint={business.managerPinHash ? 'PIN sudah aktif — isi hanya untuk mengganti.' : 'Kosongkan jika belum diperlukan.'}>
+                <input type="password" inputMode="numeric" value={newPin} onChange={(e) => setNewPin(e.target.value)} placeholder="****" className={inputCls} />
+              </Field>
             </div>
 
             <button type="submit" className={primaryBtnCls}>Simpan Pengaturan Usaha</button>

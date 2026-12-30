@@ -114,7 +114,6 @@ export const DocumentModal: React.FC<{
       paidTotal: docData.paidTotal,
       balanceDue: docData.balanceDue,
       notes: docData.notes,
-      bankInfo: business.bankInfo,
     });
     try {
       await navigator.clipboard.writeText(text);
@@ -415,13 +414,6 @@ export const DocumentModal: React.FC<{
                   Nominal: {formatRupiah(payableAmount + calcQRISFeeAmount(payableAmount, feeOption))}
                   {business.qrisMerchantName ? ` · ${business.qrisMerchantName}` : ''}
                 </div>
-              </div>
-            )}
-
-            {business.bankInfo && (
-              <div className="pt-3 border-t border-dashed border-[#102120]/20 text-[#556b68]">
-                <div className="font-medium text-[#102120]">Rekening Pembayaran</div>
-                <div className="whitespace-pre-line">{business.bankInfo}</div>
               </div>
             )}
 

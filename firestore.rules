@@ -15,6 +15,12 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isPlatformAdmin() {
+      return isVerified() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() in ['indrapranata98@gmail.com', 'buminda.home@gmail.com'];
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -353,7 +359,8 @@ service cloud.firestore {
 
     // ---- Collection Rules ----
     match /users/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isPlatformAdmin());
+      allow list: if isPlatformAdmin();
       allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId &&
         isValidUserProfile(incoming(), userId) &&
         incoming().createdAt == request.time &&
@@ -367,8 +374,8 @@ service cloud.firestore {
     }
 
     match /businesses/{businessId} {
-      allow get: if isSignedIn() && isValidId(businessId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(businessId) && (existing().ownerId == request.auth.uid || isPlatformAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isPlatformAdmin());
       allow create: if isVerified() && isValidId(businessId) &&
         isValidBusiness(incoming()) &&
         incoming().ownerId == request.auth.uid &&

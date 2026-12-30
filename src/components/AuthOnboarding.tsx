@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, Calculator, Layers, LogIn, Plus, ShieldCheck, Store } from 'lucide-react';
+import { ArrowRight, Calculator, Layers, LogIn, Plus, QrCode, ShieldCheck, Store } from 'lucide-react';
 import { SAMPLE_TEMPLATES, type SampleSeedTemplate } from '../lib/sampleData';
 import { APP_BRAND } from '../types/models';
 import { PWAInstallButton } from './PWAControls';
@@ -8,9 +8,10 @@ import { Field, inputCls, primaryBtnCls, selectCls } from './UI';
 export const SignInScreen: React.FC<{
   onSignIn: () => void;
   onEnterTester: () => void;
+  showTester?: boolean;
   loading: boolean;
   error?: string;
-}> = ({ onSignIn, onEnterTester, loading, error }) => {
+}> = ({ onSignIn, onEnterTester, showTester = false, loading, error }) => {
   return (
     <div className="min-h-dvh flex flex-col justify-between p-5 sm:p-8 lg:p-12 pt-safe pb-safe">
       <header className="max-w-6xl w-full mx-auto flex items-center justify-between gap-4">
@@ -24,15 +25,14 @@ export const SignInScreen: React.FC<{
       <main className="max-w-6xl w-full mx-auto grid lg:grid-cols-12 gap-8 lg:gap-12 items-center my-8">
         <div className="lg:col-span-7 space-y-5">
           <h1
-            className="text-3xl sm:text-5xl font-bold tracking-tight text-[#102120] leading-[1.12]"
+            className="text-3xl sm:text-5xl font-bold tracking-tight text-[#102120] leading-[1.15]"
             style={{ textWrap: 'balance' }}
           >
-            Satu kasir universal untuk barang, resep, dan jasa.
+            Urus kasir, stok, dan tagihan jadi lebih ringan.
           </h1>
           <p className="text-base text-[#4f6663] max-w-xl leading-relaxed">
-            Rancang sendiri aturan tiap usaha — satuan desimal meter/gram/kg, HPP resep dan
-            kemasan, diskon, biaya layanan, PPN/PB1, PPh, biaya titipan, hingga simulasi
-            penawaran yang siap dikonversi satu klik.
+            Mau jualan kopi, bahan bangunan, laundry kiloan, sampai jasa kantor — semua bisa dicatat
+            rapi di satu tempat, tanpa ribet hitung ulang di buku atau spreadsheet.
           </p>
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -43,21 +43,25 @@ export const SignInScreen: React.FC<{
               className="inline-flex items-center justify-center gap-2.5 min-h-[48px] px-6 rounded-2xl bg-[#0F766E] text-white text-sm font-semibold hover:bg-[#0D625C] shadow-lg shadow-[#0F766E]/20 transition-all"
             >
               <LogIn className="w-4 h-4" strokeWidth={1.75} />
-              <span>{loading ? 'Menghubungkan...' : 'Masuk dengan Google'}</span>
+              <span>{loading ? 'Sebentar ya...' : 'Masuk dengan Google'}</span>
             </button>
-            <button
-              type="button"
-              onClick={onEnterTester}
-              disabled={loading}
-              className="inline-flex items-center justify-center gap-2.5 min-h-[48px] px-6 rounded-2xl bg-white/85 border border-[#0F766E]/25 text-[#0F766E] text-sm font-semibold hover:bg-white transition-all"
-            >
-              <Store className="w-4 h-4" strokeWidth={1.75} />
-              <span>Masuk Mode Tester</span>
-            </button>
+            {showTester && (
+              <button
+                type="button"
+                onClick={onEnterTester}
+                disabled={loading}
+                className="inline-flex items-center justify-center gap-2.5 min-h-[48px] px-6 rounded-2xl bg-white/85 border border-[#0F766E]/25 text-[#0F766E] text-sm font-semibold hover:bg-white transition-all"
+              >
+                <Store className="w-4 h-4" strokeWidth={1.75} />
+                <span>Coba Contoh (Preview)</span>
+              </button>
+            )}
           </div>
-          <p className="text-xs text-[#617774]">
-            Mode Tester langsung membuka 4 contoh usaha lengkap (Cafe, Material, Laundry, Notaris) beserta transaksi uji tanpa perlu login.
-          </p>
+          {showTester && (
+            <p className="text-xs text-[#617774]">
+              Tombol ini khusus tampil di preview untuk melihat contoh Cafe, Material, Laundry, dan Notaris tanpa menyimpan ke akunmu.
+            </p>
+          )}
           {error && <p className="text-sm text-rose-700">{error}</p>}
         </div>
 
@@ -68,10 +72,10 @@ export const SignInScreen: React.FC<{
                 <Layers className="w-5 h-5" strokeWidth={1.75} />
               </div>
               <div>
-                <h3 className="text-sm font-semibold text-[#102120]">Item & Satuan Universal</h3>
+                <h3 className="text-sm font-semibold text-[#102120]">Cocok buat usaha apa saja</h3>
                 <p className="text-xs text-[#59706d] mt-1 leading-relaxed">
-                  Barang jadi, produk resep/kemasan, hingga jasa profesional dalam satu mesin tanpa
-                  preset kaku.
+                  Dari hitungan satuan, meteran, kiloan, sampai resep minuman lengkap dengan
+                  kemasan. Atur sendiri sesuai cara kerjamu.
                 </p>
               </div>
             </div>
@@ -81,10 +85,24 @@ export const SignInScreen: React.FC<{
                 <Calculator className="w-5 h-5" strokeWidth={1.75} />
               </div>
               <div>
-                <h3 className="text-sm font-semibold text-[#102120]">HPP, Pajak & Simulasi</h3>
+                <h3 className="text-sm font-semibold text-[#102120]">Hitungan jelas dari awal</h3>
                 <p className="text-xs text-[#59706d] mt-1 leading-relaxed">
-                  Moving Average, susut bahan, PB1/PPN eksklusif atau inklusif, PPh, biaya titipan
-                  non-omzet, serta draft penawaran.
+                  Modal, untung, diskon, pajak, sampai biaya titipan seperti materai tercatat
+                  terpisah supaya laporan tetap jujur dan mudah dibaca.
+                </p>
+              </div>
+            </div>
+            <div className="h-px bg-[#102120]/8" />
+            <div className="flex items-start gap-3.5">
+              <div className="w-10 h-10 rounded-xl bg-[#E6F4F2] text-[#0F766E] flex items-center justify-center shrink-0">
+                <QrCode className="w-5 h-5" strokeWidth={1.75} />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-[#102120]">QRIS statis langsung jadi dinamis</h3>
+                <p className="text-xs text-[#59706d] mt-1 leading-relaxed">
+                  Pakai QRIS statis yang sudah kamu punya, nominal belanja otomatis terisi saat
+                  pelanggan scan. Tidak termasuk verifikasi otomatis — cek dana masuk tetap manual
+                  dari aplikasi atau soundbox merchant.
                 </p>
               </div>
             </div>
@@ -94,10 +112,10 @@ export const SignInScreen: React.FC<{
                 <ShieldCheck className="w-5 h-5" strokeWidth={1.75} />
               </div>
               <div>
-                <h3 className="text-sm font-semibold text-[#102120]">Multi-Usaha Terisolasi</h3>
+                <h3 className="text-sm font-semibold text-[#102120]">Punya lebih dari satu usaha?</h3>
                 <p className="text-xs text-[#59706d] mt-1 leading-relaxed">
-                  Kelola beberapa usaha terpisah dalam satu akun lengkap dengan pemisahan role dan
-                  PIN otorisasi.
+                  Simpan masing-masing terpisah dalam satu akun, tinggal pindah dari atas tanpa
+                  takut datanya tercampur.
                 </p>
               </div>
             </div>
@@ -106,8 +124,8 @@ export const SignInScreen: React.FC<{
       </main>
 
       <footer className="max-w-6xl w-full mx-auto text-xs text-[#697f7c] flex flex-wrap items-center justify-between gap-2">
-        <span>{APP_BRAND} — Aplikasi Kasir &amp; Tagihan Multi-Usaha</span>
-        <span>Responsif untuk HP, Tablet &amp; Desktop</span>
+        <span>{APP_BRAND} — Teman catatan harian usahamu</span>
+        <span>Nyaman dibuka dari HP, tablet, atau laptop</span>
       </footer>
     </div>
   );
@@ -116,8 +134,9 @@ export const SignInScreen: React.FC<{
 export const BusinessOnboarding: React.FC<{
   onCreateBlank: (name: string, category: string, taxEnabled: boolean, taxLabel: string, taxRate: number) => Promise<void>;
   onLoadTemplate: (tpl: SampleSeedTemplate) => Promise<void>;
+  onOpenAdmin?: () => void;
   busy: boolean;
-}> = ({ onCreateBlank, onLoadTemplate, busy }) => {
+}> = ({ onCreateBlank, onLoadTemplate, onOpenAdmin, busy }) => {
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Umum / Campuran');
   const [taxEnabled, setTaxEnabled] = useState(false);
@@ -132,14 +151,26 @@ export const BusinessOnboarding: React.FC<{
 
   return (
     <div className="max-w-4xl mx-auto py-8 px-4 space-y-8">
-      <div className="space-y-2">
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#102120]">
-          Mulai Usaha Pertama Anda
-        </h1>
-        <p className="text-sm text-[#556b68] max-w-2xl">
-          Buat usaha kosong sesuai kebutuhan sendiri, atau muat contoh usaha siap coba yang tetap
-          bebas Anda ubah seluruh pengaturannya.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-2">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#102120]">
+            Yuk, siapkan usaha pertamamu
+          </h1>
+          <p className="text-sm text-[#556b68] max-w-2xl">
+            Mulai dari kosong sesuai kebutuhan sendiri, atau pakai contoh yang sudah terisi biar bisa
+            langsung lihat alurnya. Semuanya masih bebas diubah kapan saja.
+          </p>
+        </div>
+        {onOpenAdmin && (
+          <button
+            type="button"
+            onClick={onOpenAdmin}
+            className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl bg-white/85 border border-[#0F766E]/25 text-xs font-semibold text-[#0F766E] hover:bg-white transition-colors"
+          >
+            <ShieldCheck className="w-4 h-4" strokeWidth={1.75} />
+            <span>Buka Halaman Admin</span>
+          </button>
+        )}
       </div>
 
       <form onSubmit={handleSubmit} className="glass-surface rounded-3xl p-6 space-y-4">
