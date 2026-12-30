@@ -470,13 +470,13 @@ export const POSView: React.FC<{
       <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#102120]/8">
         <div>
           <h3 className="text-sm font-semibold text-[#102120]">Keranjang</h3>
-          <p className="text-xs text-[#697f7c] tabular-nums">{lines.length} baris item</p>
+          <p className="text-xs text-[#556b68] tabular-nums">{lines.length} baris item</p>
         </div>
         {lines.length > 0 && (
           <button
             type="button"
             onClick={holdCurrentCart}
-            className="min-h-[38px] px-2.5 rounded-xl text-xs font-medium text-[#3c524f] hover:bg-[#102120]/6 inline-flex items-center gap-1"
+            className="min-h-[36px] px-3 rounded-lg text-xs font-medium text-[#3c524f] hover:bg-[#f4f8f7] inline-flex items-center gap-1"
           >
             <PauseCircle className="w-4 h-4" strokeWidth={1.75} />
             <span>Tahan</span>
@@ -512,9 +512,9 @@ export const POSView: React.FC<{
       </div>
 
       {/* Line items */}
-      <div className="flex-1 overflow-y-auto py-3 space-y-2.5 min-h-[120px]">
+      <div className="flex-1 overflow-y-auto py-3 space-y-2 min-h-[120px]">
         {lines.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-center py-8 text-[#697f7c]">
+          <div className="h-full flex flex-col items-center justify-center text-center py-8 text-[#556b68]">
             <ShoppingCart className="w-7 h-7 opacity-40 mb-2" strokeWidth={1.5} />
             <p className="text-xs">Ketuk item di sebelah kiri untuk menambahkan ke keranjang.</p>
           </div>
@@ -522,14 +522,14 @@ export const POSView: React.FC<{
           lines.map((l, idx) => {
             const res = summary.lineResults[idx];
             return (
-              <div key={l.id} className="p-3 rounded-2xl bg-white/80 border border-[#102120]/7 space-y-2">
+              <div key={l.id} className="p-3 rounded-xl inset-surface space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-sm font-medium text-[#102120] truncate">
                       {l.name}
                       {l.variantName ? ` — ${l.variantName}` : ''}
                     </div>
-                    <div className="text-xs text-[#697f7c] tabular-nums">
+                    <div className="text-xs text-[#556b68] tabular-nums">
                       {formatRupiah(l.unitPrice)} / {l.unit}
                       {l.minOrder > 0 && l.qty < l.minOrder ? ` · Ditagih min ${l.minOrder}` : ''}
                     </div>
@@ -543,7 +543,7 @@ export const POSView: React.FC<{
                     <button
                       type="button"
                       onClick={() => updateLineQty(l.id, l.qty - 1)}
-                      className="min-h-[38px] min-w-[38px] rounded-lg bg-[#eef3f2] flex items-center justify-center text-[#102120]"
+                      className="min-h-[36px] min-w-[36px] rounded-lg bg-white border border-[#102120]/10 flex items-center justify-center text-[#102120]"
                     >
                       <Minus className="w-4 h-4" strokeWidth={1.75} />
                     </button>
@@ -553,12 +553,12 @@ export const POSView: React.FC<{
                       step="0.01"
                       value={l.qty}
                       onChange={(e) => updateLineQty(l.id, Number(e.target.value) || 0)}
-                      className="w-16 min-h-[38px] text-center rounded-lg border border-[#102120]/10 bg-white tabular-nums"
+                      className="w-16 min-h-[36px] text-center rounded-lg border border-[#102120]/10 bg-white tabular-nums"
                     />
                     <button
                       type="button"
                       onClick={() => updateLineQty(l.id, l.qty + 1)}
-                      className="min-h-[38px] min-w-[38px] rounded-lg bg-[#eef3f2] flex items-center justify-center text-[#102120]"
+                      className="min-h-[36px] min-w-[36px] rounded-lg bg-white border border-[#102120]/10 flex items-center justify-center text-[#102120]"
                     >
                       <Plus className="w-4 h-4" strokeWidth={1.75} />
                     </button>
@@ -566,7 +566,7 @@ export const POSView: React.FC<{
                   <button
                     type="button"
                     onClick={() => setLines((arr) => arr.filter((x) => x.id !== l.id))}
-                    className="min-h-[38px] w-9 rounded-lg flex items-center justify-center text-rose-600 hover:bg-rose-50"
+                    className="min-h-[36px] w-9 rounded-lg flex items-center justify-center text-rose-600 hover:bg-rose-50"
                   >
                     <Trash2 className="w-4 h-4" strokeWidth={1.75} />
                   </button>
@@ -630,13 +630,13 @@ export const POSView: React.FC<{
     <div className="space-y-4">
       {/* Top toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center p-1 rounded-xl bg-white/85 border border-[#102120]/10 gap-1">
+        <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1">
           {activeRole !== 'staff' && (
             <button
               type="button"
               onClick={() => setSubTab('register')}
-              className={`min-h-[38px] px-3.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                subTab === 'register' ? 'bg-[#0F766E] text-white' : 'text-[#556b68]'
+              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                subTab === 'register' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
               }`}
             >
               Kasir Cepat
@@ -645,8 +645,8 @@ export const POSView: React.FC<{
           <button
             type="button"
             onClick={() => setSubTab('history')}
-            className={`min-h-[38px] px-3.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-              subTab === 'history' ? 'bg-[#0F766E] text-white' : 'text-[#556b68]'
+            className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+              subTab === 'history' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
             }`}
           >
             Order &amp; Riwayat
@@ -659,7 +659,7 @@ export const POSView: React.FC<{
             onClick={() => setShiftModalOpen(true)}
             className={secondaryBtnCls}
           >
-            <Wallet className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+            <Wallet className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
             <span>{activeShift ? 'Shift Aktif' : 'Buka Shift'}</span>
           </button>
         )}
@@ -673,7 +673,7 @@ export const POSView: React.FC<{
               key={c.id}
               type="button"
               onClick={() => restoreHeldCart(c)}
-              className="min-h-[38px] px-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium whitespace-nowrap shrink-0"
+              className="min-h-[44px] px-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium whitespace-nowrap shrink-0"
             >
               Lanjutkan: {c.label} ({c.lines.length} item)
             </button>
@@ -682,11 +682,11 @@ export const POSView: React.FC<{
       )}
 
       {subTab === 'register' && activeRole !== 'staff' ? (
-        <div className="grid md:grid-cols-12 gap-5 items-start">
+        <div className="grid md:grid-cols-12 gap-4 items-start">
           {/* Left catalog grid */}
-          <div className="md:col-span-7 lg:col-span-8 space-y-3.5">
+          <div className="md:col-span-7 lg:col-span-8 space-y-4">
             <div className="relative">
-              <Search className="w-4 h-4 text-[#697f7c] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
+              <Search className="w-4 h-4 text-[#556b68] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
               <input
                 type="search"
                 value={search}
@@ -713,7 +713,7 @@ export const POSView: React.FC<{
                     className="solid-card rounded-2xl p-4 text-left hover:border-[#0F766E]/40 active:scale-[0.98] transition-all flex flex-col justify-between min-h-[112px]"
                   >
                     <div>
-                      <div className="text-[11px] text-[#697f7c] truncate">
+                      <div className="text-[11px] text-[#556b68] truncate">
                         {it.category || it.unit}
                         {it.isPassThrough ? ' · Titipan' : ''}
                       </div>
@@ -721,13 +721,13 @@ export const POSView: React.FC<{
                         {it.name}
                       </div>
                     </div>
-                    <div className="mt-2.5 flex items-baseline justify-between gap-2 tabular-nums">
+                    <div className="mt-3 flex items-baseline justify-between gap-2 tabular-nums">
                       <span className="text-sm font-bold text-[#0F766E]">
                         {formatRupiah(
                           resolveEffectiveUnitPrice(it, it.minOrder ?? 1, channel, selectedCustomer?.tier || 'retail', null)
                         )}
                       </span>
-                      <span className="text-[11px] text-[#697f7c]">/{it.unit}</span>
+                      <span className="text-[11px] text-[#556b68]">/{it.unit}</span>
                     </div>
                   </button>
                 ))}
@@ -736,7 +736,7 @@ export const POSView: React.FC<{
           </div>
 
           {/* Right Cart panel (Tablet Portrait/Landscape & Desktop) */}
-          <div className="hidden md:block md:col-span-5 lg:col-span-4 glass-surface rounded-3xl p-4 md:sticky md:top-20 max-h-[calc(100dvh-6.5rem)]">
+          <div className="hidden md:block md:col-span-5 lg:col-span-4 solid-card rounded-2xl p-4 md:sticky md:top-20 max-h-[calc(100dvh-6.5rem)]">
             {cartPanelContent}
           </div>
 
@@ -746,7 +746,7 @@ export const POSView: React.FC<{
               <button
                 type="button"
                 onClick={() => setMobileCartOpen(true)}
-                className="w-full min-h-[52px] px-4 rounded-2xl bg-[#0F766E] text-white shadow-xl flex items-center justify-between gap-3 tabular-nums"
+                className="w-full min-h-[48px] px-4 rounded-xl bg-[#0F766E] text-white shadow-lg flex items-center justify-between gap-3 tabular-nums"
               >
                 <span className="flex items-center gap-2 text-sm font-medium">
                   <ShoppingCart className="w-4 h-4" strokeWidth={1.75} />
@@ -760,7 +760,7 @@ export const POSView: React.FC<{
       ) : (
         /* History & Status Orders */
         <div className="space-y-4">
-          <div className="inline-flex items-center p-1 rounded-xl bg-white/85 border border-[#102120]/10 gap-1 overflow-x-auto no-scrollbar max-w-full">
+          <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 overflow-x-auto no-scrollbar max-w-full">
             {(
               [
                 ['all', 'Semua'],
@@ -773,8 +773,8 @@ export const POSView: React.FC<{
                 key={key}
                 type="button"
                 onClick={() => setHistoryFilter(key)}
-                className={`min-h-[38px] px-3 rounded-lg text-xs font-medium whitespace-nowrap ${
-                  historyFilter === key ? 'bg-[#0F766E] text-white' : 'text-[#556b68]'
+                className={`min-h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap ${
+                  historyFilter === key ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
                 }`}
               >
                 {label}
@@ -797,7 +797,7 @@ export const POSView: React.FC<{
                       <div className="text-sm font-semibold text-[#102120] tabular-nums">
                         {tx.docNumber} · {tx.customerName || 'Umum'}
                       </div>
-                      <div className="text-xs text-[#697f7c] mt-0.5 tabular-nums">
+                      <div className="text-xs text-[#556b68] mt-1 tabular-nums">
                         {tx.docType === 'invoice' ? 'Invoice' : tx.docType === 'order' ? 'Order' : 'Struk'} ·{' '}
                         {formatDateTimeID(tx.createdAt, business.timezone)}
                         {tx.tableOrRef ? ` · ${tx.tableOrRef}` : ''}
@@ -829,13 +829,13 @@ export const POSView: React.FC<{
 
                   {/* Order status buttons (accessible by Staf too!) */}
                   {!tx.voided && tx.docType === 'order' && business.orderStatuses && (
-                    <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#102120]/7">
+                    <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#102120]/7">
                       {business.orderStatuses.map((st) => (
                         <button
                           key={st}
                           type="button"
                           onClick={() => onUpdateOrderStatus(tx.id, st)}
-                          className={`min-h-[34px] px-3 rounded-lg text-xs font-medium border transition-colors ${
+                          className={`min-h-[36px] px-3 rounded-lg text-xs font-medium border transition-colors ${
                             tx.orderStatus === st
                               ? 'bg-[#0F766E] border-[#0F766E] text-white'
                               : 'bg-white border-[#102120]/10 text-[#4f6663] hover:border-[#0F766E]/40'
@@ -848,7 +848,7 @@ export const POSView: React.FC<{
                   )}
 
                   {activeRole !== 'staff' && (
-                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#102120]/7">
+                    <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#102120]/7">
                       <button
                         type="button"
                         onClick={() =>
@@ -872,9 +872,9 @@ export const POSView: React.FC<{
                             notes: tx.notes,
                           })
                         }
-                        className="min-h-[38px] px-3 rounded-xl border border-[#102120]/10 text-xs font-medium text-[#3c524f] inline-flex items-center gap-1.5 hover:bg-white"
+                        className="min-h-[44px] px-3 rounded-xl bg-white border border-[#102120]/12 text-xs font-medium text-[#102120] inline-flex items-center gap-2 hover:bg-[#f4f8f7]"
                       >
-                        <Printer className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <Printer className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
                         Struk / PDF / WA
                       </button>
                       {!tx.voided && tx.balanceDue > 0 && (
@@ -885,9 +885,9 @@ export const POSView: React.FC<{
                             setPayAmount(String(tx.balanceDue));
                             setPayMethod('Transfer Bank');
                           }}
-                          className="min-h-[38px] px-3 rounded-xl bg-[#E6F4F2] text-[#0F766E] text-xs font-medium inline-flex items-center gap-1.5"
+                          className="min-h-[44px] px-3 rounded-xl bg-white border border-[#102120]/12 text-[#0F766E] text-xs font-medium inline-flex items-center gap-2 hover:bg-[#f4f8f7]"
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                          <CheckCircle2 className="w-4 h-4" strokeWidth={1.75} />
                           Catat Pembayaran
                         </button>
                       )}
@@ -899,9 +899,9 @@ export const POSView: React.FC<{
                             setVoidReason('');
                             setVoidPin('');
                           }}
-                          className="min-h-[38px] px-3 rounded-xl text-rose-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-rose-50"
+                          className="min-h-[44px] px-3 rounded-xl text-rose-700 text-xs font-medium inline-flex items-center gap-2 hover:bg-rose-50"
                         >
-                          <Ban className="w-3.5 h-3.5" strokeWidth={1.75} />
+                          <Ban className="w-4 h-4" strokeWidth={1.75} />
                           Void
                         </button>
                       )}
@@ -939,7 +939,7 @@ export const POSView: React.FC<{
                 if (variantModalItem) pushItemToCart(variantModalItem, v);
                 setVariantModalItem(null);
               }}
-              className="w-full min-h-[52px] px-4 rounded-xl bg-white border border-[#102120]/10 hover:border-[#0F766E] flex items-center justify-between gap-3 transition-colors"
+              className="w-full min-h-[48px] px-4 rounded-xl bg-white border border-[#102120]/10 hover:border-[#0F766E] flex items-center justify-between gap-3 transition-colors"
             >
               <span className="text-sm font-medium text-[#102120]">{v.name}</span>
               <span className="text-sm font-semibold text-[#0F766E] tabular-nums">
@@ -963,7 +963,7 @@ export const POSView: React.FC<{
             <button
               type="button"
               onClick={() => setDocType('sale')}
-              className={`min-h-[38px] rounded-lg text-xs font-medium ${docType === 'sale' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'}`}
+              className={`min-h-[36px] rounded-lg text-xs font-medium ${docType === 'sale' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'}`}
             >
               Kasir Cepat
             </button>
@@ -971,7 +971,7 @@ export const POSView: React.FC<{
               <button
                 type="button"
                 onClick={() => setDocType('order')}
-                className={`min-h-[38px] rounded-lg text-xs font-medium ${docType === 'order' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'}`}
+                className={`min-h-[36px] rounded-lg text-xs font-medium ${docType === 'order' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'}`}
               >
                 Order Status
               </button>
@@ -980,7 +980,7 @@ export const POSView: React.FC<{
               <button
                 type="button"
                 onClick={() => setDocType('invoice')}
-                className={`min-h-[38px] rounded-lg text-xs font-medium ${docType === 'invoice' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'}`}
+                className={`min-h-[36px] rounded-lg text-xs font-medium ${docType === 'invoice' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'}`}
               >
                 Invoice
               </button>
@@ -1058,7 +1058,7 @@ export const POSView: React.FC<{
           </div>
 
           {/* Split Payment */}
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-[#102120]">Pembayaran (Mendukung Split Payment)</span>
               <button
@@ -1078,7 +1078,7 @@ export const POSView: React.FC<{
               const rowAmount = Math.max(0, Number(p.amount) || 0);
               const showQrisBtn = p.method === 'QRIS' && rowAmount > 0 && !!business.qrisStaticPayload;
               return (
-                <div key={p.id} className="space-y-1.5">
+                <div key={p.id} className="space-y-2">
                   <div className="grid grid-cols-12 gap-2 items-center">
                     <select
                       value={p.method}
@@ -1123,7 +1123,7 @@ export const POSView: React.FC<{
                           title: payments.length > 1 ? `QRIS Split #${idx + 1}` : 'Pembayaran QRIS Dinamis',
                         })
                       }
-                      className={`${secondaryBtnCls} w-full justify-center text-[#0F766E] border-[#0F766E]/25 bg-[#E6F4F2]/50`}
+                      className={`${secondaryBtnCls} w-full justify-center text-[#0F766E]`}
                     >
                       <QrCode className="w-4 h-4" strokeWidth={1.75} />
                       <span>Tampilkan QRIS Dinamis ({formatRupiah(rowAmount)})</span>
@@ -1134,7 +1134,7 @@ export const POSView: React.FC<{
             })}
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-[#f4f8f7] border border-[#102120]/8 space-y-1 text-sm tabular-nums">
+          <div className="p-4 rounded-xl inset-surface space-y-1 text-sm tabular-nums">
             <div className="flex justify-between font-bold text-[#102120]">
               <span>Grand Total</span>
               <span>{formatRupiah(summary.grandTotal)}</span>
@@ -1244,7 +1244,7 @@ export const POSView: React.FC<{
                   title: `QRIS Tagihan — ${payTx?.docNumber || ''}`,
                 })
               }
-              className={`${secondaryBtnCls} w-full justify-center text-[#0F766E] border-[#0F766E]/25 bg-[#E6F4F2]/50`}
+              className={`${secondaryBtnCls} w-full justify-center text-[#0F766E]`}
             >
               <QrCode className="w-4 h-4" strokeWidth={1.75} />
               <span>Tampilkan QRIS Dinamis</span>
@@ -1329,18 +1329,18 @@ export const POSView: React.FC<{
             </button>
           </form>
         ) : (
-          <div className="space-y-5">
-            <div className="p-4 rounded-2xl bg-[#f4f8f7] space-y-1.5 text-sm tabular-nums">
+          <div className="space-y-4">
+            <div className="p-4 rounded-xl inset-surface space-y-2 text-sm tabular-nums">
               <div className="flex justify-between">
-                <span className="text-[#59706d]">Modal Awal</span>
+                <span className="text-[#556b68]">Modal Awal</span>
                 <span>{formatRupiah(activeShift.openingCash)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#59706d]">Penjualan Tunai</span>
+                <span className="text-[#556b68]">Penjualan Tunai</span>
                 <span>{formatRupiah(activeShift.cashSales ?? 0)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#59706d]">Kas Masuk / Keluar</span>
+                <span className="text-[#556b68]">Kas Masuk / Keluar</span>
                 <span>
                   +{formatRupiah(activeShift.cashIn ?? 0)} / -{formatRupiah(activeShift.cashOut ?? 0)}
                 </span>
@@ -1359,7 +1359,7 @@ export const POSView: React.FC<{
                 setCashLogAmount('');
                 setCashLogReason('');
               }}
-              className="space-y-2.5"
+              className="space-y-3"
             >
               <div className="text-xs font-semibold text-[#102120]">Catat Kas Masuk / Keluar Kecil</div>
               <div className="grid grid-cols-3 gap-2">

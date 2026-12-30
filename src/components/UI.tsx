@@ -1,23 +1,24 @@
 import React from 'react';
 import { X } from 'lucide-react';
 
+/* Strict 4-point grid, concentric radii, 60:30:10 hierarchy */
 export const inputCls =
-  'w-full min-h-[44px] px-3.5 rounded-xl bg-white border border-[#102120]/12 text-[#102120] placeholder:text-[#7c908d] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/25 focus:border-[#0F766E] transition-all';
+  'w-full min-h-[44px] px-3 rounded-xl bg-white border border-[#102120]/12 text-[#102120] placeholder:text-[#7c908d] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E] transition-all';
 
 export const selectCls =
-  'w-full min-h-[44px] px-3 rounded-xl bg-white border border-[#102120]/12 text-[#102120] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/25 focus:border-[#0F766E] transition-all';
+  'w-full min-h-[44px] px-3 rounded-xl bg-white border border-[#102120]/12 text-[#102120] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E] transition-all';
 
 export const primaryBtnCls =
-  'inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-[#0F766E] text-white text-sm font-medium hover:bg-[#0D625C] active:scale-[0.99] transition-all whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed';
+  'inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-[#0F766E] text-white text-sm font-semibold hover:bg-[#0D625C] active:scale-[0.99] transition-all whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed';
 
 export const secondaryBtnCls =
-  'inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-white/85 border border-[#102120]/12 text-[#102120] text-sm font-medium hover:bg-white transition-all whitespace-nowrap shrink-0 disabled:opacity-50';
+  'inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-white border border-[#102120]/12 text-[#102120] text-sm font-medium hover:bg-[#f4f8f7] transition-all whitespace-nowrap shrink-0 disabled:opacity-50';
 
 export const ghostBtnCls =
-  'inline-flex items-center justify-center gap-2 min-h-[44px] px-3 py-2 rounded-xl text-[#455b58] text-sm font-medium hover:bg-[#0F766E]/8 hover:text-[#0F766E] transition-all whitespace-nowrap shrink-0';
+  'inline-flex items-center justify-center gap-2 min-h-[44px] px-3 py-2 rounded-xl text-[#455b58] text-sm font-medium hover:bg-[#102120]/5 hover:text-[#102120] transition-all whitespace-nowrap shrink-0';
 
 export const dangerBtnCls =
-  'inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-rose-600 text-white text-sm font-medium hover:bg-rose-700 transition-all whitespace-nowrap shrink-0 disabled:opacity-50';
+  'inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 transition-all whitespace-nowrap shrink-0 disabled:opacity-50';
 
 export function Field({
   label,
@@ -29,10 +30,10 @@ export function Field({
   children: React.ReactNode;
 }) {
   return (
-    <label className="block space-y-1.5">
+    <label className="block space-y-1">
       <span className="block text-xs font-medium text-[#3c524f]">{label}</span>
       {children}
-      {hint && <span className="block text-xs text-[#697f7c]">{hint}</span>}
+      {hint && <span className="block text-xs text-[#697f7c] pt-1">{hint}</span>}
     </label>
   );
 }
@@ -58,7 +59,7 @@ export function SwitchRow({
     >
       <div className="min-w-0">
         <div className="text-sm font-medium text-[#102120]">{label}</div>
-        {description && <div className="text-xs text-[#617774] mt-0.5">{description}</div>}
+        {description && <div className="text-xs text-[#617774] mt-1">{description}</div>}
       </div>
       <span
         className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ${
@@ -75,6 +76,7 @@ export function SwitchRow({
   );
 }
 
+/* Layer 2 floating modal: outer rounded-3xl (24px) with body padding p-4 (16px) -> inner rounded-xl/lg */
 export function Modal({
   open,
   onClose,
@@ -100,10 +102,10 @@ export function Modal({
         className={`w-full ${maxWidth} max-h-[92dvh] flex flex-col bg-[#f7faf9] sm:rounded-3xl rounded-t-3xl border border-white/90 shadow-2xl overflow-hidden`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-[#102120]/8 bg-white/80 backdrop-blur-md">
+        <div className="flex items-start justify-between gap-3 px-4 sm:px-6 py-4 border-b border-[#102120]/8 bg-white/88 backdrop-blur-md">
           <div className="min-w-0">
             <h3 className="text-base font-semibold text-[#102120] truncate">{title}</h3>
-            {subtitle && <p className="text-xs text-[#5d7471] mt-0.5 truncate">{subtitle}</p>}
+            {subtitle && <p className="text-xs text-[#5d7471] mt-1 truncate">{subtitle}</p>}
           </div>
           <button
             type="button"
@@ -114,7 +116,7 @@ export function Modal({
             <X className="w-5 h-5" strokeWidth={1.75} />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto p-5 pb-safe">{children}</div>
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 pb-safe">{children}</div>
       </div>
     </div>
   );
@@ -133,7 +135,7 @@ export function EmptyState({
 }) {
   return (
     <div className="solid-card rounded-2xl p-8 text-center flex flex-col items-center justify-center">
-      <div className="w-12 h-12 rounded-2xl bg-[#E6F4F2] text-[#0F766E] flex items-center justify-center mb-3">
+      <div className="w-12 h-12 rounded-xl bg-[#f4f8f7] border border-[#102120]/6 text-[#0F766E] flex items-center justify-center mb-4">
         {icon}
       </div>
       <h4 className="text-sm font-semibold text-[#102120]">{title}</h4>
@@ -143,7 +145,15 @@ export function EmptyState({
   );
 }
 
-export function Toast({ message, tone = 'success', onClose }: { message: string; tone?: 'success' | 'error' | 'info'; onClose: () => void }) {
+export function Toast({
+  message,
+  tone = 'success',
+  onClose,
+}: {
+  message: string;
+  tone?: 'success' | 'error' | 'info';
+  onClose: () => void;
+}) {
   const toneCls =
     tone === 'error'
       ? 'bg-rose-700 text-white'
@@ -155,7 +165,7 @@ export function Toast({ message, tone = 'success', onClose }: { message: string;
       <button
         type="button"
         onClick={onClose}
-        className={`pointer-events-auto min-h-[44px] px-4 py-2.5 rounded-2xl shadow-lg text-sm font-medium ${toneCls} max-w-sm text-left`}
+        className={`pointer-events-auto min-h-[44px] px-4 py-2 rounded-xl shadow-lg text-sm font-medium ${toneCls} max-w-sm text-left`}
       >
         {message}
       </button>

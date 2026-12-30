@@ -325,17 +325,17 @@ export const BusinessView: React.FC<{
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Manajemen Bisnis</h1>
-          <p className="text-xs text-[#59706d] mt-1">
+          <p className="text-xs text-[#556b68] mt-1">
             Laporan laba bersih, pajak, pelanggan, supplier, beban operasional, shift, dan pengaturan usaha.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => setNewBizModal(true)} className={secondaryBtnCls}>
-            <Store className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+            <Store className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
             <span>Usaha Baru</span>
           </button>
           <button type="button" onClick={onSignOut} className={secondaryBtnCls}>
@@ -345,7 +345,7 @@ export const BusinessView: React.FC<{
       </div>
 
       {/* Sub tabs */}
-      <div className="flex items-center gap-1 p-1 rounded-xl bg-white/85 border border-[#102120]/10 overflow-x-auto no-scrollbar max-w-full">
+      <div className="flex items-center gap-1 p-1 rounded-xl bg-[#102120]/6 overflow-x-auto no-scrollbar max-w-full">
         {(
           [
             ['reports', 'Laporan', BarChart3],
@@ -359,18 +359,18 @@ export const BusinessView: React.FC<{
             key={key}
             type="button"
             onClick={() => setSubTab(key)}
-            className={`min-h-[38px] px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
-              subTab === key ? 'bg-[#0F766E] text-white' : 'text-[#556b68] hover:text-[#102120]'
+            className={`min-h-[36px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
+              subTab === key ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
             }`}
           >
-            <Icon className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <Icon className="w-4 h-4" strokeWidth={1.75} />
             {label}
           </button>
         ))}
       </div>
 
       {subTab === 'reports' && (
-        <div className="space-y-5">
+        <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-end gap-2">
             <button type="button" onClick={handleExportCsv} className={secondaryBtnCls}>
               <Download className="w-4 h-4" strokeWidth={1.75} />
@@ -383,16 +383,16 @@ export const BusinessView: React.FC<{
           </div>
 
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div className="glass-surface rounded-2xl p-5 space-y-2 text-sm tabular-nums">
-              <h3 className="text-xs font-semibold text-[#59706d]">Laba &amp; Rugi</h3>
+            <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-2 text-sm tabular-nums">
+              <h3 className="text-xs font-semibold text-[#556b68]">Laba &amp; Rugi</h3>
               <div className="flex justify-between"><span>Omzet Kotor</span><span>{formatRupiah(report.grossSales)}</span></div>
-              <div className="flex justify-between text-[#59706d]"><span>Diskon</span><span>-{formatRupiah(report.discounts)}</span></div>
+              <div className="flex justify-between text-[#556b68]"><span>Diskon</span><span>-{formatRupiah(report.discounts)}</span></div>
               <div className="flex justify-between font-medium"><span>Omzet Bersih</span><span>{formatRupiah(report.netRevenue)}</span></div>
               {canViewHpp && (
                 <>
-                  <div className="flex justify-between text-[#59706d]"><span>Total HPP (Snapshot)</span><span>-{formatRupiah(report.hpp)}</span></div>
+                  <div className="flex justify-between text-[#556b68]"><span>Total HPP (Snapshot)</span><span>-{formatRupiah(report.hpp)}</span></div>
                   <div className="flex justify-between font-medium"><span>Laba Kotor</span><span>{formatRupiah(report.grossProfit)}</span></div>
-                  <div className="flex justify-between text-[#59706d]"><span>Beban Operasional</span><span>-{formatRupiah(report.opex)}</span></div>
+                  <div className="flex justify-between text-[#556b68]"><span>Beban Operasional</span><span>-{formatRupiah(report.opex)}</span></div>
                   <div className="flex justify-between pt-2 border-t border-[#102120]/10 font-bold text-base text-[#0F766E]">
                     <span>Laba Bersih</span>
                     <span>{formatRupiah(report.netProfit)}</span>
@@ -401,8 +401,8 @@ export const BusinessView: React.FC<{
               )}
             </div>
 
-            <div className="glass-surface rounded-2xl p-5 space-y-2 text-sm tabular-nums">
-              <h3 className="text-xs font-semibold text-[#59706d]">Pajak, Service &amp; Non-Omzet</h3>
+            <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-2 text-sm tabular-nums">
+              <h3 className="text-xs font-semibold text-[#556b68]">Pajak, Service &amp; Non-Omzet</h3>
               <div className="flex justify-between"><span>DPP</span><span>{formatRupiah(report.totalDpp)}</span></div>
               <div className="flex justify-between"><span>{business.taxLabel}</span><span>{formatRupiah(report.totalTax)}</span></div>
               <div className="flex justify-between"><span>Potongan {business.pphLabel || 'PPh'}</span><span>-{formatRupiah(report.totalPph)}</span></div>
@@ -411,10 +411,10 @@ export const BusinessView: React.FC<{
               <div className="flex justify-between pt-2 border-t border-[#102120]/10"><span>Selisih Pembulatan</span><span>{formatRupiah(report.totalRounding)}</span></div>
             </div>
 
-            <div className="glass-surface rounded-2xl p-5 space-y-2 text-sm tabular-nums">
-              <h3 className="text-xs font-semibold text-[#59706d]">Arus Pembayaran &amp; Piutang</h3>
+            <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-2 text-sm tabular-nums">
+              <h3 className="text-xs font-semibold text-[#556b68]">Arus Pembayaran &amp; Piutang</h3>
               {report.byMethod.length === 0 ? (
-                <p className="text-xs text-[#697f7c]">Belum ada pembayaran tercatat.</p>
+                <p className="text-xs text-[#556b68]">Belum ada pembayaran tercatat.</p>
               ) : (
                 report.byMethod.map(([method, amt]) => (
                   <div key={method} className="flex justify-between">
@@ -437,8 +437,8 @@ export const BusinessView: React.FC<{
       )}
 
       {subTab === 'contacts' && (
-        <div className="grid lg:grid-cols-2 gap-5">
-          <div className="solid-card rounded-3xl p-5 space-y-4">
+        <div className="grid lg:grid-cols-2 gap-4">
+          <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-4">
             <h3 className="text-sm font-semibold text-[#102120]">Pelanggan &amp; Klien</h3>
             <form
               onSubmit={async (e) => {
@@ -455,13 +455,13 @@ export const BusinessView: React.FC<{
                 setCPhone('');
                 setCTaxId('');
               }}
-              className="space-y-2.5"
+              className="space-y-3"
             >
-              <div className="grid sm:grid-cols-2 gap-2.5">
+              <div className="grid sm:grid-cols-2 gap-3">
                 <input type="text" required placeholder="Nama pelanggan / klien" value={cName} onChange={(e) => setCName(e.target.value)} className={inputCls} />
                 <input type="text" placeholder="No. HP / WhatsApp" value={cPhone} onChange={(e) => setCPhone(e.target.value)} className={inputCls} />
               </div>
-              <div className="grid sm:grid-cols-2 gap-2.5">
+              <div className="grid sm:grid-cols-2 gap-3">
                 <input type="text" placeholder="NIK / NPWP (opsional)" value={cTaxId} onChange={(e) => setCTaxId(e.target.value)} className={inputCls} />
                 <select value={cTier} onChange={(e) => setCTier(e.target.value as CustomerTier)} className={selectCls}>
                   <option value="retail">Eceran / Reguler</option>
@@ -476,15 +476,15 @@ export const BusinessView: React.FC<{
             </form>
             <div className="divide-y divide-[#102120]/7">
               {customers.map((c) => (
-                <div key={c.id} className="py-2.5 flex items-center justify-between gap-3">
+                <div key={c.id} className="py-3 flex items-center justify-between gap-3">
                   <div>
                     <div className="text-sm font-medium text-[#102120]">{c.name}</div>
-                    <div className="text-xs text-[#697f7c] tabular-nums">
+                    <div className="text-xs text-[#556b68] tabular-nums">
                       {c.tier} {c.phone ? `· ${c.phone}` : ''}
                       {c.receivableBalance > 0 ? ` · Piutang ${formatRupiah(c.receivableBalance)}` : ''}
                     </div>
                   </div>
-                  <button type="button" onClick={() => onDeleteCustomer(c.id)} className="min-h-[38px] w-9 flex items-center justify-center text-rose-600 rounded-lg hover:bg-rose-50">
+                  <button type="button" onClick={() => onDeleteCustomer(c.id)} className="min-h-[36px] w-9 flex items-center justify-center text-rose-600 rounded-lg hover:bg-rose-50">
                     <Trash2 className="w-4 h-4" strokeWidth={1.75} />
                   </button>
                 </div>
@@ -492,7 +492,7 @@ export const BusinessView: React.FC<{
             </div>
           </div>
 
-          <div className="solid-card rounded-3xl p-5 space-y-4">
+          <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-4">
             <h3 className="text-sm font-semibold text-[#102120]">Supplier</h3>
             <form
               onSubmit={async (e) => {
@@ -502,7 +502,7 @@ export const BusinessView: React.FC<{
                 setSName('');
                 setSPhone('');
               }}
-              className="space-y-2.5"
+              className="space-y-3"
             >
               <input type="text" required placeholder="Nama supplier" value={sName} onChange={(e) => setSName(e.target.value)} className={inputCls} />
               <input type="text" placeholder="No. telepon" value={sPhone} onChange={(e) => setSPhone(e.target.value)} className={inputCls} />
@@ -513,12 +513,12 @@ export const BusinessView: React.FC<{
             </form>
             <div className="divide-y divide-[#102120]/7">
               {suppliers.map((s) => (
-                <div key={s.id} className="py-2.5 flex items-center justify-between gap-3">
+                <div key={s.id} className="py-3 flex items-center justify-between gap-3">
                   <div>
                     <div className="text-sm font-medium text-[#102120]">{s.name}</div>
-                    <div className="text-xs text-[#697f7c]">{s.phone || '-'}</div>
+                    <div className="text-xs text-[#556b68]">{s.phone || '-'}</div>
                   </div>
-                  <button type="button" onClick={() => onDeleteSupplier(s.id)} className="min-h-[38px] w-9 flex items-center justify-center text-rose-600 rounded-lg hover:bg-rose-50">
+                  <button type="button" onClick={() => onDeleteSupplier(s.id)} className="min-h-[36px] w-9 flex items-center justify-center text-rose-600 rounded-lg hover:bg-rose-50">
                     <Trash2 className="w-4 h-4" strokeWidth={1.75} />
                   </button>
                 </div>
@@ -529,7 +529,7 @@ export const BusinessView: React.FC<{
       )}
 
       {subTab === 'expenses' && (
-        <div className="solid-card rounded-3xl p-5 space-y-5">
+        <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-4">
           <h3 className="text-sm font-semibold text-[#102120]">Catat Beban Operasional (OpEx)</h3>
           <form
             onSubmit={async (e) => {
@@ -544,7 +544,7 @@ export const BusinessView: React.FC<{
               setETitle('');
               setEAmt('');
             }}
-            className="grid sm:grid-cols-5 gap-2.5 items-end"
+            className="grid sm:grid-cols-5 gap-3 items-end"
           >
             <Field label="Keterangan">
               <input type="text" required value={eTitle} onChange={(e) => setETitle(e.target.value)} placeholder="Listrik, Sewa, Gaji" className={inputCls} />
@@ -580,11 +580,11 @@ export const BusinessView: React.FC<{
                 <div key={exp.id} className="py-3 flex items-center justify-between gap-3">
                   <div>
                     <div className="text-sm font-medium text-[#102120]">{exp.title}</div>
-                    <div className="text-xs text-[#697f7c] tabular-nums">{exp.category} · {exp.date}</div>
+                    <div className="text-xs text-[#556b68] tabular-nums">{exp.category} · {exp.date}</div>
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="text-sm font-semibold tabular-nums text-[#102120]">{formatRupiah(exp.amount)}</span>
-                    <button type="button" onClick={() => onDeleteExpense(exp.id)} className="min-h-[38px] w-9 flex items-center justify-center text-rose-600 rounded-lg hover:bg-rose-50">
+                    <button type="button" onClick={() => onDeleteExpense(exp.id)} className="min-h-[36px] w-9 flex items-center justify-center text-rose-600 rounded-lg hover:bg-rose-50">
                       <Trash2 className="w-4 h-4" strokeWidth={1.75} />
                     </button>
                   </div>
@@ -596,18 +596,18 @@ export const BusinessView: React.FC<{
       )}
 
       {subTab === 'shifts' && (
-        <div className="grid lg:grid-cols-2 gap-5">
-          <div className="solid-card rounded-3xl p-5 space-y-3">
+        <div className="grid lg:grid-cols-2 gap-4">
+          <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-3">
             <h3 className="text-sm font-semibold text-[#102120]">Riwayat Shift Kasir</h3>
             {shifts.length === 0 ? (
-              <p className="text-xs text-[#697f7c] py-4">Belum ada riwayat shift.</p>
+              <p className="text-xs text-[#556b68] py-4">Belum ada riwayat shift.</p>
             ) : (
               <div className="divide-y divide-[#102120]/7 text-sm tabular-nums">
                 {shifts.map((s) => (
                   <div key={s.id} className="py-3 flex justify-between gap-3">
                     <div>
                       <div className="font-medium text-[#102120]">{s.cashierName} · {s.status === 'open' ? 'Aktif' : 'Tutup'}</div>
-                      <div className="text-xs text-[#697f7c]">{formatDateTimeID(s.createdAt, business.timezone)}</div>
+                      <div className="text-xs text-[#556b68]">{formatDateTimeID(s.createdAt, business.timezone)}</div>
                     </div>
                     <div className="text-right">
                       <div>Ekspektasi {formatRupiah(s.expectedCash ?? s.openingCash)}</div>
@@ -623,17 +623,17 @@ export const BusinessView: React.FC<{
             )}
           </div>
 
-          <div className="solid-card rounded-3xl p-5 space-y-3">
+          <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-3">
             <h3 className="text-sm font-semibold text-[#102120]">Log Mutasi Stok &amp; Void</h3>
             {movements.length === 0 ? (
-              <p className="text-xs text-[#697f7c] py-4">Belum ada aktivitas stok.</p>
+              <p className="text-xs text-[#556b68] py-4">Belum ada aktivitas stok.</p>
             ) : (
               <div className="divide-y divide-[#102120]/7 text-xs tabular-nums">
                 {movements.slice(0, 25).map((m) => (
-                  <div key={m.id} className="py-2.5 flex justify-between gap-2">
+                  <div key={m.id} className="py-3 flex justify-between gap-2">
                     <div>
                       <div className="font-medium text-[#102120]">{m.itemName}</div>
-                      <div className="text-[#697f7c]">{m.type} {m.referenceDoc ? `· ${m.referenceDoc}` : ''} {m.notes ? `· ${m.notes}` : ''}</div>
+                      <div className="text-[#556b68]">{m.type} {m.referenceDoc ? `· ${m.referenceDoc}` : ''} {m.notes ? `· ${m.notes}` : ''}</div>
                     </div>
                     <div className={`font-semibold shrink-0 ${m.qtyDelta >= 0 ? 'text-[#0F766E]' : 'text-rose-700'}`}>
                       {m.qtyDelta > 0 ? '+' : ''}{m.qtyDelta} {m.unit}
@@ -647,9 +647,9 @@ export const BusinessView: React.FC<{
       )}
 
       {subTab === 'settings' && (
-        <div className="space-y-5">
+        <div className="space-y-4">
           {/* Switch business & Role preview */}
-          <div className="solid-card rounded-3xl p-5 grid sm:grid-cols-2 gap-4">
+          <div className="solid-card rounded-2xl p-4 sm:p-6 grid sm:grid-cols-2 gap-4">
             <Field label="Pindah Usaha Aktif">
               <select value={business.id} onChange={(e) => onSwitchBusiness(e.target.value)} className={selectCls}>
                 {businesses.map((b) => (
@@ -666,9 +666,9 @@ export const BusinessView: React.FC<{
             </Field>
           </div>
 
-          <form onSubmit={handleSaveSettings} className="solid-card rounded-3xl p-5 space-y-5">
+          <form onSubmit={handleSaveSettings} className="solid-card rounded-2xl p-4 sm:p-6 space-y-6">
             <h3 className="text-sm font-semibold text-[#102120]">Identitas, Pajak, Pembulatan &amp; Modul</h3>
-            <div className="grid sm:grid-cols-2 gap-3.5">
+            <div className="grid sm:grid-cols-2 gap-4">
               <Field label="Nama Usaha"><input type="text" value={cfg.name} onChange={(e) => setCfg({ ...cfg, name: e.target.value })} className={inputCls} /></Field>
               <Field label="Telepon"><input type="text" value={cfg.phone || ''} onChange={(e) => setCfg({ ...cfg, phone: e.target.value })} className={inputCls} /></Field>
               <Field label="Alamat"><input type="text" value={cfg.address || ''} onChange={(e) => setCfg({ ...cfg, address: e.target.value })} className={inputCls} /></Field>
@@ -679,14 +679,14 @@ export const BusinessView: React.FC<{
             </div>
 
             {/* QRIS Statis (Pengganti Info Rekening Bank) */}
-            <div className="pt-4 border-t border-[#102120]/10 space-y-3.5">
+            <div className="pt-4 border-t border-[#102120]/10 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h4 className="text-sm font-semibold text-[#102120] flex items-center gap-2">
                     <QrCode className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
                     <span>QRIS Statis (Pembayaran Utama)</span>
                   </h4>
-                  <p className="text-xs text-[#59706d] mt-0.5">
+                  <p className="text-xs text-[#556b68] mt-1">
                     Tempel string EMVCo atau unggah gambar standee QRIS statis. Nominal belanja otomatis terisi saat pelanggan scan.
                   </p>
                 </div>
@@ -720,15 +720,15 @@ export const BusinessView: React.FC<{
                   value={cfg.qrisStaticPayload || ''}
                   onChange={(e) => setCfg({ ...cfg, qrisStaticPayload: e.target.value })}
                   placeholder="00020101021126..."
-                  className={`${inputCls} py-2.5 text-xs break-all`}
+                  className={`${inputCls} py-3 text-xs break-all`}
                 />
               </Field>
 
               {qrisCheck && (
                 <div
-                  className={`rounded-xl px-3.5 py-2.5 text-xs border ${
+                  className={`rounded-xl px-4 py-3 text-xs border ${
                     qrisCheck.valid
-                      ? 'bg-[#E6F4F2]/75 border-[#0F766E]/20 text-[#0F766E]'
+                      ? 'inset-surface text-[#0F766E]'
                       : 'bg-rose-50 border-rose-200 text-rose-700'
                   }`}
                 >
@@ -776,7 +776,7 @@ export const BusinessView: React.FC<{
               )}
             </div>
 
-            <div className="pt-3 border-t border-[#102120]/8 grid sm:grid-cols-3 gap-3.5">
+            <div className="pt-4 border-t border-[#102120]/8 grid sm:grid-cols-3 gap-4">
               <Field label="Label Pajak"><input type="text" value={cfg.taxLabel} onChange={(e) => setCfg({ ...cfg, taxLabel: e.target.value })} className={inputCls} /></Field>
               <Field label="Tarif Pajak (%)"><input type="number" inputMode="decimal" value={cfg.taxRate} onChange={(e) => setCfg({ ...cfg, taxRate: Number(e.target.value) })} className={`${inputCls} tabular-nums`} /></Field>
               <Field label="Mode Pajak">
@@ -790,7 +790,7 @@ export const BusinessView: React.FC<{
               <Field label="Tarif PPh (%)"><input type="number" inputMode="decimal" value={cfg.pphRate ?? 2} onChange={(e) => setCfg({ ...cfg, pphRate: Number(e.target.value) })} className={`${inputCls} tabular-nums`} /></Field>
             </div>
 
-            <div className="pt-3 border-t border-[#102120]/8 divide-y divide-[#102120]/7">
+            <div className="pt-4 border-t border-[#102120]/8 divide-y divide-[#102120]/7">
               <SwitchRow label="Aktifkan Pajak Default" checked={cfg.taxEnabled} onChange={(v) => setCfg({ ...cfg, taxEnabled: v })} />
               <SwitchRow label="Aktifkan Biaya Layanan Default" checked={!!cfg.serviceEnabled} onChange={(v) => setCfg({ ...cfg, serviceEnabled: v })} />
               <SwitchRow label="Biaya Layanan Ikut Kena Pajak" checked={!!cfg.serviceTaxable} onChange={(v) => setCfg({ ...cfg, serviceTaxable: v })} />
@@ -801,7 +801,7 @@ export const BusinessView: React.FC<{
               <SwitchRow label="Modul Shift & Kas Kasir" checked={!!cfg.enableShifts} onChange={(v) => setCfg({ ...cfg, enableShifts: v })} />
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-3.5 pt-2">
+            <div className="grid sm:grid-cols-2 gap-4 pt-2">
               <Field label="Kelipatan Pembulatan">
                 <select value={cfg.roundingStep ?? 100} onChange={(e) => setCfg({ ...cfg, roundingStep: Number(e.target.value) })} className={selectCls}>
                   <option value={100}>Rp 100</option>
@@ -813,7 +813,7 @@ export const BusinessView: React.FC<{
                 <input type="text" value={statusesText} onChange={(e) => setStatusesText(e.target.value)} className={inputCls} />
               </Field>
               <Field label="Prefix Struk / Order / Invoice / Quotation">
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-4 gap-2">
                   <input type="text" value={cfg.prefixSale || 'SL'} onChange={(e) => setCfg({ ...cfg, prefixSale: e.target.value })} className={inputCls} />
                   <input type="text" value={cfg.prefixOrder || 'ORD'} onChange={(e) => setCfg({ ...cfg, prefixOrder: e.target.value })} className={inputCls} />
                   <input type="text" value={cfg.prefixInvoice || 'INV'} onChange={(e) => setCfg({ ...cfg, prefixInvoice: e.target.value })} className={inputCls} />
@@ -838,7 +838,7 @@ export const BusinessView: React.FC<{
           />
 
           {/* Staff / Role management */}
-          <div className="solid-card rounded-3xl p-5 space-y-4">
+          <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-4">
             <h3 className="text-sm font-semibold text-[#102120]">Tim &amp; Role (Owner, Admin, Kasir, Staf, Pelanggan)</h3>
             <form
               onSubmit={async (e) => {
@@ -853,7 +853,7 @@ export const BusinessView: React.FC<{
                 });
                 setStName('');
               }}
-              className="grid sm:grid-cols-4 gap-2.5 items-end"
+              className="grid sm:grid-cols-4 gap-3 items-end"
             >
               <Field label="Nama"><input type="text" required value={stName} onChange={(e) => setStName(e.target.value)} className={inputCls} /></Field>
               <Field label="Role">
@@ -868,12 +868,12 @@ export const BusinessView: React.FC<{
             </form>
             <div className="divide-y divide-[#102120]/7">
               {staff.map((m) => (
-                <div key={m.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
+                <div key={m.id} className="py-3 flex items-center justify-between gap-3 text-sm">
                   <div>
                     <div className="font-medium text-[#102120]">{m.name}</div>
-                    <div className="text-xs text-[#697f7c]">{ROLE_LABELS[m.role]} · Maks diskon {m.maxDiscountPercent}% · {m.canViewHpp ? 'Boleh lihat HPP' : 'Tanpa HPP'}</div>
+                    <div className="text-xs text-[#556b68]">{ROLE_LABELS[m.role]} · Maks diskon {m.maxDiscountPercent}% · {m.canViewHpp ? 'Boleh lihat HPP' : 'Tanpa HPP'}</div>
                   </div>
-                  <button type="button" onClick={() => onDeleteStaff(m.id)} className="min-h-[38px] w-9 flex items-center justify-center text-rose-600 rounded-lg hover:bg-rose-50">
+                  <button type="button" onClick={() => onDeleteStaff(m.id)} className="min-h-[36px] w-9 flex items-center justify-center text-rose-600 rounded-lg hover:bg-rose-50">
                     <Trash2 className="w-4 h-4" strokeWidth={1.75} />
                   </button>
                 </div>
@@ -885,7 +885,7 @@ export const BusinessView: React.FC<{
 
       {/* Create New Business Modal */}
       <Modal open={newBizModal} onClose={() => setNewBizModal(false)} title="Tambah Usaha Baru" maxWidth="max-w-lg">
-        <div className="space-y-5">
+        <div className="space-y-4">
           <form
             onSubmit={async (e) => {
               e.preventDefault();

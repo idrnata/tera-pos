@@ -255,11 +255,11 @@ export const CatalogView: React.FC<{
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Katalog Universal</h1>
-          <p className="text-xs text-[#59706d] mt-1">
+          <p className="text-xs text-[#556b68] mt-1">
             Barang jadi, produk resep/kemasan, maupun jasa murni dengan aturan satuan fleksibel.
           </p>
         </div>
@@ -272,7 +272,7 @@ export const CatalogView: React.FC<{
       {/* Filter Toolbar */}
       <div className="flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1">
-          <Search className="w-4 h-4 text-[#697f7c] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
+          <Search className="w-4 h-4 text-[#556b68] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
           <input
             type="search"
             value={search}
@@ -281,14 +281,14 @@ export const CatalogView: React.FC<{
             className={`${inputCls} pl-10`}
           />
         </div>
-        <div className="inline-flex items-center p-1 rounded-xl bg-white/80 border border-[#102120]/8 gap-1 overflow-x-auto no-scrollbar shrink-0">
+        <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 overflow-x-auto no-scrollbar shrink-0">
           {(['all', 'direct', 'recipe', 'service'] as const).map((m) => (
             <button
               key={m}
               type="button"
               onClick={() => setModeFilter(m)}
-              className={`min-h-[38px] px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
-                modeFilter === m ? 'bg-[#0F766E] text-white' : 'text-[#556b68] hover:text-[#102120]'
+              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+                modeFilter === m ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
               }`}
             >
               {m === 'all' ? 'Semua' : MODE_LABEL[m]}
@@ -310,7 +310,7 @@ export const CatalogView: React.FC<{
           }
         />
       ) : (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {filtered.map((item) => {
             const margin =
               item.price > 0 && !item.isPassThrough
@@ -325,7 +325,7 @@ export const CatalogView: React.FC<{
                 <div>
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-xs text-[#697f7c] flex flex-wrap items-center gap-1.5">
+                      <div className="text-xs text-[#556b68] flex flex-wrap items-center gap-1">
                         <span>{MODE_LABEL[item.mode]}</span>
                         {item.category && (
                           <>
@@ -345,16 +345,16 @@ export const CatalogView: React.FC<{
                       </h3>
                     </div>
                     {item.mode === 'direct' ? (
-                      <Boxes className="w-4 h-4 text-[#0F766E] shrink-0 mt-0.5" strokeWidth={1.75} />
+                      <Boxes className="w-4 h-4 text-[#556b68] shrink-0 mt-1" strokeWidth={1.75} />
                     ) : (
-                      <Wrench className="w-4 h-4 text-[#556b68] shrink-0 mt-0.5" strokeWidth={1.75} />
+                      <Wrench className="w-4 h-4 text-[#556b68] shrink-0 mt-1" strokeWidth={1.75} />
                     )}
                   </div>
 
                   <div className="mt-3 flex items-baseline justify-between gap-2 tabular-nums">
                     <div>
                       <span className="text-lg font-bold text-[#102120]">{formatRupiah(item.price)}</span>
-                      <span className="text-xs text-[#697f7c]"> / {item.unit}</span>
+                      <span className="text-xs text-[#556b68]"> / {item.unit}</span>
                     </div>
                     {canViewHpp && !item.isPassThrough && (
                       <span className="text-xs font-medium text-[#0F766E]">
@@ -363,7 +363,7 @@ export const CatalogView: React.FC<{
                     )}
                   </div>
 
-                  <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#59706d] tabular-nums">
+                  <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#556b68] tabular-nums">
                     {canViewHpp && !item.isPassThrough && (
                       <span>HPP {formatRupiah(item.hpp)}</span>
                     )}
@@ -396,7 +396,7 @@ export const CatalogView: React.FC<{
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#102120]/7">
+                <div className="flex items-center justify-between gap-2 pt-3 border-t border-[#102120]/7">
                   {item.mode === 'direct' ? (
                     <button
                       type="button"
@@ -408,22 +408,22 @@ export const CatalogView: React.FC<{
                         setAdjSupplierId('');
                         setAdjNotes('');
                       }}
-                      className="min-h-[38px] px-3 rounded-xl bg-[#E6F4F2] text-[#0F766E] text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[#d5ece8] transition-colors"
+                      className="min-h-[44px] px-3 rounded-xl bg-white border border-[#102120]/12 text-[#102120] text-xs font-medium inline-flex items-center gap-2 hover:bg-[#f4f8f7] transition-colors"
                     >
-                      <ArrowDownToLine className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      <ArrowDownToLine className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
                       <span>Stok / Opname</span>
                     </button>
                   ) : (
-                    <span className="text-xs text-[#697f7c]">
+                    <span className="text-xs text-[#556b68]">
                       {item.mode === 'recipe' ? `${item.recipe?.length ?? 0} komponen` : 'Non-stok'}
                     </span>
                   )}
                   <button
                     type="button"
                     onClick={() => openEdit(item)}
-                    className="min-h-[38px] px-3 rounded-xl text-xs font-medium text-[#3c524f] hover:bg-[#102120]/6 inline-flex items-center gap-1.5 transition-colors"
+                    className="min-h-[44px] px-3 rounded-xl text-xs font-medium text-[#3c524f] hover:bg-[#f4f8f7] inline-flex items-center gap-2 transition-colors"
                   >
-                    <Edit3 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <Edit3 className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
                     <span>Ubah</span>
                   </button>
                 </div>
@@ -441,7 +441,7 @@ export const CatalogView: React.FC<{
         subtitle="Isi 3 kolom wajib untuk mulai cepat, aktifkan opsi lanjutan sesuai kebutuhan."
         maxWidth="max-w-2xl"
       >
-        <form onSubmit={handleSave} className="space-y-5">
+        <form onSubmit={handleSave} className="space-y-4">
           {/* Core 3 fields + Mode */}
           <div className="grid sm:grid-cols-2 gap-4">
             <Field label="Nama Item *">
@@ -507,9 +507,9 @@ export const CatalogView: React.FC<{
           </div>
 
           {showAdvanced && (
-            <div className="space-y-5 pt-2">
+            <div className="space-y-4 pt-2">
               {/* UoM & Barcode */}
-              <div className="solid-card rounded-2xl p-4 space-y-3">
+              <div className="inset-surface rounded-xl p-4 space-y-3">
                 <h4 className="text-xs font-semibold text-[#102120]">Satuan, Minimum Order &amp; Barcode</h4>
                 <div className="grid sm:grid-cols-3 gap-3">
                   <Field label="Min. Order">
@@ -566,7 +566,7 @@ export const CatalogView: React.FC<{
               </div>
 
               {/* HPP & Stock */}
-              <div className="solid-card rounded-2xl p-4 space-y-3">
+              <div className="inset-surface rounded-xl p-4 space-y-3">
                 <h4 className="text-xs font-semibold text-[#102120]">HPP &amp; Stok</h4>
                 <div className="grid sm:grid-cols-3 gap-3">
                   <Field label={mode === 'recipe' && recipe.length > 0 && !manualHpp ? 'HPP Otomatis (Resep)' : 'HPP / Modal per Unit (Rp)'}>
@@ -634,7 +634,7 @@ export const CatalogView: React.FC<{
                 </div>
 
                 {mode === 'recipe' && (
-                  <div className="space-y-2.5 pt-2 border-t border-[#102120]/7">
+                  <div className="space-y-3 pt-2 border-t border-[#102120]/7">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-medium text-[#3c524f]">
                         Komponen Bahan &amp; Kemasan
@@ -723,7 +723,7 @@ export const CatalogView: React.FC<{
               </div>
 
               {/* Variants */}
-              <div className="solid-card rounded-2xl p-4 space-y-2.5">
+              <div className="inset-surface rounded-xl p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-semibold text-[#102120]">Varian / Modifier</h4>
                   <button
@@ -787,7 +787,7 @@ export const CatalogView: React.FC<{
               </div>
 
               {/* Multi-price & Wholesale Tiers */}
-              <div className="solid-card rounded-2xl p-4 space-y-3">
+              <div className="inset-surface rounded-xl p-4 space-y-3">
                 <h4 className="text-xs font-semibold text-[#102120]">Multi-Harga (Kanal &amp; Grosir)</h4>
                 <div className="grid sm:grid-cols-2 gap-3">
                   <Field label="Harga Kanal Online / Ojol (Rp)">
@@ -861,7 +861,7 @@ export const CatalogView: React.FC<{
               </div>
 
               {/* Tax & Accounting Flags */}
-              <div className="solid-card rounded-2xl p-4 divide-y divide-[#102120]/7">
+              <div className="inset-surface rounded-xl p-4 divide-y divide-[#102120]/7">
                 <SwitchRow
                   label="Biaya Titipan / Non-Omzet"
                   description="Contoh: materai, PNBP, titipan ongkir (bebas diskon, pajak & PPh)"
@@ -928,7 +928,7 @@ export const CatalogView: React.FC<{
                 key={t}
                 type="button"
                 onClick={() => setAdjType(t)}
-                className={`min-h-[38px] rounded-lg text-xs font-medium transition-colors ${
+                className={`min-h-[36px] rounded-lg text-xs font-medium transition-colors ${
                   adjType === t ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
                 }`}
               >

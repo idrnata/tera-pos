@@ -110,13 +110,13 @@ export const HomeView: React.FC<{
           <p className="text-xs font-medium text-[#59706d]">
             {business.category || 'Usaha Universal'} · {business.taxEnabled ? `${business.taxLabel} ${business.taxRate}%` : 'Tanpa Pajak'}
           </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#102120] mt-0.5">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#102120] mt-1">
             {business.name}
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => onNavigate('simulation')} className={secondaryBtnCls}>
-            <Calculator className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+            <Calculator className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
             <span>Simulasi Tagihan</span>
           </button>
           <button type="button" onClick={() => onNavigate('pos')} className={primaryBtnCls}>
@@ -127,20 +127,20 @@ export const HomeView: React.FC<{
       </div>
 
       {/* KPI Strip — Full width */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="glass-surface rounded-2xl p-4 sm:p-5">
-          <div className="text-xs text-[#59706d] font-medium">Omzet Bersih</div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="solid-card rounded-2xl p-4">
+          <div className="text-xs text-[#556b68] font-medium">Omzet Bersih</div>
           <div className="mt-2 text-lg sm:text-2xl font-bold text-[#102120] tabular-nums truncate">
             {formatRupiah(stats.totalRevenue)}
           </div>
-          <div className="mt-1 text-xs text-[#697f7c] tabular-nums">
+          <div className="mt-1 text-xs text-[#556b68] tabular-nums">
             {stats.count} transaksi aktif
           </div>
         </div>
 
         {canViewHpp ? (
-          <div className="glass-surface rounded-2xl p-4 sm:p-5">
-            <div className="text-xs text-[#59706d] font-medium">Laba Bersih</div>
+          <div className="solid-card rounded-2xl p-4">
+            <div className="text-xs text-[#556b68] font-medium">Laba Bersih</div>
             <div
               className={`mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate ${
                 stats.netProfit >= 0 ? 'text-[#0F766E]' : 'text-rose-700'
@@ -148,54 +148,58 @@ export const HomeView: React.FC<{
             >
               {formatRupiah(stats.netProfit)}
             </div>
-            <div className="mt-1 text-xs text-[#697f7c] tabular-nums">
+            <div className="mt-1 text-xs text-[#556b68] tabular-nums">
               Laba kotor {formatRupiah(stats.grossProfit)}
             </div>
           </div>
         ) : (
-          <div className="glass-surface rounded-2xl p-4 sm:p-5">
-            <div className="text-xs text-[#59706d] font-medium">Item Aktif</div>
+          <div className="solid-card rounded-2xl p-4">
+            <div className="text-xs text-[#556b68] font-medium">Item Aktif</div>
             <div className="mt-2 text-lg sm:text-2xl font-bold text-[#102120] tabular-nums">
               {items.filter((i) => i.active).length}
             </div>
-            <div className="mt-1 text-xs text-[#697f7c]">Siap ditransaksikan</div>
+            <div className="mt-1 text-xs text-[#556b68]">Siap ditransaksikan</div>
           </div>
         )}
 
-        <div className="glass-surface rounded-2xl p-4 sm:p-5">
-          <div className="text-xs text-[#59706d] font-medium">Piutang / Belum Lunas</div>
-          <div className="mt-2 text-lg sm:text-2xl font-bold text-amber-700 tabular-nums truncate">
+        <div className="solid-card rounded-2xl p-4">
+          <div className="text-xs text-[#556b68] font-medium">Piutang / Belum Lunas</div>
+          <div
+            className={`mt-2 text-lg sm:text-2xl font-bold tabular-nums truncate ${
+              stats.totalReceivables > 0 ? 'text-amber-700' : 'text-[#102120]'
+            }`}
+          >
             {formatRupiah(stats.totalReceivables)}
           </div>
-          <div className="mt-1 text-xs text-[#697f7c] tabular-nums">
+          <div className="mt-1 text-xs text-[#556b68] tabular-nums">
             {stats.unpaidCount} nota menunggu pelunasan
           </div>
         </div>
 
-        <div className="glass-surface rounded-2xl p-4 sm:p-5">
-          <div className="text-xs text-[#59706d] font-medium">Titipan / Non-Omzet</div>
+        <div className="solid-card rounded-2xl p-4">
+          <div className="text-xs text-[#556b68] font-medium">Titipan / Non-Omzet</div>
           <div className="mt-2 text-lg sm:text-2xl font-bold text-[#102120] tabular-nums truncate">
             {formatRupiah(stats.totalPassThrough)}
           </div>
-          <div className="mt-1 text-xs text-[#697f7c]">
+          <div className="mt-1 text-xs text-[#556b68]">
             {activeShift ? 'Shift kasir terbuka' : 'Shift belum dibuka'}
           </div>
         </div>
       </div>
 
       {/* Main 2-column split */}
-      <div className="grid lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-7 solid-card rounded-3xl p-5 flex flex-col">
+      <div className="grid lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-7 solid-card rounded-2xl p-4 sm:p-6 flex flex-col">
           <div className="flex items-center justify-between gap-3 mb-4">
             <div>
               <h2 className="text-sm font-semibold text-[#102120] flex items-center gap-2">
                 <TrendingUp className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
                 <span>Tren Penjualan 7 Hari</span>
               </h2>
-              <p className="text-xs text-[#697f7c] mt-0.5">Nilai total tagihan transaksi aktif</p>
+              <p className="text-xs text-[#556b68] mt-1">Nilai total tagihan transaksi aktif</p>
             </div>
           </div>
-          <div className="h-[220px] w-full">
+          <div className="h-[224px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={stats.chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                 <defs>
@@ -234,9 +238,9 @@ export const HomeView: React.FC<{
         </div>
 
         {/* Perlu Perhatian Hari Ini */}
-        <div className="lg:col-span-5 solid-card rounded-3xl p-5 space-y-4">
+        <div className="lg:col-span-5 solid-card rounded-2xl p-4 sm:p-6 space-y-4">
           <h2 className="text-sm font-semibold text-[#102120] flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+            <AlertCircle className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
             <span>Perlu Perhatian Hari Ini</span>
           </h2>
 
@@ -244,81 +248,87 @@ export const HomeView: React.FC<{
             <button
               type="button"
               onClick={() => onNavigate('pos')}
-              className="w-full min-h-[52px] py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#0F766E]/4 rounded-xl px-2 -mx-2 transition-colors"
+              className="w-full min-h-[48px] py-3 flex items-center justify-between gap-3 text-left hover:bg-[#f4f8f7] rounded-xl px-2 -mx-2 transition-colors"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <Clock className="w-4 h-4 text-amber-600 shrink-0" strokeWidth={1.75} />
+                <Clock
+                  className={`w-4 h-4 shrink-0 ${stats.activeOrders.length > 0 ? 'text-amber-600' : 'text-[#556b68]'}`}
+                  strokeWidth={1.75}
+                />
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-[#102120]">Order dalam Pengerjaan</div>
-                  <div className="text-xs text-[#697f7c] truncate">
+                  <div className="text-xs text-[#556b68] truncate">
                     {stats.activeOrders.length > 0
                       ? `${stats.activeOrders.length} pesanan aktif menunggu diselesaikan`
                       : 'Tidak ada antrean order aktif'}
                   </div>
                 </div>
               </div>
-              <ArrowRight className="w-4 h-4 text-[#697f7c] shrink-0" strokeWidth={1.75} />
+              <ArrowRight className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
             </button>
 
             <button
               type="button"
               onClick={() => onNavigate('catalog')}
-              className="w-full min-h-[52px] py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#0F766E]/4 rounded-xl px-2 -mx-2 transition-colors"
+              className="w-full min-h-[48px] py-3 flex items-center justify-between gap-3 text-left hover:bg-[#f4f8f7] rounded-xl px-2 -mx-2 transition-colors"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <Package className="w-4 h-4 text-rose-600 shrink-0" strokeWidth={1.75} />
+                <Package
+                  className={`w-4 h-4 shrink-0 ${stats.lowStock.length > 0 ? 'text-rose-600' : 'text-[#556b68]'}`}
+                  strokeWidth={1.75}
+                />
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-[#102120]">Peringatan Stok Menipis</div>
-                  <div className="text-xs text-[#697f7c] truncate">
+                  <div className="text-xs text-[#556b68] truncate">
                     {stats.lowStock.length > 0
                       ? stats.lowStock.map((i) => `${i.name} (${formatQty(i.stock ?? 0)} ${i.unit})`).slice(0, 2).join(', ')
                       : 'Seluruh stok barang aman'}
                   </div>
                 </div>
               </div>
-              <ArrowRight className="w-4 h-4 text-[#697f7c] shrink-0" strokeWidth={1.75} />
+              <ArrowRight className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
             </button>
 
             <button
               type="button"
               onClick={() => onNavigate('simulation')}
-              className="w-full min-h-[52px] py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#0F766E]/4 rounded-xl px-2 -mx-2 transition-colors"
+              className="w-full min-h-[48px] py-3 flex items-center justify-between gap-3 text-left hover:bg-[#f4f8f7] rounded-xl px-2 -mx-2 transition-colors"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <Calculator className="w-4 h-4 text-[#0F766E] shrink-0" strokeWidth={1.75} />
+                <Calculator className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-[#102120]">Draft Penawaran</div>
-                  <div className="text-xs text-[#697f7c] tabular-nums">
+                  <div className="text-xs text-[#556b68] tabular-nums">
                     {stats.draftQuotes.length} draft siap dikonversi menjadi transaksi
                   </div>
                 </div>
               </div>
-              <ArrowRight className="w-4 h-4 text-[#697f7c] shrink-0" strokeWidth={1.75} />
+              <ArrowRight className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
             </button>
 
             <button
               type="button"
               onClick={() => onNavigate('business')}
-              className="w-full min-h-[52px] py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#0F766E]/4 rounded-xl px-2 -mx-2 transition-colors"
+              className="w-full min-h-[48px] py-3 flex items-center justify-between gap-3 text-left hover:bg-[#f4f8f7] rounded-xl px-2 -mx-2 transition-colors"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <ShoppingBag className="w-4 h-4 text-[#0F766E] shrink-0" strokeWidth={1.75} />
+                <ShoppingBag className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-[#102120]">Invoice &amp; Piutang</div>
-                  <div className="text-xs text-[#697f7c] tabular-nums">
+                  <div className="text-xs text-[#556b68] tabular-nums">
                     {stats.unpaidCount} nota belum lunas · {formatRupiah(stats.totalReceivables)}
                   </div>
                 </div>
               </div>
-              <ArrowRight className="w-4 h-4 text-[#697f7c] shrink-0" strokeWidth={1.75} />
+              <ArrowRight className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
             </button>
           </div>
         </div>
       </div>
 
       {/* Recent transactions */}
-      <div className="solid-card rounded-3xl p-5">
-        <div className="flex items-center justify-between gap-3 mb-3">
+      <div className="solid-card rounded-2xl p-4 sm:p-6">
+        <div className="flex items-center justify-between gap-3 mb-4">
           <h2 className="text-sm font-semibold text-[#102120]">Transaksi Terbaru</h2>
           <button
             type="button"
@@ -329,23 +339,23 @@ export const HomeView: React.FC<{
           </button>
         </div>
         {recentTx.length === 0 ? (
-          <p className="text-xs text-[#697f7c] py-6 text-center">
+          <p className="text-xs text-[#556b68] py-6 text-center">
             Belum ada transaksi. Mulai dari tab Kasir atau konversi dari Draft Simulasi.
           </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-[#102120]/8 text-xs text-[#59706d]">
-                  <th className="py-2.5 text-left font-medium">Dokumen</th>
-                  <th className="py-2.5 text-left font-medium">Pelanggan</th>
-                  <th className="py-2.5 text-left font-medium">Status</th>
-                  <th className="py-2.5 text-right font-medium">Total</th>
+                <tr className="border-b border-[#102120]/8 text-xs text-[#556b68]">
+                  <th className="py-3 text-left font-medium">Dokumen</th>
+                  <th className="py-3 text-left font-medium">Pelanggan</th>
+                  <th className="py-3 text-left font-medium">Status</th>
+                  <th className="py-3 text-right font-medium">Total</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#102120]/6">
                 {recentTx.map((tx) => (
-                  <tr key={tx.id} className="hover:bg-[#0F766E]/3">
+                  <tr key={tx.id} className="hover:bg-[#f4f8f7]">
                     <td className="py-3 pr-3">
                       <div className="font-medium text-[#102120] tabular-nums">{tx.docNumber}</div>
                       <div className="text-xs text-[#697f7c]">

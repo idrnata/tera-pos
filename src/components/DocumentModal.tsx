@@ -146,31 +146,31 @@ export const DocumentModal: React.FC<{
             <button
               type="button"
               onClick={() => setFormat('thermal58')}
-              className={`min-h-[38px] px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
                 format === 'thermal58' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
               }`}
             >
-              <Receipt className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <Receipt className="w-4 h-4" strokeWidth={1.75} />
               Struk 58mm
             </button>
             <button
               type="button"
               onClick={() => setFormat('thermal80')}
-              className={`min-h-[38px] px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
                 format === 'thermal80' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
               }`}
             >
-              <Receipt className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <Receipt className="w-4 h-4" strokeWidth={1.75} />
               Struk 80mm
             </button>
             <button
               type="button"
               onClick={() => setFormat('a4')}
-              className={`min-h-[38px] px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
                 format === 'a4' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
               }`}
             >
-              <FileText className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <FileText className="w-4 h-4" strokeWidth={1.75} />
               Invoice A4
             </button>
           </div>
@@ -188,9 +188,9 @@ export const DocumentModal: React.FC<{
 
         {/* Printable Document Sheet */}
         <div className="flex justify-center">
-          <div
+            <div
             className={`print-sheet w-full ${widthClass} bg-white border border-[#102120]/10 rounded-2xl shadow-sm ${
-              format === 'a4' ? 'p-8 text-sm' : 'p-5 text-xs'
+              format === 'a4' ? 'p-8 text-sm' : 'p-4 text-xs'
             } text-[#102120]`}
           >
             {/* Header */}
@@ -207,8 +207,8 @@ export const DocumentModal: React.FC<{
                 <div className={format === 'a4' ? 'text-base font-semibold text-[#0F766E]' : 'font-semibold'}>
                   {docData.docLabel}
                 </div>
-                <div className="tabular-nums font-medium mt-0.5">{docData.docNumber}</div>
-                <div className="text-[#556b68] mt-0.5 tabular-nums">
+                <div className="tabular-nums font-medium mt-1">{docData.docNumber}</div>
+                <div className="text-[#556b68] mt-1 tabular-nums">
                   {formatDateTimeID(docData.createdAt || new Date(), business.timezone)}
                 </div>
               </div>
@@ -261,7 +261,7 @@ export const DocumentModal: React.FC<{
             )}
 
             {/* Regular revenue items */}
-            <div className="py-4 space-y-2.5 border-b border-dashed border-[#102120]/20">
+            <div className="py-4 space-y-3 border-b border-dashed border-[#102120]/20">
               {regularLines.map((line) => {
                 const idx = docData.lines.findIndex((x) => x.id === line.id);
                 const res = docData.summary.lineResults[idx];
@@ -291,7 +291,7 @@ export const DocumentModal: React.FC<{
             </div>
 
             {/* Totals Breakdown */}
-            <div className="py-3 space-y-1.5 tabular-nums">
+            <div className="py-3 space-y-2 tabular-nums">
               <div className="flex justify-between">
                 <span className="text-[#556b68]">Subtotal</span>
                 <span>{formatRupiah(docData.summary.revenueGrossSubtotal - docData.summary.itemDiscountTotal)}</span>
@@ -343,7 +343,7 @@ export const DocumentModal: React.FC<{
 
             {/* Pass-through / Titipan strictly separated */}
             {(titipanLines.length > 0 || titipanCharges.length > 0) && (
-              <div className="py-3 border-t border-dashed border-[#102120]/20 space-y-1.5 tabular-nums">
+              <div className="py-3 border-t border-dashed border-[#102120]/20 space-y-2 tabular-nums">
                 <div className="font-semibold text-[#3c524f]">Biaya Titipan / Non-Omzet</div>
                 {titipanLines.map((line) => {
                   const idx = docData.lines.findIndex((x) => x.id === line.id);
@@ -367,7 +367,7 @@ export const DocumentModal: React.FC<{
             )}
 
             {docData.summary.roundingDiff !== 0 && (
-              <div className="flex justify-between py-1.5 border-t border-dashed border-[#102120]/20 tabular-nums">
+              <div className="flex justify-between py-2 border-t border-dashed border-[#102120]/20 tabular-nums">
                 <span className="text-[#556b68]">Pembulatan</span>
                 <span>
                   {docData.summary.roundingDiff > 0 ? '+' : ''}
@@ -407,7 +407,7 @@ export const DocumentModal: React.FC<{
             )}
 
             {qrisImg && payableAmount > 0 && (
-              <div className="pt-3 mt-2 border-t border-dashed border-[#102120]/20 flex flex-col items-center text-center gap-1.5">
+              <div className="pt-3 mt-2 border-t border-dashed border-[#102120]/20 flex flex-col items-center text-center gap-2">
                 <div className="font-semibold text-[#102120]">Scan QRIS untuk Pembayaran</div>
                 <img src={qrisImg} alt="QRIS Dinamis Tagihan" className="w-32 h-32 object-contain bg-white rounded-lg border border-[#102120]/10 p-1" />
                 <div className="text-[11px] text-[#556b68] tabular-nums">
@@ -429,8 +429,8 @@ export const DocumentModal: React.FC<{
           </div>
         </div>
 
-        <div className="flex items-center justify-center gap-2 text-xs text-[#697f7c] no-print">
-          <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
+        <div className="flex items-center justify-center gap-2 text-xs text-[#556b68] no-print">
+          <Copy className="w-4 h-4" strokeWidth={1.75} />
           <span>Salin teks WhatsApp atau gunakan Cetak / Simpan sebagai PDF.</span>
         </div>
       </div>

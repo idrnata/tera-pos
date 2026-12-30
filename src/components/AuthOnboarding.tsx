@@ -13,33 +13,33 @@ export const SignInScreen: React.FC<{
   error?: string;
 }> = ({ onSignIn, onSignInRedirect, onEnterTester, showTester = false, loading, error }) => {
   return (
-    <div className="min-h-dvh flex flex-col justify-between p-5 sm:p-8 lg:p-12 pt-safe pb-safe">
+    <div className="min-h-dvh flex flex-col justify-between px-4 sm:px-6 lg:px-8 py-6 pt-safe pb-safe">
       <header className="max-w-6xl w-full mx-auto flex items-center justify-between gap-4">
-        <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
-          <img src="/icon.svg" alt={APP_BRAND} className="w-8 h-8 rounded-xl shadow-xs" />
+        <div className="flex items-center gap-3 whitespace-nowrap shrink-0">
+          <img src="/icon.svg" alt={APP_BRAND} className="w-8 h-8 rounded-lg shadow-xs" />
           <span className="text-lg font-bold tracking-tight text-[#102120]">{APP_BRAND}</span>
         </div>
       </header>
 
       <main className="max-w-6xl w-full mx-auto grid lg:grid-cols-12 gap-8 lg:gap-12 items-center my-8">
-        <div className="lg:col-span-7 space-y-5">
+        <div className="lg:col-span-7 space-y-6">
           <h1
-            className="text-3xl sm:text-5xl font-bold tracking-tight text-[#102120] leading-[1.15]"
+            className="text-3xl sm:text-5xl font-bold tracking-tight text-[#102120] leading-[1.12]"
             style={{ textWrap: 'balance' }}
           >
             Urus kasir, stok, dan tagihan jadi lebih ringan.
           </h1>
-          <p className="text-base text-[#4f6663] max-w-xl leading-relaxed">
+          <p className="text-base text-[#556b68] max-w-xl leading-relaxed">
             Mau jualan kopi, bahan bangunan, laundry kiloan, sampai jasa kantor — semua bisa dicatat
             rapi di satu tempat, tanpa ribet hitung ulang di buku atau spreadsheet.
           </p>
 
-          <div className="flex flex-wrap items-center gap-3 pt-2">
+          <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={onSignIn}
               disabled={loading}
-              className="inline-flex items-center justify-center gap-2.5 min-h-[48px] px-6 rounded-2xl bg-[#0F766E] text-white text-sm font-semibold hover:bg-[#0D625C] shadow-lg shadow-[#0F766E]/20 transition-all"
+              className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 rounded-xl bg-[#0F766E] text-white text-sm font-semibold hover:bg-[#0D625C] shadow-lg shadow-[#0F766E]/20 transition-all"
             >
               <LogIn className="w-4 h-4" strokeWidth={1.75} />
               <span>{loading ? 'Sebentar ya...' : 'Masuk dengan Google'}</span>
@@ -49,20 +49,22 @@ export const SignInScreen: React.FC<{
                 type="button"
                 onClick={onEnterTester}
                 disabled={loading}
-                className="inline-flex items-center justify-center gap-2.5 min-h-[48px] px-6 rounded-2xl bg-white/85 border border-[#0F766E]/25 text-[#0F766E] text-sm font-semibold hover:bg-white transition-all"
+                className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 rounded-xl bg-white border border-[#102120]/12 text-[#102120] text-sm font-semibold hover:bg-[#f4f8f7] transition-all"
               >
                 <Store className="w-4 h-4" strokeWidth={1.75} />
                 <span>Coba Contoh (Preview)</span>
               </button>
             )}
           </div>
+
           {showTester && (
             <p className="text-xs text-[#617774]">
               Tombol ini khusus tampil di preview untuk melihat contoh Cafe, Material, Laundry, dan Notaris tanpa menyimpan ke akunmu.
             </p>
           )}
+
           {error && (
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <p className="text-sm text-rose-700">{error}</p>
               {onSignInRedirect && (
                 <button
@@ -78,55 +80,53 @@ export const SignInScreen: React.FC<{
           )}
         </div>
 
+        {/* Layer 2 showcase card: outer rounded-3xl (24px) + p-3 (12px) -> inner icon box rounded-xl (12px) */}
         <div className="lg:col-span-5">
-          <div className="glass-surface rounded-3xl p-6 space-y-5">
-            <div className="flex items-start gap-3.5">
-              <div className="w-10 h-10 rounded-xl bg-[#E6F4F2] text-[#0F766E] flex items-center justify-center shrink-0">
+          <div className="glass-surface rounded-3xl p-3 divide-y divide-[#102120]/8">
+            <div className="flex items-start gap-4 p-3">
+              <div className="w-10 h-10 rounded-xl bg-[#f4f8f7] border border-[#102120]/6 text-[#0F766E] flex items-center justify-center shrink-0">
                 <Layers className="w-5 h-5" strokeWidth={1.75} />
               </div>
               <div>
                 <h3 className="text-sm font-semibold text-[#102120]">Cocok buat usaha apa saja</h3>
-                <p className="text-xs text-[#59706d] mt-1 leading-relaxed">
+                <p className="text-xs text-[#556b68] mt-1 leading-relaxed">
                   Dari hitungan satuan, meteran, kiloan, sampai resep minuman lengkap dengan
                   kemasan. Atur sendiri sesuai cara kerjamu.
                 </p>
               </div>
             </div>
-            <div className="h-px bg-[#102120]/8" />
-            <div className="flex items-start gap-3.5">
-              <div className="w-10 h-10 rounded-xl bg-[#E6F4F2] text-[#0F766E] flex items-center justify-center shrink-0">
+            <div className="flex items-start gap-4 p-3">
+              <div className="w-10 h-10 rounded-xl bg-[#f4f8f7] border border-[#102120]/6 text-[#0F766E] flex items-center justify-center shrink-0">
                 <Calculator className="w-5 h-5" strokeWidth={1.75} />
               </div>
               <div>
                 <h3 className="text-sm font-semibold text-[#102120]">Hitungan jelas dari awal</h3>
-                <p className="text-xs text-[#59706d] mt-1 leading-relaxed">
+                <p className="text-xs text-[#556b68] mt-1 leading-relaxed">
                   Modal, untung, diskon, pajak, sampai biaya titipan seperti materai tercatat
                   terpisah supaya laporan tetap jujur dan mudah dibaca.
                 </p>
               </div>
             </div>
-            <div className="h-px bg-[#102120]/8" />
-            <div className="flex items-start gap-3.5">
-              <div className="w-10 h-10 rounded-xl bg-[#E6F4F2] text-[#0F766E] flex items-center justify-center shrink-0">
+            <div className="flex items-start gap-4 p-3">
+              <div className="w-10 h-10 rounded-xl bg-[#f4f8f7] border border-[#102120]/6 text-[#0F766E] flex items-center justify-center shrink-0">
                 <QrCode className="w-5 h-5" strokeWidth={1.75} />
               </div>
               <div>
                 <h3 className="text-sm font-semibold text-[#102120]">QRIS statis langsung jadi dinamis</h3>
-                <p className="text-xs text-[#59706d] mt-1 leading-relaxed">
+                <p className="text-xs text-[#556b68] mt-1 leading-relaxed">
                   Pakai QRIS statis yang sudah kamu punya, nominal belanja otomatis terisi saat
                   pelanggan scan. Tidak termasuk verifikasi otomatis — cek dana masuk tetap manual
                   dari aplikasi atau soundbox merchant.
                 </p>
               </div>
             </div>
-            <div className="h-px bg-[#102120]/8" />
-            <div className="flex items-start gap-3.5">
-              <div className="w-10 h-10 rounded-xl bg-[#E6F4F2] text-[#0F766E] flex items-center justify-center shrink-0">
+            <div className="flex items-start gap-4 p-3">
+              <div className="w-10 h-10 rounded-xl bg-[#f4f8f7] border border-[#102120]/6 text-[#0F766E] flex items-center justify-center shrink-0">
                 <ShieldCheck className="w-5 h-5" strokeWidth={1.75} />
               </div>
               <div>
                 <h3 className="text-sm font-semibold text-[#102120]">Punya lebih dari satu usaha?</h3>
-                <p className="text-xs text-[#59706d] mt-1 leading-relaxed">
+                <p className="text-xs text-[#556b68] mt-1 leading-relaxed">
                   Simpan masing-masing terpisah dalam satu akun, tinggal pindah dari atas tanpa
                   takut datanya tercampur.
                 </p>
@@ -136,7 +136,7 @@ export const SignInScreen: React.FC<{
         </div>
       </main>
 
-      <footer className="max-w-6xl w-full mx-auto pb-10 sm:pb-0 text-xs text-[#697f7c] flex flex-wrap items-center justify-between gap-2">
+      <footer className="max-w-6xl w-full mx-auto pb-12 sm:pb-0 text-xs text-[#617774] flex flex-wrap items-center justify-between gap-2">
         <span>{APP_BRAND} — Teman catatan harian usahamu</span>
         <span>Nyaman dibuka dari HP, tablet, atau laptop</span>
       </footer>
@@ -163,7 +163,7 @@ export const BusinessOnboarding: React.FC<{
   };
 
   return (
-    <div className="max-w-4xl mx-auto py-8 px-4 space-y-8">
+    <div className="max-w-4xl mx-auto py-8 px-4 sm:px-6 space-y-8">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-2">
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#102120]">
@@ -178,16 +178,16 @@ export const BusinessOnboarding: React.FC<{
           <button
             type="button"
             onClick={onOpenAdmin}
-            className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl bg-white/85 border border-[#0F766E]/25 text-xs font-semibold text-[#0F766E] hover:bg-white transition-colors"
+            className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-xl bg-white border border-[#102120]/12 text-xs font-semibold text-[#102120] hover:bg-[#f4f8f7] transition-colors"
           >
-            <ShieldCheck className="w-4 h-4" strokeWidth={1.75} />
+            <ShieldCheck className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
             <span>Buka Halaman Admin</span>
           </button>
         )}
       </div>
 
-      <form onSubmit={handleSubmit} className="glass-surface rounded-3xl p-6 space-y-4">
-        <div className="flex items-center gap-2.5 text-sm font-semibold text-[#102120]">
+      <form onSubmit={handleSubmit} className="solid-card rounded-2xl p-6 space-y-4">
+        <div className="flex items-center gap-2 text-sm font-semibold text-[#102120]">
           <Store className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
           <span>Buat Usaha Baru dari Kosong</span>
         </div>
@@ -257,23 +257,23 @@ export const BusinessOnboarding: React.FC<{
         </div>
       </form>
 
-      <div className="space-y-3">
+      <div className="space-y-4">
         <div className="text-sm font-semibold text-[#102120]">Atau Muat Contoh Siap Coba</div>
-        <div className="grid sm:grid-cols-2 gap-3.5">
+        <div className="grid sm:grid-cols-2 gap-4">
           {SAMPLE_TEMPLATES.map((tpl) => (
             <button
               key={tpl.key}
               type="button"
               disabled={busy}
               onClick={() => onLoadTemplate(tpl)}
-              className="solid-card rounded-2xl p-5 text-left hover:border-[#0F766E]/40 hover:bg-white transition-all flex flex-col justify-between gap-3 group disabled:opacity-50"
+              className="solid-card rounded-2xl p-4 text-left hover:border-[#0F766E]/40 hover:bg-white transition-all flex flex-col justify-between gap-3 group disabled:opacity-50"
             >
               <div>
                 <div className="text-sm font-semibold text-[#102120] flex items-center justify-between gap-2">
                   <span>{tpl.label}</span>
                   <ArrowRight className="w-4 h-4 text-[#0F766E] group-hover:translate-x-0.5 transition-transform" strokeWidth={1.75} />
                 </div>
-                <p className="text-xs text-[#59706d] mt-1.5 leading-relaxed">{tpl.subtitle}</p>
+                <p className="text-xs text-[#556b68] mt-1 leading-relaxed">{tpl.subtitle}</p>
               </div>
               <span className="text-xs font-medium text-[#0F766E]">
                 {tpl.items.length} item contoh · Bebas diedit

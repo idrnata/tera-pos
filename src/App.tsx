@@ -504,17 +504,17 @@ function MainApp() {
 
       {/* Desktop / Tablet Landscape Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-dvh p-4 no-print">
-        <div className="glass-surface rounded-3xl flex flex-col h-full p-4 justify-between">
-          <div className="space-y-5">
-            <div className="flex items-center gap-2.5 px-2 min-w-0">
-              <img src="/icon.svg" alt={APP_BRAND} className="w-8 h-8 rounded-xl shadow-xs shrink-0" />
+        <div className="glass-bar rounded-3xl flex flex-col h-full p-3 justify-between">
+          <div className="space-y-4">
+            <div className="flex items-center gap-2 px-2 py-1 min-w-0">
+              <img src="/icon.svg" alt={APP_BRAND} className="w-8 h-8 rounded-lg shadow-xs shrink-0" />
               {businesses.length > 1 ? (
                 <div className="relative flex-1 min-w-0 flex items-center gap-1 group">
                   <span className="text-base font-bold tracking-tight text-[#102120] truncate">
                     {activeBusiness?.name || APP_BRAND}
                   </span>
                   <ChevronDown
-                    className="w-4 h-4 text-[#59706d] group-hover:text-[#0F766E] shrink-0 transition-colors"
+                    className="w-4 h-4 text-[#556b68] group-hover:text-[#0F766E] shrink-0 transition-colors"
                     strokeWidth={2}
                   />
                   <select
@@ -543,10 +543,10 @@ function MainApp() {
                     key={id}
                     type="button"
                     onClick={() => setTab(id)}
-                    className={`w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium transition-all ${
+                    className={`w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors ${
                       active
-                        ? 'bg-[#0F766E] text-white shadow-sm'
-                        : 'text-[#455b58] hover:bg-[#0F766E]/8 hover:text-[#102120]'
+                        ? 'bg-[#0F766E] text-white shadow-xs'
+                        : 'text-[#455b58] hover:bg-[#102120]/5 hover:text-[#102120]'
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" strokeWidth={1.75} />
@@ -564,7 +564,7 @@ function MainApp() {
                 <div className="text-xs font-semibold text-[#102120] truncate">
                   {isTesterMode ? 'Mode Tester (Lokal)' : activeBusiness.name}
                 </div>
-                <div className="text-[11px] text-[#697f7c] truncate">
+                <div className="text-[11px] text-[#556b68] truncate">
                   Role: {activeRole}
                 </div>
               </div>
@@ -576,17 +576,17 @@ function MainApp() {
       {/* Main content area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Compact Top Bar for Mobile / Tablet Portrait */}
-        <header className="lg:hidden sticky top-0 z-30 px-4 pt-safe no-print">
-          <div className="glass-bar rounded-2xl mt-2 px-3 py-2 compact-landscape-py flex items-center justify-between gap-2.5">
+        <header className="lg:hidden sticky top-0 z-30 px-4 sm:px-6 pt-safe no-print">
+          <div className="glass-bar rounded-2xl mt-2 px-3 h-12 compact-landscape-py flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0 flex-1">
-              <img src="/icon.svg" alt={APP_BRAND} className="w-7 h-7 rounded-lg shrink-0" />
+              <img src="/icon.svg" alt={APP_BRAND} className="w-8 h-8 rounded-lg shrink-0" />
               {businesses.length > 1 ? (
                 <div className="relative inline-flex items-center gap-1 min-w-0 max-w-full group">
                   <span className="text-sm font-bold tracking-tight text-[#102120] truncate">
                     {activeBusiness?.name || APP_BRAND}
                   </span>
                   <ChevronDown
-                    className="w-4 h-4 text-[#59706d] group-hover:text-[#0F766E] shrink-0 transition-colors"
+                    className="w-4 h-4 text-[#556b68] group-hover:text-[#0F766E] shrink-0 transition-colors"
                     strokeWidth={2}
                   />
                   <select
@@ -611,16 +611,16 @@ function MainApp() {
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 pb-28 lg:pb-8 px-safe">
+        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 pb-28 lg:pb-8 px-safe">
           {isTesterMode && (
-            <div className="mb-4 px-4 py-2.5 rounded-2xl bg-[#E6F4F2]/85 border border-[#0F766E]/15 flex flex-wrap items-center justify-between gap-2 text-xs text-[#0F766E]">
+            <div className="mb-4 px-4 py-3 rounded-xl inset-surface flex flex-wrap items-center justify-between gap-2 text-xs text-[#3c524f]">
               <span>
                 Mode Tester aktif — 4 usaha contoh &amp; transaksi uji tersimpan sementara di browser.
               </span>
               <button
                 type="button"
                 onClick={handleExitSession}
-                className="font-semibold underline hover:text-[#0D625C] whitespace-nowrap"
+                className="font-semibold text-[#0F766E] underline hover:text-[#0D625C] whitespace-nowrap"
               >
                 Keluar / Login Google
               </button>
@@ -1180,11 +1180,11 @@ function MainApp() {
       </div>
 
       {/* Mobile / Tablet Portrait Floating Liquid Glass Bottom Tab Bar */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 px-3 pb-safe pointer-events-none no-print">
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 px-4 sm:px-6 pb-safe pointer-events-none no-print">
         <div
-          className={`glass-bar rounded-2xl mb-2 grid ${
+          className={`glass-bar rounded-2xl mb-2 p-1 grid gap-1 ${
             navItems.length === 6 ? 'grid-cols-6' : 'grid-cols-5'
-          } items-center h-16 pointer-events-auto`}
+          } items-center pointer-events-auto`}
         >
           {navItems.map(({ id, label, icon: Icon }) => {
             const active = tab === id;
@@ -1193,11 +1193,13 @@ function MainApp() {
                 key={id}
                 type="button"
                 onClick={() => setTab(id)}
-                className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
-                  active ? 'text-[#0F766E]' : 'text-[#617774]'
+                className={`min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-xl transition-colors ${
+                  active
+                    ? 'bg-white/80 text-[#0F766E] shadow-xs'
+                    : 'text-[#556b68] hover:text-[#102120]'
                 }`}
               >
-                <Icon className="w-5 h-5" strokeWidth={active ? 2.2 : 1.75} />
+                <Icon className="w-5 h-5" strokeWidth={active ? 2.1 : 1.75} />
                 <span className={`text-[10px] tracking-tight ${active ? 'font-semibold' : 'font-medium'}`}>
                   {label}
                 </span>

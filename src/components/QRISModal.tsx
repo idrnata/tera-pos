@@ -120,7 +120,7 @@ export const QRISModal: React.FC<{
           <button
             type="button"
             onClick={() => setMode('dynamic')}
-            className={`flex-1 min-h-[38px] px-3 rounded-lg text-xs font-semibold transition-colors ${
+            className={`flex-1 min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors ${
               mode === 'dynamic' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
             }`}
           >
@@ -129,7 +129,7 @@ export const QRISModal: React.FC<{
           <button
             type="button"
             onClick={() => setMode('static')}
-            className={`flex-1 min-h-[38px] px-3 rounded-lg text-xs font-semibold transition-colors ${
+            className={`flex-1 min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors ${
               mode === 'static' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
             }`}
           >
@@ -137,42 +137,42 @@ export const QRISModal: React.FC<{
           </button>
         </div>
 
-        <div className="rounded-2xl bg-white border border-[#102120]/10 p-4 flex flex-col items-center gap-3 shadow-xs">
+        <div className="rounded-xl bg-white border border-[#102120]/10 p-4 flex flex-col items-center gap-3">
           {error ? (
             <div className="py-10 text-center text-xs text-rose-700">{error}</div>
           ) : qrUrl ? (
             <img
               src={qrUrl}
               alt={`QRIS ${mode === 'dynamic' ? 'Dinamis' : 'Statis'} ${business.name}`}
-              className="w-60 h-60 object-contain rounded-xl bg-white"
+              className="w-60 h-60 object-contain rounded-lg bg-white"
             />
           ) : (
-            <div className="w-60 h-60 flex items-center justify-center text-[#697f7c]">
+            <div className="w-60 h-60 flex items-center justify-center text-[#556b68]">
               <RefreshCw className="w-5 h-5 animate-spin" strokeWidth={1.75} />
             </div>
           )}
 
-          <div className="text-center space-y-0.5 w-full pt-2 border-t border-[#102120]/8">
-            <div className="text-[11px] font-medium text-[#59706d]">
+          <div className="text-center space-y-1 w-full pt-3 border-t border-[#102120]/8">
+            <div className="text-[11px] font-medium text-[#556b68]">
               {mode === 'dynamic' ? 'Nominal Terkunci di QR' : 'Input Nominal Manual di Aplikasi'}
             </div>
             <div className="text-2xl font-bold tracking-tight text-[#102120] tabular-nums">
               {formatRupiah(mode === 'dynamic' ? totalWithFee : amount)}
             </div>
             {mode === 'dynamic' && feeAmount > 0 && (
-              <div className="text-[11px] text-[#697f7c] tabular-nums">
+              <div className="text-[11px] text-[#556b68] tabular-nums">
                 Tagihan {formatRupiah(amount)} + Biaya QRIS {formatRupiah(feeAmount)}
               </div>
             )}
             {parsedMeta?.nmid && (
-              <div className="text-[10px] text-[#697f7c] tabular-nums pt-0.5">
+              <div className="text-[10px] text-[#556b68] tabular-nums pt-1">
                 NMID: {parsedMeta.nmid}
               </div>
             )}
           </div>
         </div>
 
-        <div className="rounded-xl bg-[#f4f8f7] border border-[#102120]/8 px-3 py-2.5 text-[11px] leading-relaxed text-[#4b625f]">
+        <div className="rounded-xl inset-surface px-3 py-3 text-[11px] leading-relaxed text-[#4b625f]">
           {isPreview
             ? 'Ini pratinjau QRIS dari konfigurasi saat ini. Gunakan tombol Fallback Statis jika ada aplikasi bank/e-wallet yang menolak nominal terkunci.'
             : 'Pastikan notifikasi dana masuk sudah diterima di aplikasi merchant atau soundbox sebelum menekan konfirmasi.'}
@@ -180,7 +180,7 @@ export const QRISModal: React.FC<{
 
         <div className="flex flex-col gap-2">
           {onConfirm && (
-            <button type="button" onClick={onConfirm} className={`${primaryBtnCls} w-full min-h-[46px]`}>
+            <button type="button" onClick={onConfirm} className={`${primaryBtnCls} w-full min-h-[48px]`}>
               <QrCode className="w-4 h-4" strokeWidth={1.75} />
               <span>{confirmLabel}</span>
             </button>

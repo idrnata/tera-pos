@@ -79,7 +79,7 @@ export const AdminView: React.FC<{
   );
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-[#0F766E]">
@@ -104,31 +104,31 @@ export const AdminView: React.FC<{
       </div>
 
       {/* Ringkasan */}
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3.5">
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
         <div className="solid-card rounded-2xl p-4">
-          <div className="flex items-center gap-2 text-xs text-[#59706d]">
-            <Users className="w-3.5 h-3.5 text-[#0F766E]" strokeWidth={1.75} />
+          <div className="flex items-center gap-2 text-xs text-[#556b68]">
+            <Users className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
             <span>Akun Terdaftar</span>
           </div>
-          <div className="text-2xl font-bold text-[#102120] tabular-nums mt-1.5">
+          <div className="text-2xl font-bold text-[#102120] tabular-nums mt-2">
             {loading ? '...' : users.length}
           </div>
         </div>
         <div className="solid-card rounded-2xl p-4">
-          <div className="flex items-center gap-2 text-xs text-[#59706d]">
-            <Store className="w-3.5 h-3.5 text-[#0F766E]" strokeWidth={1.75} />
+          <div className="flex items-center gap-2 text-xs text-[#556b68]">
+            <Store className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
             <span>Total Usaha</span>
           </div>
-          <div className="text-2xl font-bold text-[#102120] tabular-nums mt-1.5">
+          <div className="text-2xl font-bold text-[#102120] tabular-nums mt-2">
             {loading ? '...' : businesses.length}
           </div>
         </div>
         <div className="solid-card rounded-2xl p-4 col-span-2 lg:col-span-1">
-          <div className="flex items-center gap-2 text-xs text-[#59706d]">
-            <QrCode className="w-3.5 h-3.5 text-[#0F766E]" strokeWidth={1.75} />
+          <div className="flex items-center gap-2 text-xs text-[#556b68]">
+            <QrCode className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
             <span>Usaha Pakai QRIS</span>
           </div>
-          <div className="text-2xl font-bold text-[#102120] tabular-nums mt-1.5">
+          <div className="text-2xl font-bold text-[#102120] tabular-nums mt-2">
             {loading ? '...' : qrisEnabledCount}
           </div>
         </div>
@@ -140,7 +140,7 @@ export const AdminView: React.FC<{
           <button
             type="button"
             onClick={() => setActiveTab('businesses')}
-            className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold transition-colors ${
+            className={`min-h-[36px] px-4 rounded-lg text-xs font-semibold transition-colors ${
               activeTab === 'businesses' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
             }`}
           >
@@ -149,7 +149,7 @@ export const AdminView: React.FC<{
           <button
             type="button"
             onClick={() => setActiveTab('users')}
-            className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold transition-colors ${
+            className={`min-h-[36px] px-4 rounded-lg text-xs font-semibold transition-colors ${
               activeTab === 'users' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
             }`}
           >
@@ -158,7 +158,7 @@ export const AdminView: React.FC<{
         </div>
 
         <div className="relative w-full sm:w-72">
-          <Search className="w-4 h-4 text-[#697f7c] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
+          <Search className="w-4 h-4 text-[#556b68] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
           <input
             type="text"
             value={search}
@@ -174,7 +174,7 @@ export const AdminView: React.FC<{
           {error}
         </div>
       ) : loading ? (
-        <div className="solid-card rounded-3xl py-16 text-center text-sm text-[#59706d]">
+        <div className="solid-card rounded-2xl py-16 text-center text-sm text-[#556b68]">
           Memuat data dari server...
         </div>
       ) : activeTab === 'businesses' ? (
@@ -185,7 +185,7 @@ export const AdminView: React.FC<{
             description="Coba ubah kata kunci pencarian atau tunggu pemilik usaha membuat profil baru."
           />
         ) : (
-          <div className="solid-card rounded-3xl overflow-hidden">
+          <div className="solid-card rounded-2xl overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="bg-[#f4f8f7] border-b border-[#102120]/8 text-xs text-[#59706d]">
@@ -234,7 +234,7 @@ export const AdminView: React.FC<{
           description="Akun yang masuk menggunakan Google akan otomatis tercatat di sini."
         />
       ) : (
-        <div className="solid-card rounded-3xl overflow-hidden">
+        <div className="solid-card rounded-2xl overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="bg-[#f4f8f7] border-b border-[#102120]/8 text-xs text-[#59706d]">

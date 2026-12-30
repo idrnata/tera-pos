@@ -200,43 +200,43 @@ export const SimulationView: React.FC<{
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Simulasi &amp; Kalkulator</h1>
-          <p className="text-xs text-[#59706d] mt-1">
+          <p className="text-xs text-[#556b68] mt-1">
             Hitung estimasi tagihan klien atau simulasi margin HPP tanpa mengubah stok maupun omzet.
           </p>
         </div>
-        <div className="inline-flex items-center p-1 rounded-xl bg-white/85 border border-[#102120]/10 gap-1">
+        <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1">
           <button
             type="button"
             onClick={() => setSubTab('quotation')}
-            className={`min-h-[38px] px-3.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-              subTab === 'quotation' ? 'bg-[#0F766E] text-white' : 'text-[#556b68]'
+            className={`min-h-[36px] px-3 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
+              subTab === 'quotation' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
             }`}
           >
-            <FileText className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <FileText className="w-4 h-4" strokeWidth={1.75} />
             Simulasi Tagihan
           </button>
           <button
             type="button"
             onClick={() => setSubTab('hpp')}
-            className={`min-h-[38px] px-3.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-              subTab === 'hpp' ? 'bg-[#0F766E] text-white' : 'text-[#556b68]'
+            className={`min-h-[36px] px-3 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
+              subTab === 'hpp' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
             }`}
           >
-            <Calculator className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <Calculator className="w-4 h-4" strokeWidth={1.75} />
             Kalkulator HPP
           </button>
         </div>
       </div>
 
       {subTab === 'quotation' ? (
-        <div className="grid lg:grid-cols-12 gap-5 items-start">
+        <div className="grid lg:grid-cols-12 gap-4 items-start">
           {/* Left builder */}
           <div className="lg:col-span-7 space-y-4">
-            <div className="solid-card rounded-3xl p-5 space-y-4">
+            <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-4">
               <div className="grid sm:grid-cols-2 gap-3">
                 <Field label="Judul Simulasi / Penawaran">
                   <input
@@ -306,9 +306,9 @@ export const SimulationView: React.FC<{
               </div>
 
               {lines.length > 0 && (
-                <div className="space-y-2.5 pt-2">
+                <div className="space-y-3 pt-2">
                   {lines.map((l, idx) => (
-                    <div key={l.id} className="p-3 rounded-2xl bg-[#f4f8f7] border border-[#102120]/7 space-y-2.5">
+                    <div key={l.id} className="p-3 rounded-xl inset-surface space-y-3">
                       <div className="flex items-center gap-2">
                         <input
                           type="text"
@@ -378,7 +378,7 @@ export const SimulationView: React.FC<{
                             className={`${inputCls} tabular-nums`}
                           />
                         </Field>
-                        <div className="flex items-end pb-2">
+                        <div className="flex items-end">
                           <button
                             type="button"
                             onClick={() =>
@@ -390,7 +390,7 @@ export const SimulationView: React.FC<{
                                 )
                               )
                             }
-                            className={`min-h-[40px] w-full rounded-xl text-xs font-medium border transition-colors ${
+                            className={`min-h-[44px] w-full rounded-xl text-xs font-medium border transition-colors ${
                               l.isPassThrough
                                 ? 'bg-amber-50 border-amber-300 text-amber-800'
                                 : 'bg-white border-[#102120]/10 text-[#556b68]'
@@ -406,7 +406,7 @@ export const SimulationView: React.FC<{
               )}
 
               {/* Custom charges */}
-              <div className="pt-3 border-t border-[#102120]/7 space-y-2.5">
+              <div className="pt-3 border-t border-[#102120]/7 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-[#102120]">Biaya Tambahan / Titipan</span>
                   <button
@@ -535,7 +535,7 @@ export const SimulationView: React.FC<{
 
             {/* Saved drafts list */}
             {quotations.length > 0 && (
-              <div className="solid-card rounded-3xl p-5 space-y-3">
+              <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-3">
                 <h3 className="text-sm font-semibold text-[#102120]">Draft Penawaran Tersimpan</h3>
                 <div className="divide-y divide-[#102120]/7">
                   {quotations.map((q) => (
@@ -544,14 +544,14 @@ export const SimulationView: React.FC<{
                         <div className="text-sm font-medium text-[#102120] truncate">
                           {q.title || q.docNumber}
                         </div>
-                        <div className="text-xs text-[#697f7c] tabular-nums">
+                        <div className="text-xs text-[#556b68] tabular-nums">
                           {q.docNumber} · {q.customerName || 'Umum'} · {formatRupiah(q.summary.grandTotal)} ·{' '}
                           <span className={q.status === 'converted' ? 'text-[#0F766E] font-medium' : ''}>
                             {q.status === 'converted' ? 'Sudah Dikonversi' : 'Draft'}
                           </span>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() =>
@@ -567,7 +567,7 @@ export const SimulationView: React.FC<{
                               notes: q.notes,
                             })
                           }
-                          className="min-h-[36px] px-3 rounded-lg border border-[#102120]/10 text-xs font-medium text-[#3c524f] hover:bg-white"
+                          className="min-h-[36px] px-3 rounded-lg border border-[#102120]/10 text-xs font-medium text-[#3c524f] hover:bg-[#f4f8f7]"
                         >
                           PDF / WA
                         </button>
@@ -576,7 +576,7 @@ export const SimulationView: React.FC<{
                             <button
                               type="button"
                               onClick={() => loadDraft(q)}
-                              className="min-h-[36px] px-3 rounded-lg border border-[#102120]/10 text-xs font-medium text-[#3c524f] hover:bg-white"
+                              className="min-h-[36px] px-3 rounded-lg border border-[#102120]/10 text-xs font-medium text-[#3c524f] hover:bg-[#f4f8f7]"
                             >
                               Ubah
                             </button>
@@ -586,7 +586,7 @@ export const SimulationView: React.FC<{
                               className="min-h-[36px] px-3 rounded-lg bg-[#0F766E] text-white text-xs font-medium inline-flex items-center gap-1 hover:bg-[#0D625C]"
                             >
                               <span>Konversi</span>
-                              <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+                              <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
                             </button>
                             <button
                               type="button"
@@ -606,9 +606,9 @@ export const SimulationView: React.FC<{
           </div>
 
           {/* Right live summary */}
-          <div className="lg:col-span-5 glass-surface rounded-3xl p-5 space-y-4 lg:sticky lg:top-20">
+          <div className="lg:col-span-5 solid-card rounded-2xl p-4 sm:p-6 space-y-4 lg:sticky lg:top-20">
             <h3 className="text-sm font-semibold text-[#102120]">Ringkasan Tagihan</h3>
-            <div className="space-y-1.5 text-sm tabular-nums">
+            <div className="space-y-2 text-sm tabular-nums">
               <div className="flex justify-between">
                 <span className="text-[#59706d]">Subtotal Bersih</span>
                 <span>{formatRupiah(summary.subtotalAfterDiscount)}</span>
@@ -658,8 +658,8 @@ export const SimulationView: React.FC<{
             </div>
 
             {canViewHpp && (
-              <div className="p-4 rounded-2xl bg-[#E6F4F2]/75 border border-[#0F766E]/15 space-y-1.5 text-xs tabular-nums">
-                <div className="font-semibold text-[#0F766E]">Panel Internal Owner (Disembunyikan dari Klien)</div>
+              <div className="p-4 rounded-xl inset-surface space-y-2 text-xs tabular-nums">
+                <div className="font-semibold text-[#102120]">Panel Internal Owner (Disembunyikan dari Klien)</div>
                 <div className="flex justify-between text-[#3c524f]">
                   <span>Estimasi HPP</span>
                   <span className="font-medium">{formatRupiah(summary.hppTotal)}</span>
@@ -707,8 +707,8 @@ export const SimulationView: React.FC<{
         </div>
       ) : (
         /* HPP & Margin Calculator */
-        <div className="grid lg:grid-cols-12 gap-5 items-start">
-          <div className="lg:col-span-6 solid-card rounded-3xl p-5 space-y-4">
+        <div className="grid lg:grid-cols-12 gap-4 items-start">
+          <div className="lg:col-span-6 solid-card rounded-2xl p-4 sm:p-6 space-y-4">
             <Field label="Pilih Item dari Katalog (Opsional)">
               <select
                 value={calcItemId}
@@ -789,7 +789,7 @@ export const SimulationView: React.FC<{
                           {formatRupiah(cost)} · {share}%
                         </span>
                       </div>
-                      <div className="h-1.5 rounded-full bg-[#102120]/8 overflow-hidden">
+                      <div className="h-2 rounded-full bg-[#102120]/8 overflow-hidden">
                         <div className="h-full bg-[#0F766E] rounded-full" style={{ width: `${Math.min(100, share)}%` }} />
                       </div>
                     </div>
@@ -799,7 +799,7 @@ export const SimulationView: React.FC<{
             )}
           </div>
 
-          <div className="lg:col-span-6 glass-surface rounded-3xl p-6 space-y-5 tabular-nums">
+          <div className="lg:col-span-6 solid-card rounded-2xl p-4 sm:p-6 space-y-4 tabular-nums">
             <div>
               <div className="text-xs text-[#59706d] font-medium">HPP Efektif per Unit</div>
               <div className="text-3xl font-bold text-[#102120] mt-1">{formatRupiah(activeHpp)}</div>
