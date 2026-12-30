@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import {
   Briefcase,
   Calculator,
@@ -157,6 +164,22 @@ function MainApp() {
 
   useEffect(() => {
     testConnection();
+    getRedirectResult(auth).catch((err) => {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      if (code && code !== 'auth/popup-closed-by-user') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        if (code === 'auth/unauthorized-domain') {
+          setAuthError(
+            `Domain "${host}" belum diizinkan di Firebase Authorized domains (${code}).`
+          );
+        } else {
+          setAuthError(`Login redirect gagal (${code}).`);
+        }
+      }
+    });
     const unsub = onAuthStateChanged(auth, async (u) => {
       setUser(u);
       setAuthReady(true);
@@ -281,9 +304,11 @@ function MainApp() {
           `Domain "${host}" belum diizinkan di Firebase Console > Authentication > Settings > Authorized domains.`
         );
       } else if (code === 'auth/popup-blocked') {
-        setAuthError('Jendela login diblokir browser. Izinkan pop-up untuk situs ini lalu coba lagi.');
-      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setAuthError('Proses login dibatalkan sebelum selesai.');
+        setAuthError('Jendela login diblokir browser. Izinkan pop-up atau gunakan mode tanpa pop-up di bawah.');
+      } else if (code === 'auth/popup-closed-by-user') {
+        setAuthError('Koneksi ke jendela login terputus sebelum selesai (auth/popup-closed-by-user).');
+      } else if (code === 'auth/cancelled-popup-request') {
+        setAuthError('Permintaan login sebelumnya masih terbuka atau dibatalkan (auth/cancelled-popup-request).');
       } else if (code === 'auth/operation-not-allowed') {
         setAuthError('Login Google belum diaktifkan di Firebase Authentication.');
       } else if (code === 'auth/network-request-failed') {
@@ -296,6 +321,25 @@ function MainApp() {
         );
       }
     } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignInRedirect = async () => {
+    setAuthBusy(true);
+    setAuthError('');
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      setAuthError(
+        code
+          ? `Tidak dapat memulai login tanpa pop-up (${code}).`
+          : 'Tidak dapat memulai login tanpa pop-up.'
+      );
       setAuthBusy(false);
     }
   };
@@ -429,6 +473,7 @@ function MainApp() {
         <OfflineIndicator />
         <SignInScreen
           onSignIn={handleSignIn}
+          onSignInRedirect={handleSignInRedirect}
           onEnterTester={handleEnterTesterMode}
           showTester={showTesterInPreview}
           loading={authBusy}

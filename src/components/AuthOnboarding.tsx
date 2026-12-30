@@ -6,11 +6,12 @@ import { Field, inputCls, primaryBtnCls, selectCls } from './UI';
 
 export const SignInScreen: React.FC<{
   onSignIn: () => void;
+  onSignInRedirect?: () => void;
   onEnterTester: () => void;
   showTester?: boolean;
   loading: boolean;
   error?: string;
-}> = ({ onSignIn, onEnterTester, showTester = false, loading, error }) => {
+}> = ({ onSignIn, onSignInRedirect, onEnterTester, showTester = false, loading, error }) => {
   return (
     <div className="min-h-dvh flex flex-col justify-between p-5 sm:p-8 lg:p-12 pt-safe pb-safe">
       <header className="max-w-6xl w-full mx-auto flex items-center justify-between gap-4">
@@ -60,7 +61,21 @@ export const SignInScreen: React.FC<{
               Tombol ini khusus tampil di preview untuk melihat contoh Cafe, Material, Laundry, dan Notaris tanpa menyimpan ke akunmu.
             </p>
           )}
-          {error && <p className="text-sm text-rose-700">{error}</p>}
+          {error && (
+            <div className="space-y-1.5">
+              <p className="text-sm text-rose-700">{error}</p>
+              {onSignInRedirect && (
+                <button
+                  type="button"
+                  onClick={onSignInRedirect}
+                  disabled={loading}
+                  className="text-xs font-semibold text-[#0F766E] underline hover:text-[#0D625C]"
+                >
+                  Coba login tanpa pop-up (disarankan untuk Safari iOS)
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="lg:col-span-5">
