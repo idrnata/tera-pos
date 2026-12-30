@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { ArrowRight, Calculator, Layers, LogIn, Plus, QrCode, ShieldCheck, Store } from 'lucide-react';
 import { SAMPLE_TEMPLATES, type SampleSeedTemplate } from '../lib/sampleData';
 import { APP_BRAND } from '../types/models';
-import { PWAInstallButton } from './PWAControls';
 import { Field, inputCls, primaryBtnCls, selectCls } from './UI';
 
 export const SignInScreen: React.FC<{
@@ -19,7 +18,6 @@ export const SignInScreen: React.FC<{
           <img src="/icon.svg" alt={APP_BRAND} className="w-8 h-8 rounded-xl shadow-xs" />
           <span className="text-lg font-bold tracking-tight text-[#102120]">{APP_BRAND}</span>
         </div>
-        <PWAInstallButton compact />
       </header>
 
       <main className="max-w-6xl w-full mx-auto grid lg:grid-cols-12 gap-8 lg:gap-12 items-center my-8">
@@ -123,7 +121,7 @@ export const SignInScreen: React.FC<{
         </div>
       </main>
 
-      <footer className="max-w-6xl w-full mx-auto text-xs text-[#697f7c] flex flex-wrap items-center justify-between gap-2">
+      <footer className="max-w-6xl w-full mx-auto pb-10 sm:pb-0 text-xs text-[#697f7c] flex flex-wrap items-center justify-between gap-2">
         <span>{APP_BRAND} — Teman catatan harian usahamu</span>
         <span>Nyaman dibuka dari HP, tablet, atau laptop</span>
       </footer>

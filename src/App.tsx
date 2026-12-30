@@ -271,11 +271,30 @@ function MainApp() {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setAuthError(
-        err instanceof Error && err.message.includes('popup')
-          ? 'Jendela login dibatalkan atau diblokir browser.'
-          : 'Tidak dapat masuk dengan Google saat ini.'
-      );
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          `Domain "${host}" belum diizinkan di Firebase Console > Authentication > Settings > Authorized domains.`
+        );
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError('Jendela login diblokir browser. Izinkan pop-up untuk situs ini lalu coba lagi.');
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setAuthError('Proses login dibatalkan sebelum selesai.');
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthError('Login Google belum diaktifkan di Firebase Authentication.');
+      } else if (code === 'auth/network-request-failed') {
+        setAuthError('Koneksi bermasalah saat menghubungi Google. Coba periksa internet dan ulangi.');
+      } else {
+        setAuthError(
+          code
+            ? `Tidak dapat masuk dengan Google saat ini (${code}).`
+            : 'Tidak dapat masuk dengan Google saat ini.'
+        );
+      }
     } finally {
       setAuthBusy(false);
     }
@@ -544,7 +563,6 @@ function MainApp() {
                 </span>
               )}
             </div>
-            <PWAInstallButton compact />
           </div>
         </header>
 
