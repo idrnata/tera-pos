@@ -89,7 +89,7 @@ export function buildTesterDataset(): TesterDataset {
   const uid = 'tester_local_uid';
 
   // =========================================================================
-  // 1. KOPI SELA & BAKEHOUSE (F&B — Resep, Kemasan, Yield, PB1, Service, Split Payment)
+  // 1. KOPI SELA & BAKEHOUSE (F&B — Komponen, Kemasan, Yield, PB1, Service, Split Payment)
   // =========================================================================
   const bizCoffee: Business = {
     id: 'biz_test_coffee',

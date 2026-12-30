@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ArrowRight, Calculator, Layers, LogIn, Plus, QrCode, ShieldCheck, Store } from 'lucide-react';
 import { SAMPLE_TEMPLATES, type SampleSeedTemplate } from '../lib/sampleData';
 import { APP_BRAND } from '../types/models';
-import { Field, inputCls, primaryBtnCls, selectCls } from './UI';
+import { Field, inputCls, Modal, primaryBtnCls, secondaryBtnCls, selectCls } from './UI';
 
 export const SignInScreen: React.FC<{
   onSignIn: () => void;
@@ -90,8 +90,8 @@ export const SignInScreen: React.FC<{
               <div>
                 <h3 className="text-sm font-semibold text-[#102120]">Cocok buat usaha apa saja</h3>
                 <p className="text-xs text-[#556b68] mt-1 leading-relaxed">
-                  Dari hitungan satuan, meteran, kiloan, sampai resep minuman lengkap dengan
-                  kemasan. Atur sendiri sesuai cara kerjamu.
+                  Dari hitungan satuan, meteran, kiloan, sampai produk berbasis komponen lengkap
+                  dengan kemasan. Atur sendiri sesuai cara kerjamu.
                 </p>
               </div>
             </div>
@@ -146,7 +146,7 @@ export const SignInScreen: React.FC<{
 
 export const BusinessOnboarding: React.FC<{
   onCreateBlank: (name: string, category: string, taxEnabled: boolean, taxLabel: string, taxRate: number) => Promise<void>;
-  onLoadTemplate: (tpl: SampleSeedTemplate) => Promise<void>;
+  onLoadTemplate: (tpl: SampleSeedTemplate, customName?: string, customCategory?: string) => Promise<void>;
   onOpenAdmin?: () => void;
   busy: boolean;
 }> = ({ onCreateBlank, onLoadTemplate, onOpenAdmin, busy }) => {
@@ -155,11 +155,31 @@ export const BusinessOnboarding: React.FC<{
   const [taxEnabled, setTaxEnabled] = useState(false);
   const [taxLabel, setTaxLabel] = useState('PPN');
   const [taxRate, setTaxRate] = useState('11');
+  const [selectedTpl, setSelectedTpl] = useState<SampleSeedTemplate | null>(null);
+  const [tplName, setTplName] = useState('');
+  const [tplCategory, setTplCategory] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
     await onCreateBlank(name.trim(), category, taxEnabled, taxLabel.trim() || 'PPN', Number(taxRate) || 0);
+  };
+
+  const openTemplateModal = (tpl: SampleSeedTemplate) => {
+    setSelectedTpl(tpl);
+    setTplName(tpl.business.name);
+    setTplCategory(tpl.business.category || 'Umum');
+  };
+
+  const handleConfirmTemplate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTpl) return;
+    await onLoadTemplate(
+      selectedTpl,
+      tplName.trim() || selectedTpl.business.name,
+      tplCategory.trim() || selectedTpl.business.category
+    );
+    setSelectedTpl(null);
   };
 
   return (
@@ -265,7 +285,7 @@ export const BusinessOnboarding: React.FC<{
               key={tpl.key}
               type="button"
               disabled={busy}
-              onClick={() => onLoadTemplate(tpl)}
+              onClick={() => openTemplateModal(tpl)}
               className="solid-card rounded-2xl p-4 text-left hover:border-[#0F766E]/40 hover:bg-white transition-all flex flex-col justify-between gap-3 group disabled:opacity-50"
             >
               <div>
@@ -282,6 +302,45 @@ export const BusinessOnboarding: React.FC<{
           ))}
         </div>
       </div>
+
+      <Modal
+        open={!!selectedTpl}
+        onClose={() => !busy && setSelectedTpl(null)}
+        title={selectedTpl ? `Sesuaikan Template ${selectedTpl.label}` : 'Sesuaikan Template'}
+        subtitle="Ubah nama dan bidang usaha sesuai kebutuhanmu, lalu simpan."
+        maxWidth="max-w-lg"
+      >
+        <form onSubmit={handleConfirmTemplate} className="space-y-4">
+          <Field label="Nama Usaha">
+            <input
+              type="text"
+              required
+              value={tplName}
+              onChange={(e) => setTplName(e.target.value)}
+              placeholder="Nama usahamu"
+              className={inputCls}
+            />
+          </Field>
+          <Field label="Bidang / Kategori Usaha">
+            <input
+              type="text"
+              value={tplCategory}
+              onChange={(e) => setTplCategory(e.target.value)}
+              placeholder="F&B, Retail, Jasa, dll."
+              className={inputCls}
+            />
+          </Field>
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <button type="button" disabled={busy} onClick={() => setSelectedTpl(null)} className={secondaryBtnCls}>
+              Batal
+            </button>
+            <button type="submit" disabled={busy || !tplName.trim()} className={primaryBtnCls}>
+              <Plus className="w-4 h-4" strokeWidth={1.75} />
+              <span>{busy ? 'Menyiapkan...' : 'Gunakan Template'}</span>
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };

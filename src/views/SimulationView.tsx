@@ -775,7 +775,7 @@ export const SimulationView: React.FC<{
 
             {selectedCalcItem?.recipe && selectedCalcItem.recipe.length > 0 && (
               <div className="pt-3 border-t border-[#102120]/8 space-y-2">
-                <div className="text-xs font-semibold text-[#102120]">Rincian Komponen Resep</div>
+                <div className="text-xs font-semibold text-[#102120]">Rincian Komponen</div>
                 {selectedCalcItem.recipe.map((r, i) => {
                   const cost = Math.round((r.qty * r.unitCost) / ((r.yieldPercent || 100) / 100));
                   const share = activeHpp > 0 ? Math.round((cost / activeHpp) * 100) : 0;

@@ -36,6 +36,7 @@ import type {
   Transaction,
 } from '../types/models';
 import {
+  dangerBtnCls,
   EmptyState,
   Field,
   inputCls,
@@ -70,8 +71,9 @@ export const BusinessView: React.FC<{
   onChangeActiveRole: (role: StaffRole) => void;
   onSwitchBusiness: (businessId: string) => void;
   onCreateBusiness: (name: string, category: string) => Promise<void>;
-  onLoadTemplate: (tpl: SampleSeedTemplate) => Promise<void>;
+  onLoadTemplate: (tpl: SampleSeedTemplate, customName?: string, customCategory?: string) => Promise<void>;
   onUpdateBusiness: (patch: Partial<Omit<Business, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>>) => Promise<void>;
+  onDeleteBusiness: (businessId: string) => Promise<void>;
   onSaveCustomer: (payload: Omit<Customer, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   onDeleteCustomer: (id: string) => Promise<void>;
   onSaveSupplier: (payload: Omit<Supplier, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<void>;
@@ -100,6 +102,7 @@ export const BusinessView: React.FC<{
   onCreateBusiness,
   onLoadTemplate,
   onUpdateBusiness,
+  onDeleteBusiness,
   onSaveCustomer,
   onDeleteCustomer,
   onSaveSupplier,
@@ -136,6 +139,12 @@ export const BusinessView: React.FC<{
   const [newBizModal, setNewBizModal] = useState(false);
   const [newBizName, setNewBizName] = useState('');
   const [newBizCat, setNewBizCat] = useState('');
+  const [selectedTpl, setSelectedTpl] = useState<SampleSeedTemplate | null>(null);
+  const [tplName, setTplName] = useState('');
+  const [tplCat, setTplCat] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [deleteBizOpen, setDeleteBizOpen] = useState(false);
+  const [deletingBiz, setDeletingBiz] = useState(false);
 
   // Staff form
   const [stName, setStName] = useState('');
@@ -239,21 +248,22 @@ export const BusinessView: React.FC<{
       .slice(0, 10);
     const patch: Partial<Omit<Business, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>> = {
       name: cfg.name.trim() || business.name,
-      category: cfg.category,
-      address: cfg.address,
-      phone: cfg.phone,
-      npwp: cfg.npwp,
-      receiptFooter: cfg.receiptFooter,
+      category: (cfg.category || '').trim(),
+      address: (cfg.address || '').trim(),
+      phone: (cfg.phone || '').trim(),
+      npwp: (cfg.npwp || '').trim(),
+      receiptFooter: (cfg.receiptFooter || '').trim(),
+      timezone: cfg.timezone || 'Asia/Jakarta',
       taxEnabled: cfg.taxEnabled,
-      taxLabel: cfg.taxLabel || 'PPN',
+      taxLabel: cfg.taxLabel.trim() || 'PPN',
       taxRate: Math.min(100, Math.max(0, Number(cfg.taxRate) || 0)),
       taxMode: cfg.taxMode,
       serviceEnabled: cfg.serviceEnabled,
-      serviceLabel: cfg.serviceLabel || 'Biaya Layanan',
+      serviceLabel: (cfg.serviceLabel || '').trim() || 'Biaya Layanan',
       serviceRate: Math.min(100, Math.max(0, Number(cfg.serviceRate) || 0)),
       serviceTaxable: cfg.serviceTaxable,
       pphEnabled: cfg.pphEnabled,
-      pphLabel: cfg.pphLabel || 'PPh 23',
+      pphLabel: (cfg.pphLabel || '').trim() || 'PPh 23',
       pphRate: Math.min(100, Math.max(0, Number(cfg.pphRate) || 0)),
       roundingEnabled: cfg.roundingEnabled,
       roundingStep: Number(cfg.roundingStep) || 100,
@@ -262,10 +272,10 @@ export const BusinessView: React.FC<{
       enableInvoices: cfg.enableInvoices,
       enableShifts: cfg.enableShifts,
       orderStatuses: orderStatuses.length > 0 ? orderStatuses : ['Masuk', 'Proses', 'Selesai'],
-      prefixSale: cfg.prefixSale || 'SL',
-      prefixOrder: cfg.prefixOrder || 'ORD',
-      prefixInvoice: cfg.prefixInvoice || 'INV',
-      prefixQuotation: cfg.prefixQuotation || 'QUO',
+      prefixSale: (cfg.prefixSale || '').trim() || 'SL',
+      prefixOrder: (cfg.prefixOrder || '').trim() || 'ORD',
+      prefixInvoice: (cfg.prefixInvoice || '').trim() || 'INV',
+      prefixQuotation: (cfg.prefixQuotation || '').trim() || 'QUO',
       qrisFeeEnabled: !!cfg.qrisFeeEnabled,
       qrisFeeType: cfg.qrisFeeType || 'fixed',
       qrisFeeValue: Math.max(0, Number(cfg.qrisFeeValue) || 0),
@@ -285,11 +295,30 @@ export const BusinessView: React.FC<{
       patch.qrisMerchantName = '';
       patch.qrisMerchantCity = '';
     }
-    if (newPin.trim().length >= 4) {
-      patch.managerPinHash = await hashPin(newPin.trim());
-      setNewPin('');
+    setSavingSettings(true);
+    try {
+      if (newPin.trim().length >= 4) {
+        patch.managerPinHash = await hashPin(newPin.trim());
+        setNewPin('');
+      }
+      await onUpdateBusiness(patch);
+    } catch {
+      onToast('Gagal menyimpan pengaturan usaha. Periksa koneksi lalu coba lagi.', 'error');
+    } finally {
+      setSavingSettings(false);
     }
-    await onUpdateBusiness(patch);
+  };
+
+  const handleConfirmDeleteBusiness = async () => {
+    setDeletingBiz(true);
+    try {
+      await onDeleteBusiness(business.id);
+      setDeleteBizOpen(false);
+    } catch {
+      onToast('Gagal menghapus usaha. Periksa koneksi lalu coba lagi.', 'error');
+    } finally {
+      setDeletingBiz(false);
+    }
   };
 
   const qrisCheck = useMemo(() => {
@@ -669,8 +698,16 @@ export const BusinessView: React.FC<{
           <form onSubmit={handleSaveSettings} className="solid-card rounded-2xl p-4 sm:p-6 space-y-6">
             <h3 className="text-sm font-semibold text-[#102120]">Identitas, Pajak, Pembulatan &amp; Modul</h3>
             <div className="grid sm:grid-cols-2 gap-4">
-              <Field label="Nama Usaha"><input type="text" value={cfg.name} onChange={(e) => setCfg({ ...cfg, name: e.target.value })} className={inputCls} /></Field>
+              <Field label="Nama Usaha"><input type="text" required value={cfg.name} onChange={(e) => setCfg({ ...cfg, name: e.target.value })} className={inputCls} /></Field>
+              <Field label="Bidang / Kategori Usaha"><input type="text" value={cfg.category || ''} onChange={(e) => setCfg({ ...cfg, category: e.target.value })} placeholder="F&B, Retail, Jasa, dll." className={inputCls} /></Field>
               <Field label="Telepon"><input type="text" value={cfg.phone || ''} onChange={(e) => setCfg({ ...cfg, phone: e.target.value })} className={inputCls} /></Field>
+              <Field label="Zona Waktu">
+                <select value={cfg.timezone || 'Asia/Jakarta'} onChange={(e) => setCfg({ ...cfg, timezone: e.target.value as Business['timezone'] })} className={selectCls}>
+                  <option value="Asia/Jakarta">WIB (Asia/Jakarta)</option>
+                  <option value="Asia/Makassar">WITA (Asia/Makassar)</option>
+                  <option value="Asia/Jayapura">WIT (Asia/Jayapura)</option>
+                </select>
+              </Field>
               <Field label="Alamat"><input type="text" value={cfg.address || ''} onChange={(e) => setCfg({ ...cfg, address: e.target.value })} className={inputCls} /></Field>
               <Field label="NPWP (Opsional)"><input type="text" value={cfg.npwp || ''} onChange={(e) => setCfg({ ...cfg, npwp: e.target.value })} className={inputCls} /></Field>
               <div className="sm:col-span-2">
@@ -767,6 +804,7 @@ export const BusinessView: React.FC<{
                       type="number"
                       inputMode="decimal"
                       min={0}
+                      step="any"
                       value={cfg.qrisFeeValue ?? 0}
                       onChange={(e) => setCfg({ ...cfg, qrisFeeValue: Number(e.target.value) })}
                       className={`${inputCls} tabular-nums`}
@@ -778,7 +816,7 @@ export const BusinessView: React.FC<{
 
             <div className="pt-4 border-t border-[#102120]/8 grid sm:grid-cols-3 gap-4">
               <Field label="Label Pajak"><input type="text" value={cfg.taxLabel} onChange={(e) => setCfg({ ...cfg, taxLabel: e.target.value })} className={inputCls} /></Field>
-              <Field label="Tarif Pajak (%)"><input type="number" inputMode="decimal" value={cfg.taxRate} onChange={(e) => setCfg({ ...cfg, taxRate: Number(e.target.value) })} className={`${inputCls} tabular-nums`} /></Field>
+              <Field label="Tarif Pajak (%)"><input type="number" inputMode="decimal" min={0} max={100} step="any" value={cfg.taxRate} onChange={(e) => setCfg({ ...cfg, taxRate: Number(e.target.value) })} className={`${inputCls} tabular-nums`} /></Field>
               <Field label="Mode Pajak">
                 <select value={cfg.taxMode} onChange={(e) => setCfg({ ...cfg, taxMode: e.target.value as 'exclusive' | 'inclusive' })} className={selectCls}>
                   <option value="exclusive">Eksklusif</option>
@@ -786,8 +824,8 @@ export const BusinessView: React.FC<{
                 </select>
               </Field>
               <Field label="Label Biaya Layanan"><input type="text" value={cfg.serviceLabel || ''} onChange={(e) => setCfg({ ...cfg, serviceLabel: e.target.value })} className={inputCls} /></Field>
-              <Field label="Tarif Layanan (%)"><input type="number" inputMode="decimal" value={cfg.serviceRate ?? 0} onChange={(e) => setCfg({ ...cfg, serviceRate: Number(e.target.value) })} className={`${inputCls} tabular-nums`} /></Field>
-              <Field label="Tarif PPh (%)"><input type="number" inputMode="decimal" value={cfg.pphRate ?? 2} onChange={(e) => setCfg({ ...cfg, pphRate: Number(e.target.value) })} className={`${inputCls} tabular-nums`} /></Field>
+              <Field label="Tarif Layanan (%)"><input type="number" inputMode="decimal" min={0} max={100} step="any" value={cfg.serviceRate ?? 0} onChange={(e) => setCfg({ ...cfg, serviceRate: Number(e.target.value) })} className={`${inputCls} tabular-nums`} /></Field>
+              <Field label="Tarif PPh (%)"><input type="number" inputMode="decimal" min={0} max={100} step="any" value={cfg.pphRate ?? 2} onChange={(e) => setCfg({ ...cfg, pphRate: Number(e.target.value) })} className={`${inputCls} tabular-nums`} /></Field>
             </div>
 
             <div className="pt-4 border-t border-[#102120]/8 divide-y divide-[#102120]/7">
@@ -825,7 +863,9 @@ export const BusinessView: React.FC<{
               </Field>
             </div>
 
-            <button type="submit" className={primaryBtnCls}>Simpan Pengaturan Usaha</button>
+            <button type="submit" disabled={savingSettings} className={primaryBtnCls}>
+              {savingSettings ? 'Menyimpan...' : 'Simpan Pengaturan Usaha'}
+            </button>
           </form>
 
           <QRISModal
@@ -863,7 +903,7 @@ export const BusinessView: React.FC<{
                   ))}
                 </select>
               </Field>
-              <Field label="Batas Diskon (%)"><input type="number" inputMode="decimal" value={stMaxDisc} onChange={(e) => setStMaxDisc(e.target.value)} className={inputCls} /></Field>
+              <Field label="Batas Diskon (%)"><input type="number" inputMode="decimal" min={0} max={100} step="any" value={stMaxDisc} onChange={(e) => setStMaxDisc(e.target.value)} className={inputCls} /></Field>
               <button type="submit" className={primaryBtnCls}>Tambah Staf</button>
             </form>
             <div className="divide-y divide-[#102120]/7">
@@ -880,47 +920,124 @@ export const BusinessView: React.FC<{
               ))}
             </div>
           </div>
+          {/* Delete Business Zone */}
+          <div className="solid-card rounded-2xl p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <h3 className="text-sm font-semibold text-[#102120]">Hapus Usaha</h3>
+              <p className="text-xs text-[#556b68] max-w-xl leading-relaxed">
+                Hapus usaha <span className="font-semibold text-[#102120]">{business.name}</span> beserta daftar item, kontak, pengeluaran, dan timnya dari daftar usahamu. Tindakan ini tidak bisa dibatalkan.
+              </p>
+            </div>
+            <button type="button" onClick={() => setDeleteBizOpen(true)} className={dangerBtnCls}>
+              <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+              <span>Hapus Usaha</span>
+            </button>
+          </div>
         </div>
       )}
 
-      {/* Create New Business Modal */}
-      <Modal open={newBizModal} onClose={() => setNewBizModal(false)} title="Tambah Usaha Baru" maxWidth="max-w-lg">
+      {/* Delete Business Confirmation Modal */}
+      <Modal
+        open={deleteBizOpen}
+        onClose={() => !deletingBiz && setDeleteBizOpen(false)}
+        title="Konfirmasi Hapus Usaha"
+        subtitle={business.name}
+        maxWidth="max-w-md"
+      >
         <div className="space-y-4">
+          <div className="rounded-xl p-4 bg-rose-50 border border-rose-200 text-xs text-rose-800 leading-relaxed">
+            Usaha <span className="font-semibold">{business.name}</span> akan dihapus dari daftar usahamu. Katalog item, pelanggan, supplier, pengeluaran, draft penawaran, dan daftar tim di usaha ini juga akan ikut terhapus secara permanen.
+          </div>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" disabled={deletingBiz} onClick={() => setDeleteBizOpen(false)} className={secondaryBtnCls}>
+              Batal
+            </button>
+            <button type="button" disabled={deletingBiz} onClick={handleConfirmDeleteBusiness} className={dangerBtnCls}>
+              <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+              <span>{deletingBiz ? 'Menghapus...' : 'Ya, Hapus Usaha'}</span>
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Create New Business Modal */}
+      <Modal
+        open={newBizModal}
+        onClose={() => {
+          setNewBizModal(false);
+          setSelectedTpl(null);
+        }}
+        title={selectedTpl ? `Sesuaikan ${selectedTpl.label}` : 'Tambah Usaha Baru'}
+        maxWidth="max-w-lg"
+      >
+        {selectedTpl ? (
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              if (!newBizName.trim()) return;
-              await onCreateBusiness(newBizName.trim(), newBizCat.trim() || 'Umum');
-              setNewBizName('');
-              setNewBizCat('');
+              await onLoadTemplate(
+                selectedTpl,
+                tplName.trim() || selectedTpl.business.name,
+                tplCat.trim() || selectedTpl.business.category
+              );
+              setSelectedTpl(null);
               setNewBizModal(false);
             }}
-            className="space-y-3"
+            className="space-y-4"
           >
-            <Field label="Nama Usaha"><input type="text" required value={newBizName} onChange={(e) => setNewBizName(e.target.value)} className={inputCls} /></Field>
-            <Field label="Bidang / Keterangan"><input type="text" value={newBizCat} onChange={(e) => setNewBizCat(e.target.value)} className={inputCls} /></Field>
-            <button type="submit" className={`${primaryBtnCls} w-full`}>Buat Usaha Kosong</button>
+            <Field label="Nama Usaha">
+              <input type="text" required value={tplName} onChange={(e) => setTplName(e.target.value)} className={inputCls} />
+            </Field>
+            <Field label="Bidang / Kategori Usaha">
+              <input type="text" value={tplCat} onChange={(e) => setTplCat(e.target.value)} className={inputCls} />
+            </Field>
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setSelectedTpl(null)} className={secondaryBtnCls}>
+                Kembali
+              </button>
+              <button type="submit" disabled={!tplName.trim()} className={primaryBtnCls}>
+                Buat dari Template
+              </button>
+            </div>
           </form>
+        ) : (
+          <div className="space-y-4">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!newBizName.trim()) return;
+                await onCreateBusiness(newBizName.trim(), newBizCat.trim() || 'Umum');
+                setNewBizName('');
+                setNewBizCat('');
+                setNewBizModal(false);
+              }}
+              className="space-y-3"
+            >
+              <Field label="Nama Usaha"><input type="text" required value={newBizName} onChange={(e) => setNewBizName(e.target.value)} className={inputCls} /></Field>
+              <Field label="Bidang / Keterangan"><input type="text" value={newBizCat} onChange={(e) => setNewBizCat(e.target.value)} className={inputCls} /></Field>
+              <button type="submit" className={`${primaryBtnCls} w-full`}>Buat Usaha Kosong</button>
+            </form>
 
-          <div className="pt-3 border-t border-[#102120]/10 space-y-2">
-            <div className="text-xs font-semibold text-[#59706d]">Atau Muat Contoh Usaha</div>
-            <div className="grid grid-cols-2 gap-2">
-              {SAMPLE_TEMPLATES.map((t) => (
-                <button
-                  key={t.key}
-                  type="button"
-                  onClick={async () => {
-                    await onLoadTemplate(t);
-                    setNewBizModal(false);
-                  }}
-                  className="p-3 rounded-xl border border-[#102120]/10 text-left text-xs font-medium text-[#102120] hover:border-[#0F766E] bg-white"
-                >
-                  {t.label}
-                </button>
-              ))}
+            <div className="pt-3 border-t border-[#102120]/10 space-y-2">
+              <div className="text-xs font-semibold text-[#59706d]">Atau Muat Contoh Usaha</div>
+              <div className="grid grid-cols-2 gap-2">
+                {SAMPLE_TEMPLATES.map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => {
+                      setSelectedTpl(t);
+                      setTplName(t.business.name);
+                      setTplCat(t.business.category || 'Umum');
+                    }}
+                    className="p-3 rounded-xl border border-[#102120]/10 text-left text-xs font-medium text-[#102120] hover:border-[#0F766E] bg-white"
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
+        )}
       </Modal>
     </div>
   );

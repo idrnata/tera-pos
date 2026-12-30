@@ -151,17 +151,56 @@ export async function updateBusiness(
   }
 }
 
-export async function deleteBusiness(businessId: string): Promise<void> {
+export async function deleteBusiness(uid: string, businessId: string): Promise<void> {
   const path = `businesses/${businessId}`;
   try {
+    // Delete client-deletable subcollections in batches before removing the parent business doc.
+    // Immutable audit collections (transactions, inventoryMovements, shifts) are kept protected by rules.
+    const deletableCols = ['items', 'customers', 'suppliers', 'expenses', 'staff'] as const;
+    const refsToDelete = [];
+
+    for (const sub of deletableCols) {
+      const snap = await getDocs(
+        query(collection(db, 'businesses', businessId, sub), where('ownerId', '==', uid), limit(500))
+      );
+      for (const d of snap.docs) {
+        refsToDelete.push(d.ref);
+      }
+    }
+
+    const draftQuotesSnap = await getDocs(
+      query(collection(db, 'businesses', businessId, 'quotations'), where('ownerId', '==', uid), limit(500))
+    );
+    for (const d of draftQuotesSnap.docs) {
+      if (d.data().status === 'draft') {
+        refsToDelete.push(d.ref);
+      }
+    }
+
+    for (let i = 0; i < refsToDelete.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const ref of refsToDelete.slice(i, i + 400)) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+
     await deleteDoc(doc(db, 'businesses', businessId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 
-export async function seedSampleBusiness(uid: string, tpl: SampleSeedTemplate): Promise<Business> {
-  const biz = await createBusiness(uid, tpl.business);
+export async function seedSampleBusiness(
+  uid: string,
+  tpl: SampleSeedTemplate,
+  overrides?: { name?: string; category?: string }
+): Promise<Business> {
+  const biz = await createBusiness(uid, {
+    ...tpl.business,
+    ...(overrides?.name?.trim() ? { name: overrides.name.trim() } : {}),
+    ...(overrides?.category?.trim() ? { category: overrides.category.trim() } : {}),
+  });
   const batch = writeBatch(db);
   for (const item of tpl.items) {
     const itemId = makeId('itm');

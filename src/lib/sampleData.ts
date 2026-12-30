@@ -23,7 +23,7 @@ export const SAMPLE_TEMPLATES: SampleSeedTemplate[] = [
   {
     key: 'coffee',
     label: 'Cafe & Bakery',
-    subtitle: 'Resep per porsi, kemasan, PB1, service charge, varian & harga ojol',
+    subtitle: 'Komponen per porsi, kemasan, PB1, service charge, varian & harga ojol',
     business: {
       name: 'Kopi Sela & Bakehouse',
       category: 'F&B / Cafe',

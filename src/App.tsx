@@ -32,6 +32,7 @@ import {
   closeShift,
   createBusiness,
   createTransactionAtomic,
+  deleteBusiness,
   deleteCatalogItem,
   deleteCustomer,
   deleteExpense,
@@ -416,13 +417,28 @@ function MainApp() {
     }
   };
 
-  const handleLoadTemplate = async (tpl: SampleSeedTemplate) => {
+  const handleLoadTemplate = async (
+    tpl: SampleSeedTemplate,
+    customName?: string,
+    customCategory?: string
+  ) => {
     if (!effectiveUid) return;
     setBusy(true);
     try {
+      const overrides = {
+        name: customName?.trim() || tpl.business.name,
+        category: customCategory?.trim() || tpl.business.category,
+      };
       if (isTesterMode) {
         const now = new Date().toISOString();
-        const biz: Business = { id: makeId('biz'), ownerId: effectiveUid, ...tpl.business, createdAt: now, updatedAt: now };
+        const biz: Business = {
+          id: makeId('biz'),
+          ownerId: effectiveUid,
+          ...tpl.business,
+          ...overrides,
+          createdAt: now,
+          updatedAt: now,
+        };
         const bundle: BusinessBundle = {
           items: tpl.items.map((it) => ({ ...it, id: makeId('itm'), businessId: biz.id, ownerId: effectiveUid, createdAt: now, updatedAt: now })),
           customers: tpl.customers.map((c) => ({ ...c, id: makeId('cst'), businessId: biz.id, ownerId: effectiveUid, createdAt: now, updatedAt: now })),
@@ -438,19 +454,52 @@ function MainApp() {
         setTesterBundles((prev) => ({ ...prev, [biz.id]: bundle }));
         setActiveBusinessId(biz.id);
         setTab('pos');
-        showToast(`Contoh "${biz.name}" siap dicoba.`);
+        showToast(`Usaha "${biz.name}" siap dicoba.`);
         return;
       }
-      const biz = await seedSampleBusiness(effectiveUid, tpl);
+      const biz = await seedSampleBusiness(effectiveUid, tpl, overrides);
       setBusinesses((prev) => [...prev, biz]);
       setActiveBusinessId(biz.id);
       await setUserActiveBusiness(effectiveUid, biz.id);
       await reloadBundle(effectiveUid, biz.id);
       setTab('pos');
-      showToast(`Contoh "${biz.name}" siap dicoba.`);
+      showToast(`Usaha "${biz.name}" siap dicoba.`);
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleDeleteBusiness = async (bizId: string) => {
+    const target = businesses.find((b) => b.id === bizId);
+    const remaining = businesses.filter((b) => b.id !== bizId);
+    const nextId = remaining[0]?.id || '';
+    if (isTesterMode) {
+      setBusinesses(remaining);
+      setTesterBundles((prev) => {
+        const next = { ...prev };
+        delete next[bizId];
+        return next;
+      });
+      setActiveBusinessId(nextId);
+      if (!nextId) {
+        applyBundle(EMPTY_BUNDLE);
+      } else {
+        applyBundle(testerBundles[nextId] || EMPTY_BUNDLE);
+      }
+      setTab('home');
+      showToast(`Usaha "${target?.name || ''}" dihapus.`, 'info');
+      return;
+    }
+    if (!user) return;
+    await deleteBusiness(user.uid, bizId);
+    setBusinesses(remaining);
+    setActiveBusinessId(nextId);
+    await setUserActiveBusiness(user.uid, nextId);
+    if (!nextId) {
+      applyBundle(EMPTY_BUNDLE);
+    }
+    setTab('home');
+    showToast(`Usaha "${target?.name || ''}" berhasil dihapus.`, 'info');
   };
 
   const refreshBusinesses = async () => {
@@ -1081,9 +1130,11 @@ function MainApp() {
                   return;
                 }
                 await updateBusiness(activeBusiness.id, patch);
-                await refreshBusinesses();
+                setBusinesses((prev) => prev.map((b) => (b.id === activeBusiness.id ? { ...b, ...patch } : b)));
+                refreshBusinesses().catch(() => {});
                 showToast('Pengaturan usaha disimpan.');
               }}
+              onDeleteBusiness={handleDeleteBusiness}
               onSaveCustomer={async (payload) => {
                 if (isTesterMode) {
                   const now = new Date().toISOString();

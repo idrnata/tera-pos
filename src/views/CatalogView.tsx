@@ -33,7 +33,7 @@ import {
 
 const MODE_LABEL: Record<ItemMode, string> = {
   direct: 'Barang Jadi',
-  recipe: 'Resep / Komponen',
+  recipe: 'Komponen',
   service: 'Jasa Murni',
 };
 
@@ -260,7 +260,7 @@ export const CatalogView: React.FC<{
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Katalog Universal</h1>
           <p className="text-xs text-[#556b68] mt-1">
-            Barang jadi, produk resep/kemasan, maupun jasa murni dengan aturan satuan fleksibel.
+            Barang jadi, produk berbasis komponen, maupun jasa murni dengan aturan satuan fleksibel.
           </p>
         </div>
         <button type="button" onClick={openCreate} className={primaryBtnCls}>
@@ -301,7 +301,7 @@ export const CatalogView: React.FC<{
         <EmptyState
           icon={<Package className="w-6 h-6" strokeWidth={1.75} />}
           title="Belum ada item di katalog"
-          description="Cukup isi Nama, Satuan Jual, dan Harga Jual untuk mulai. Fitur resep, varian, desimal, dan pajak dapat dinyalakan kapan saja."
+          description="Cukup isi Nama, Satuan Jual, dan Harga Jual untuk mulai. Fitur komponen, varian, desimal, dan pajak dapat dinyalakan kapan saja."
           action={
             <button type="button" onClick={openCreate} className={primaryBtnCls}>
               <Plus className="w-4 h-4" strokeWidth={1.75} />
@@ -491,7 +491,7 @@ export const CatalogView: React.FC<{
             <Field label="Mode Item">
               <select value={mode} onChange={(e) => setMode(e.target.value as ItemMode)} className={selectCls}>
                 <option value="direct">Barang Jadi (Stok)</option>
-                <option value="recipe">Resep / Komponen</option>
+                <option value="recipe">Komponen</option>
                 <option value="service">Jasa Murni</option>
               </select>
             </Field>
@@ -500,7 +500,7 @@ export const CatalogView: React.FC<{
           <div className="pt-2 border-t border-[#102120]/8">
             <SwitchRow
               label="Tampilkan Opsi Lanjutan"
-              description="Satuan desimal, minimum order, konversi, HPP/resep, varian, multi-harga, barcode & pajak"
+              description="Satuan desimal, minimum order, konversi, HPP/komponen, varian, multi-harga, barcode & pajak"
               checked={showAdvanced}
               onChange={setShowAdvanced}
             />
@@ -569,7 +569,7 @@ export const CatalogView: React.FC<{
               <div className="inset-surface rounded-xl p-4 space-y-3">
                 <h4 className="text-xs font-semibold text-[#102120]">HPP &amp; Stok</h4>
                 <div className="grid sm:grid-cols-3 gap-3">
-                  <Field label={mode === 'recipe' && recipe.length > 0 && !manualHpp ? 'HPP Otomatis (Resep)' : 'HPP / Modal per Unit (Rp)'}>
+                  <Field label={mode === 'recipe' && recipe.length > 0 && !manualHpp ? 'HPP Otomatis (Komponen)' : 'HPP / Modal per Unit (Rp)'}>
                     <input
                       type="number"
                       inputMode="numeric"
@@ -714,7 +714,7 @@ export const CatalogView: React.FC<{
                     ))}
                     <SwitchRow
                       label="Kunci HPP Manual"
-                      description="Abaikan perhitungan otomatis resep"
+                      description="Abaikan perhitungan otomatis komponen"
                       checked={manualHpp}
                       onChange={setManualHpp}
                     />
