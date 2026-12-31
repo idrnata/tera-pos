@@ -206,6 +206,8 @@ export const CatalogView: React.FC<{
         hpp: typeof v.hpp === 'number' ? v.hpp : Math.max(0, (item.hpp || 0) + (v.hppDelta || 0)),
         stock: item.mode === 'direct' ? (typeof v.stock === 'number' ? v.stock : 0) : undefined,
         minStock: item.mode === 'direct' ? (typeof v.minStock === 'number' ? v.minStock : 0) : undefined,
+        channelPrices: v.channelPrices ? { ...v.channelPrices } : undefined,
+        priceTiers: v.priceTiers ? v.priceTiers.map((t) => ({ ...t })) : [],
       }))
     );
     setPriceTiers(item.priceTiers ?? []);
@@ -230,6 +232,20 @@ export const CatalogView: React.FC<{
         .map((v) => {
           const vPrice = typeof v.price === 'number' ? Math.max(0, v.price) : Math.max(0, basePrice + (v.priceDelta || 0));
           const vHpp = typeof v.hpp === 'number' ? Math.max(0, v.hpp) : Math.max(0, baseHpp + (v.hppDelta || 0));
+          const rawCp = v.channelPrices;
+          const cleanedCp = rawCp
+            ? {
+                dine_in: rawCp.dine_in && rawCp.dine_in > 0 ? rawCp.dine_in : undefined,
+                takeaway: rawCp.takeaway && rawCp.takeaway > 0 ? rawCp.takeaway : undefined,
+                online: rawCp.online && rawCp.online > 0 ? rawCp.online : undefined,
+                member: rawCp.member && rawCp.member > 0 ? rawCp.member : undefined,
+                wholesale: rawCp.wholesale && rawCp.wholesale > 0 ? rawCp.wholesale : undefined,
+              }
+            : undefined;
+          const hasAnyCp =
+            !!cleanedCp &&
+            Object.values(cleanedCp).some((val) => typeof val === 'number' && val > 0);
+          const cleanedTiers = (v.priceTiers ?? []).filter((t) => t.minQty > 0 && t.price >= 0);
           return {
             ...v,
             name: v.name.trim(),
@@ -239,6 +255,8 @@ export const CatalogView: React.FC<{
             hppDelta: Math.round(vHpp - baseHpp),
             stock: mode === 'direct' ? Math.max(0, Number(v.stock) || 0) : undefined,
             minStock: mode === 'direct' ? Math.max(0, Number(v.minStock) || 0) : undefined,
+            channelPrices: hasAnyCp ? cleanedCp : undefined,
+            priceTiers: cleanedTiers.length > 0 ? cleanedTiers : undefined,
           };
         });
       const finalStock =
@@ -968,7 +986,7 @@ export const CatalogView: React.FC<{
                   <div>
                     <h4 className="text-xs font-semibold text-[#102120]">Varian</h4>
                     <p className="text-xs text-[#556b68] mt-1">
-                      Atur harga jual, modal (HPP), dan stok berbeda untuk tiap varian.
+                      Atur harga jual, HPP, stok, multi-harga, dan harga grosir berbeda untuk tiap varian.
                     </p>
                   </div>
                   <button
@@ -987,10 +1005,12 @@ export const CatalogView: React.FC<{
                           hpp: baseH,
                           stock: mode === 'direct' ? 0 : undefined,
                           minStock: mode === 'direct' ? 0 : undefined,
+                          channelPrices: undefined,
+                          priceTiers: [],
                         },
                       ]);
                     }}
-                    className="text-xs font-semibold text-[#0F766E] hover:underline whitespace-nowrap shrink-0"
+                    className="min-h-[36px] text-xs font-semibold text-[#0F766E] hover:underline whitespace-nowrap shrink-0"
                   >
                     + Tambah Varian
                   </button>
@@ -1096,6 +1116,165 @@ export const CatalogView: React.FC<{
                             </>
                           )}
                         </div>
+
+                        <div className="pt-3 border-t border-[#102120]/7 space-y-3">
+                          <div className="text-xs font-medium text-[#3c524f]">Multi-Harga Varian (Opsional)</div>
+                          <div className="grid sm:grid-cols-2 gap-3">
+                            <Field label="Harga Kanal Online / Ojol (Rp)">
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                min={0}
+                                value={v.channelPrices?.online ?? ''}
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  setVariants((arr) =>
+                                    arr.map((x, i) =>
+                                      i === idx
+                                        ? {
+                                            ...x,
+                                            channelPrices: {
+                                              ...x.channelPrices,
+                                              online: raw === '' ? undefined : Math.max(0, Number(raw) || 0),
+                                            },
+                                          }
+                                        : x
+                                    )
+                                  );
+                                }}
+                                placeholder="Kosongkan jika sama"
+                                className={`${inputCls} tabular-nums`}
+                              />
+                            </Field>
+                            <Field label="Harga Member (Rp)">
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                min={0}
+                                value={v.channelPrices?.member ?? ''}
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  setVariants((arr) =>
+                                    arr.map((x, i) =>
+                                      i === idx
+                                        ? {
+                                            ...x,
+                                            channelPrices: {
+                                              ...x.channelPrices,
+                                              member: raw === '' ? undefined : Math.max(0, Number(raw) || 0),
+                                            },
+                                          }
+                                        : x
+                                    )
+                                  );
+                                }}
+                                placeholder="Kosongkan jika sama"
+                                className={`${inputCls} tabular-nums`}
+                              />
+                            </Field>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-2">
+                            <span className="text-xs font-medium text-[#3c524f]">Harga Bertingkat (Grosir)</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setVariants((arr) =>
+                                  arr.map((x, i) =>
+                                    i === idx
+                                      ? {
+                                          ...x,
+                                          priceTiers: [
+                                            ...(x.priceTiers ?? []),
+                                            { minQty: 10, price: x.price ?? 0 },
+                                          ],
+                                        }
+                                      : x
+                                  )
+                                )
+                              }
+                              className="min-h-[36px] text-xs font-semibold text-[#0F766E] hover:underline whitespace-nowrap shrink-0"
+                            >
+                              + Tambah Tingkat
+                            </button>
+                          </div>
+                          {(v.priceTiers ?? []).map((t, tIdx) => (
+                            <div key={tIdx} className="flex items-end gap-2">
+                              <div className="grid grid-cols-2 gap-2 flex-1 min-w-0">
+                                <Field label="Min. Qty">
+                                  <input
+                                    type="number"
+                                    inputMode="decimal"
+                                    min={0}
+                                    step="0.01"
+                                    value={t.minQty}
+                                    onChange={(e) => {
+                                      const val = Math.max(0, Number(e.target.value) || 0);
+                                      setVariants((arr) =>
+                                        arr.map((x, i) =>
+                                          i === idx
+                                            ? {
+                                                ...x,
+                                                priceTiers: (x.priceTiers ?? []).map((pt, j) =>
+                                                  j === tIdx ? { ...pt, minQty: val } : pt
+                                                ),
+                                              }
+                                            : x
+                                        )
+                                      );
+                                    }}
+                                    placeholder="10"
+                                    className={`${inputCls} tabular-nums`}
+                                  />
+                                </Field>
+                                <Field label="Harga / Unit (Rp)">
+                                  <input
+                                    type="number"
+                                    inputMode="numeric"
+                                    min={0}
+                                    value={t.price}
+                                    onChange={(e) => {
+                                      const val = Math.max(0, Number(e.target.value) || 0);
+                                      setVariants((arr) =>
+                                        arr.map((x, i) =>
+                                          i === idx
+                                            ? {
+                                                ...x,
+                                                priceTiers: (x.priceTiers ?? []).map((pt, j) =>
+                                                  j === tIdx ? { ...pt, price: val } : pt
+                                                ),
+                                              }
+                                            : x
+                                        )
+                                      );
+                                    }}
+                                    placeholder="0"
+                                    className={`${inputCls} tabular-nums`}
+                                  />
+                                </Field>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setVariants((arr) =>
+                                    arr.map((x, i) =>
+                                      i === idx
+                                        ? {
+                                            ...x,
+                                            priceTiers: (x.priceTiers ?? []).filter((_, j) => j !== tIdx),
+                                          }
+                                        : x
+                                    )
+                                  )
+                                }
+                                aria-label="Hapus tingkat grosir"
+                                className="min-h-[44px] min-w-[44px] flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-xl shrink-0"
+                              >
+                                <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -1105,75 +1284,107 @@ export const CatalogView: React.FC<{
               {/* Multi-price & Wholesale Tiers */}
               <div className="inset-surface rounded-xl p-4 space-y-3">
                 <h4 className="text-xs font-semibold text-[#102120]">Multi-Harga (Kanal &amp; Grosir)</h4>
-                <div className="grid sm:grid-cols-2 gap-3">
-                  <Field label="Harga Kanal Online / Ojol (Rp)">
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      min={0}
-                      value={onlinePrice}
-                      onChange={(e) => setOnlinePrice(e.target.value)}
-                      placeholder="Kosongkan jika sama"
-                      className={`${inputCls} tabular-nums`}
-                    />
-                  </Field>
-                  <Field label="Harga Member (Rp)">
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      min={0}
-                      value={memberPrice}
-                      onChange={(e) => setMemberPrice(e.target.value)}
-                      placeholder="Kosongkan jika sama"
-                      className={`${inputCls} tabular-nums`}
-                    />
-                  </Field>
-                </div>
-                <div className="flex items-center justify-between pt-2 border-t border-[#102120]/7">
-                  <span className="text-xs font-medium text-[#3c524f]">Harga Bertingkat (Grosir)</span>
-                  <button
-                    type="button"
-                    onClick={() => setPriceTiers((t) => [...t, { minQty: 10, price: Number(price) || 0 }])}
-                    className="text-xs font-medium text-[#0F766E] hover:underline"
-                  >
-                    + Tambah Tingkat
-                  </button>
-                </div>
-                {priceTiers.map((t, idx) => (
-                  <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      value={t.minQty}
-                      onChange={(e) =>
-                        setPriceTiers((arr) =>
-                          arr.map((x, i) => (i === idx ? { ...x, minQty: Number(e.target.value) || 0 } : x))
-                        )
-                      }
-                      placeholder="Min qty"
-                      className={`${inputCls} col-span-5 tabular-nums`}
-                    />
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      value={t.price}
-                      onChange={(e) =>
-                        setPriceTiers((arr) =>
-                          arr.map((x, i) => (i === idx ? { ...x, price: Number(e.target.value) || 0 } : x))
-                        )
-                      }
-                      placeholder="Harga / unit"
-                      className={`${inputCls} col-span-6 tabular-nums`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setPriceTiers((arr) => arr.filter((_, i) => i !== idx))}
-                      className="col-span-1 min-h-[44px] flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-xl"
-                    >
-                      <Trash2 className="w-4 h-4" strokeWidth={1.75} />
-                    </button>
+                {variants.length > 0 ? (
+                  <div className="space-y-2 text-xs text-[#556b68] leading-relaxed">
+                    <p>
+                      Item ini memakai varian, jadi <span className="font-semibold text-[#102120]">Harga Online / Ojol, Harga Member, dan Harga Grosir</span> diatur masing-masing di bagian <span className="font-semibold text-[#102120]">Varian</span> di atas.
+                    </p>
+                    <p className="tabular-nums text-[#102120] font-medium">
+                      {
+                        variants.filter(
+                          (v) =>
+                            (v.channelPrices?.online ?? 0) > 0 ||
+                            (v.channelPrices?.member ?? 0) > 0 ||
+                            (v.channelPrices?.wholesale ?? 0) > 0 ||
+                            (v.priceTiers?.length ?? 0) > 0
+                        ).length
+                      }{' '}
+                      dari {variants.length} varian memiliki aturan multi-harga atau harga grosir.
+                    </p>
                   </div>
-                ))}
+                ) : (
+                  <>
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      <Field label="Harga Kanal Online / Ojol (Rp)">
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          value={onlinePrice}
+                          onChange={(e) => setOnlinePrice(e.target.value)}
+                          placeholder="Kosongkan jika sama"
+                          className={`${inputCls} tabular-nums`}
+                        />
+                      </Field>
+                      <Field label="Harga Member (Rp)">
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          value={memberPrice}
+                          onChange={(e) => setMemberPrice(e.target.value)}
+                          placeholder="Kosongkan jika sama"
+                          className={`${inputCls} tabular-nums`}
+                        />
+                      </Field>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#102120]/7">
+                      <span className="text-xs font-medium text-[#3c524f]">Harga Bertingkat (Grosir)</span>
+                      <button
+                        type="button"
+                        onClick={() => setPriceTiers((t) => [...t, { minQty: 10, price: Number(price) || 0 }])}
+                        className="min-h-[36px] text-xs font-semibold text-[#0F766E] hover:underline whitespace-nowrap shrink-0"
+                      >
+                        + Tambah Tingkat
+                      </button>
+                    </div>
+                    {priceTiers.map((t, idx) => (
+                      <div key={idx} className="flex items-end gap-2">
+                        <div className="grid grid-cols-2 gap-2 flex-1 min-w-0">
+                          <Field label="Min. Qty">
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min={0}
+                              step="0.01"
+                              value={t.minQty}
+                              onChange={(e) =>
+                                setPriceTiers((arr) =>
+                                  arr.map((x, i) => (i === idx ? { ...x, minQty: Math.max(0, Number(e.target.value) || 0) } : x))
+                                )
+                              }
+                              placeholder="10"
+                              className={`${inputCls} tabular-nums`}
+                            />
+                          </Field>
+                          <Field label="Harga / Unit (Rp)">
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              min={0}
+                              value={t.price}
+                              onChange={(e) =>
+                                setPriceTiers((arr) =>
+                                  arr.map((x, i) => (i === idx ? { ...x, price: Math.max(0, Number(e.target.value) || 0) } : x))
+                                )
+                              }
+                              placeholder="0"
+                              className={`${inputCls} tabular-nums`}
+                            />
+                          </Field>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPriceTiers((arr) => arr.filter((_, i) => i !== idx))}
+                          aria-label="Hapus tingkat grosir"
+                          className="min-h-[44px] min-w-[44px] flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-xl shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                        </button>
+                      </div>
+                    ))}
+                  </>
+                )}
               </div>
 
               {/* Tax & Accounting Flags */}

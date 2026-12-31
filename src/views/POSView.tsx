@@ -273,6 +273,21 @@ export const POSView: React.FC<{
     pushItemToCart(item, null);
   };
 
+  const repriceCartLines = (nextChannel: Channel, nextCustomerId: string) => {
+    const nextTier = customers.find((c) => c.id === nextCustomerId)?.tier || 'retail';
+    setLines((prev) =>
+      prev.map((l) => {
+        const item = items.find((i) => i.id === l.itemId);
+        if (!item) return l;
+        const variant = item.variants?.find((v) => v.id === l.variantId) || null;
+        return {
+          ...l,
+          unitPrice: resolveEffectiveUnitPrice(item, l.qty, nextChannel, nextTier, variant),
+        };
+      })
+    );
+  };
+
   const updateLineQty = (id: string, qtyRaw: number) => {
     const qty = Math.max(0, qtyRaw);
     setLines((prev) =>
@@ -508,7 +523,11 @@ export const POSView: React.FC<{
       <div className="grid grid-cols-2 gap-2 py-3 border-b border-[#102120]/8">
         <select
           value={customerId}
-          onChange={(e) => setCustomerId(e.target.value)}
+          onChange={(e) => {
+            const nextId = e.target.value;
+            setCustomerId(nextId);
+            repriceCartLines(channel, nextId);
+          }}
           className={selectCls}
           aria-label="Pilih pelanggan"
         >
@@ -521,7 +540,11 @@ export const POSView: React.FC<{
         </select>
         <select
           value={channel}
-          onChange={(e) => setChannel(e.target.value as Channel)}
+          onChange={(e) => {
+            const nextChannel = e.target.value as Channel;
+            setChannel(nextChannel);
+            repriceCartLines(nextChannel, customerId);
+          }}
           className={selectCls}
           aria-label="Kanal jual"
         >
@@ -1060,11 +1083,16 @@ export const POSView: React.FC<{
               >
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-[#102120] truncate">{v.name}</div>
-                  {tracksStock && (
-                    <div className={`text-xs tabular-nums ${vLow ? 'text-rose-700 font-medium' : 'text-[#556b68]'}`}>
-                      Stok {formatQty(v.stock ?? 0, !!variantModalItem?.allowDecimal)} {variantModalItem?.unit}
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center gap-x-2 text-xs tabular-nums text-[#556b68]">
+                    {tracksStock && (
+                      <span className={vLow ? 'text-rose-700 font-medium' : ''}>
+                        Stok {formatQty(v.stock ?? 0, !!variantModalItem?.allowDecimal)} {variantModalItem?.unit}
+                      </span>
+                    )}
+                    {(v.priceTiers?.length ?? 0) > 0 && (
+                      <span>{tracksStock ? '· ' : ''}Grosir tersedia</span>
+                    )}
+                  </div>
                 </div>
                 <span className="text-sm font-semibold text-[#0F766E] tabular-nums shrink-0">
                   {formatRupiah(vPrice)}

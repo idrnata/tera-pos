@@ -75,6 +75,8 @@ export interface ItemVariant {
   hpp?: number;
   stock?: number;
   minStock?: number;
+  channelPrices?: ChannelPrices;
+  priceTiers?: PriceTier[];
   stockItemId?: string;
   stockQtyDelta?: number;
 }

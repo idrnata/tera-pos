@@ -125,7 +125,7 @@ export function calcMovingAverageHpp(
 }
 
 /**
- * Resolves effective unit price considering channel, customer tier, wholesale qty tiers, and variant delta.
+ * Resolves effective unit price considering channel, customer tier, wholesale qty tiers, and variant overrides.
  */
 export function resolveEffectiveUnitPrice(
   item: CatalogItem,
@@ -134,8 +134,14 @@ export function resolveEffectiveUnitPrice(
   customerTier: CustomerTier = 'retail',
   variant?: ItemVariant | null
 ): number {
-  let base = Math.max(0, Number(item.price) || 0);
-  const cp = item.channelPrices;
+  const usesVariantPricing =
+    !!variant && typeof variant.price === 'number' && Number.isFinite(variant.price);
+
+  let base = usesVariantPricing
+    ? Math.max(0, variant.price as number)
+    : Math.max(0, Number(item.price) || 0);
+
+  const cp = usesVariantPricing ? variant.channelPrices : item.channelPrices;
   if (cp) {
     if (channel === 'online' && cp.online !== undefined && cp.online > 0) base = cp.online;
     else if (channel === 'dine_in' && cp.dine_in !== undefined && cp.dine_in > 0) base = cp.dine_in;
@@ -146,15 +152,16 @@ export function resolveEffectiveUnitPrice(
   }
 
   // Wholesale tiered pricing by qty
-  if (item.priceTiers && item.priceTiers.length > 0) {
-    const matched = [...item.priceTiers]
+  const tiers = usesVariantPricing ? variant.priceTiers : item.priceTiers;
+  if (tiers && tiers.length > 0) {
+    const matched = [...tiers]
       .filter((t) => qty >= t.minQty && t.price >= 0)
       .sort((a, b) => b.minQty - a.minQty)[0];
     if (matched) base = matched.price;
   }
 
-  if (variant && typeof variant.price === 'number' && Number.isFinite(variant.price)) {
-    return Math.max(0, roundMoney(variant.price));
+  if (usesVariantPricing) {
+    return Math.max(0, roundMoney(base));
   }
   const delta = variant ? Number(variant.priceDelta) || 0 : 0;
   return Math.max(0, roundMoney(base + delta));
