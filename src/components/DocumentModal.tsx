@@ -98,6 +98,22 @@ export const DocumentModal: React.FC<{
   const titipanLines = docData.lines.filter((l) => l.isPassThrough);
   const titipanCharges = docData.summary.computedCharges.filter((c) => c.isPassThrough);
   const revCharges = docData.summary.computedCharges.filter((c) => !c.isPassThrough);
+  const hasPaymentTracking =
+    docData.balanceDue !== undefined ||
+    docData.paidTotal !== undefined ||
+    (docData.payments && docData.payments.length > 0);
+  const resolvedBalanceDue = Math.max(0, Math.round(docData.balanceDue ?? 0));
+  const resolvedPaidTotal = Math.max(
+    0,
+    Math.round(docData.paidTotal ?? Math.max(0, docData.summary.grandTotal - resolvedBalanceDue))
+  );
+  const paymentStatusLabel =
+    resolvedBalanceDue <= 0
+      ? 'Lunas'
+      : resolvedPaidTotal > 0
+      ? 'Belum Lunas (DP)'
+      : 'Belum Dibayar';
+  const showPaymentSection = !!hasPaymentTracking;
 
   const handleCopyWA = async () => {
     const text = buildWhatsAppSummary({
@@ -211,11 +227,20 @@ export const DocumentModal: React.FC<{
                 <div className="text-[#556b68] mt-1 tabular-nums">
                   {formatDateTimeID(docData.createdAt || new Date(), business.timezone)}
                 </div>
+                {hasPaymentTracking && (
+                  <div
+                    className={`text-xs font-semibold uppercase tracking-wide mt-1 ${
+                      resolvedBalanceDue <= 0 ? 'text-[#0F766E]' : 'text-amber-700'
+                    }`}
+                  >
+                    {paymentStatusLabel}
+                  </div>
+                )}
               </div>
             </div>
 
             {/* Client info */}
-            {(docData.customerName || docData.tableOrRef || docData.orderStatus || docData.dueDate) && (
+            {(docData.customerName || docData.tableOrRef || docData.orderStatus || docData.estimatedFinish || docData.dueDate) && (
               <div className={`py-3 border-b ${format === 'a4' ? 'border-[#102120]/10 grid grid-cols-2 gap-4' : 'border-dashed border-[#102120]/20 space-y-1'}`}>
                 <div>
                   {docData.customerName && (
@@ -382,10 +407,10 @@ export const DocumentModal: React.FC<{
             </div>
 
             {/* Payment history */}
-            {docData.payments && docData.payments.length > 0 && (
+            {showPaymentSection && (
               <div className="py-3 border-t border-dashed border-[#102120]/20 space-y-1 tabular-nums">
                 <div className="font-semibold text-[#3c524f]">Rincian Pembayaran</div>
-                {docData.payments.map((p) => (
+                {(docData.payments ?? []).map((p) => (
                   <div key={p.id} className="flex justify-between text-[#556b68]">
                     <span>{p.method}</span>
                     <span>{formatRupiah(p.amount)}</span>
@@ -393,14 +418,18 @@ export const DocumentModal: React.FC<{
                 ))}
                 <div className="flex justify-between font-medium pt-1">
                   <span>Total Dibayar</span>
-                  <span>{formatRupiah(docData.paidTotal ?? 0)}</span>
+                  <span>{formatRupiah(resolvedPaidTotal)}</span>
                 </div>
+                {resolvedBalanceDue > 0 && (
+                  <div className="flex justify-between font-semibold text-amber-700">
+                    <span>Sisa Tagihan</span>
+                    <span>{formatRupiah(resolvedBalanceDue)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between font-semibold">
-                  <span>{(docData.balanceDue ?? 0) > 0 ? 'Sisa Tagihan' : 'Status'}</span>
-                  <span>
-                    {(docData.balanceDue ?? 0) > 0
-                      ? formatRupiah(docData.balanceDue ?? 0)
-                      : 'Lunas'}
+                  <span>Status</span>
+                  <span className={resolvedBalanceDue <= 0 ? 'text-[#0F766E]' : 'text-amber-700'}>
+                    {paymentStatusLabel}
                   </span>
                 </div>
               </div>

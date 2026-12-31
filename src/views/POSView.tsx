@@ -70,6 +70,28 @@ interface HeldCart {
 
 const PAYMENT_METHODS = ['Tunai', 'QRIS', 'Transfer', 'Debit/Kredit'];
 
+function formatEstimatedFinishValue(dateStr: string, timeStr: string): string {
+  const parts: string[] = [];
+  if (dateStr) {
+    const parsed = new Date(`${dateStr}T00:00:00`);
+    if (!Number.isNaN(parsed.getTime())) {
+      parts.push(
+        parsed.toLocaleDateString('id-ID', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        })
+      );
+    } else {
+      parts.push(dateStr);
+    }
+  }
+  if (timeStr) {
+    parts.push(timeStr);
+  }
+  return parts.join(', ');
+}
+
 export const POSView: React.FC<{
   business: Business;
   items: CatalogItem[];
@@ -146,12 +168,14 @@ export const POSView: React.FC<{
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [docType, setDocType] = useState<DocType>('sale');
   const [tableOrRef, setTableOrRef] = useState('');
-  const [estimatedFinish, setEstimatedFinish] = useState('');
+  const [estimatedFinishDate, setEstimatedFinishDate] = useState('');
+  const [estimatedFinishTime, setEstimatedFinishTime] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [notes, setNotes] = useState('');
   const [payments, setPayments] = useState<{ id: string; method: string; amount: string }[]>([
     { id: makeId('pay'), method: 'Tunai', amount: '' },
   ]);
+  const [payTiming, setPayTiming] = useState<'now' | 'later'>('now');
   const [pinInput, setPinInput] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -378,13 +402,51 @@ export const POSView: React.FC<{
 
   const openCheckout = () => {
     if (lines.length === 0) return;
-    setPayments([{ id: makeId('pay'), method: 'Tunai', amount: String(summary.grandTotal) }]);
+    const defaultUnpaid = docType === 'invoice';
+    setPayTiming(defaultUnpaid ? 'later' : 'now');
+    setPayments([
+      {
+        id: makeId('pay'),
+        method: 'Tunai',
+        amount: defaultUnpaid ? '0' : String(summary.grandTotal),
+      },
+    ]);
     setPinInput('');
     setMobileCartOpen(false);
     setCheckoutOpen(true);
   };
 
-  const totalEnteredPay = payments.reduce((s, p) => s + Math.max(0, Number(p.amount) || 0), 0);
+  const handleSelectDocType = (nextDocType: DocType) => {
+    setDocType(nextDocType);
+    if (nextDocType === 'invoice') {
+      setPayTiming('later');
+      setPayments([{ id: makeId('pay'), method: 'Tunai', amount: '0' }]);
+    } else if (nextDocType === 'sale') {
+      setPayTiming('now');
+      setPayments([{ id: makeId('pay'), method: 'Tunai', amount: String(summary.grandTotal) }]);
+    }
+  };
+
+  const handleSelectPayTiming = (nextTiming: 'now' | 'later') => {
+    setPayTiming(nextTiming);
+    if (nextTiming === 'later') {
+      setPayments([{ id: makeId('pay'), method: 'Tunai', amount: '0' }]);
+    } else {
+      setPayments((prev) => {
+        const currentTotal = prev.reduce((s, p) => s + Math.max(0, Number(p.amount) || 0), 0);
+        if (currentTotal <= 0) {
+          return [{ id: makeId('pay'), method: prev[0]?.method || 'Tunai', amount: String(summary.grandTotal) }];
+        }
+        return prev;
+      });
+    }
+  };
+
+  const effectivePaymentsInput = payTiming === 'later' ? [] : payments;
+  const totalEnteredPay = effectivePaymentsInput.reduce(
+    (s, p) => s + Math.max(0, Number(p.amount) || 0),
+    0
+  );
   const changeAmount = Math.max(0, totalEnteredPay - summary.grandTotal);
   const balanceDuePreview = Math.max(0, summary.grandTotal - totalEnteredPay);
 
@@ -399,7 +461,7 @@ export const POSView: React.FC<{
   const submitCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
     if (lines.length === 0) return;
-    if (balanceDuePreview > 0 && !selectedCustomer && docType !== 'invoice') {
+    if (balanceDuePreview > 0 && !selectedCustomer && docType === 'sale') {
       onToast('Pilih pelanggan/klien untuk mencatat pembayaran DP / kasbon.', 'error');
       return;
     }
@@ -422,7 +484,7 @@ export const POSView: React.FC<{
           : business.prefixSale || 'SL';
       const docNumber = formatDocNumber(prefix, business.nextSequence ?? 1);
 
-      const finalPayments: PaymentEntry[] = payments
+      const finalPayments: PaymentEntry[] = effectivePaymentsInput
         .map((p) => {
           const amt = Math.max(0, Number(p.amount) || 0);
           return { id: p.id, method: p.method, amount: amt, paidAt: new Date().toISOString() };
@@ -455,7 +517,10 @@ export const POSView: React.FC<{
         customerTaxId: selectedCustomer?.taxId,
         tableOrRef: tableOrRef.trim(),
         orderStatus: docType === 'order' ? firstStatus : undefined,
-        estimatedFinish: docType === 'order' ? estimatedFinish.trim() : undefined,
+        estimatedFinish:
+          docType === 'order'
+            ? formatEstimatedFinishValue(estimatedFinishDate, estimatedFinishTime) || undefined
+            : undefined,
         dueDate: docType === 'invoice' ? dueDate : undefined,
         lines,
         charges,
@@ -477,7 +542,8 @@ export const POSView: React.FC<{
       setCharges([]);
       setSettings(defaultBillingSettingsFromBusiness(business));
       setTableOrRef('');
-      setEstimatedFinish('');
+      setEstimatedFinishDate('');
+      setEstimatedFinishTime('');
       setDueDate('');
       setNotes('');
       onPreviewDoc({
@@ -1157,7 +1223,7 @@ export const POSView: React.FC<{
           <div className="grid grid-flow-col auto-cols-fr gap-1 p-1 rounded-xl bg-[#102120]/6 h-[44px]">
             <button
               type="button"
-              onClick={() => setDocType('sale')}
+              onClick={() => handleSelectDocType('sale')}
               className={`h-[36px] rounded-lg text-xs font-medium ${docType === 'sale' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'}`}
             >
               Kasir Cepat
@@ -1165,7 +1231,7 @@ export const POSView: React.FC<{
             {business.enableOrderStatus && (
               <button
                 type="button"
-                onClick={() => setDocType('order')}
+                onClick={() => handleSelectDocType('order')}
                 className={`h-[36px] rounded-lg text-xs font-medium ${docType === 'order' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'}`}
               >
                 Order Status
@@ -1174,7 +1240,7 @@ export const POSView: React.FC<{
             {business.enableInvoices && (
               <button
                 type="button"
-                onClick={() => setDocType('invoice')}
+                onClick={() => handleSelectDocType('invoice')}
                 className={`h-[36px] rounded-lg text-xs font-medium ${docType === 'invoice' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'}`}
               >
                 Invoice
@@ -1213,7 +1279,7 @@ export const POSView: React.FC<{
                   type="date"
                   value={dueDate}
                   onChange={(e) => setDueDate(e.target.value)}
-                  className={inputCls}
+                  className={`${inputCls} min-w-0`}
                 />
               ) : (
                 <input
@@ -1229,13 +1295,22 @@ export const POSView: React.FC<{
 
           {docType === 'order' && (
             <Field label="Estimasi Selesai">
-              <input
-                type="text"
-                value={estimatedFinish}
-                onChange={(e) => setEstimatedFinish(e.target.value)}
-                placeholder="Besok 16.00 / 2 jam lagi"
-                className={inputCls}
-              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="date"
+                  value={estimatedFinishDate}
+                  onChange={(e) => setEstimatedFinishDate(e.target.value)}
+                  aria-label="Tanggal estimasi selesai"
+                  className={`${inputCls} min-w-0`}
+                />
+                <input
+                  type="time"
+                  value={estimatedFinishTime}
+                  onChange={(e) => setEstimatedFinishTime(e.target.value)}
+                  aria-label="Jam estimasi selesai"
+                  className={`${inputCls} min-w-0`}
+                />
+              </div>
             </Field>
           )}
 
@@ -1254,84 +1329,110 @@ export const POSView: React.FC<{
 
           {/* Split Payment */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-[#102120]">Pembayaran (Mendukung Split Payment)</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#102120]">Status &amp; Pembayaran</span>
+              {payTiming === 'now' && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPayments((prev) => [
+                      ...prev,
+                      { id: makeId('pay'), method: 'QRIS', amount: String(Math.max(0, summary.grandTotal - totalEnteredPay)) },
+                    ])
+                  }
+                  className="text-xs font-medium text-[#0F766E] hover:underline"
+                >
+                  + Tambah Metode
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#102120]/6 h-[44px]">
               <button
                 type="button"
-                onClick={() =>
-                  setPayments((prev) => [
-                    ...prev,
-                    { id: makeId('pay'), method: 'QRIS', amount: String(Math.max(0, summary.grandTotal - totalEnteredPay)) },
-                  ])
-                }
-                className="text-xs font-medium text-[#0F766E] hover:underline"
+                onClick={() => handleSelectPayTiming('now')}
+                className={`h-[36px] rounded-lg text-xs font-medium ${payTiming === 'now' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'}`}
               >
-                + Tambah Metode
+                Bayar Sekarang / DP
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectPayTiming('later')}
+                className={`h-[36px] rounded-lg text-xs font-medium ${payTiming === 'later' ? 'bg-white text-amber-700 shadow-xs' : 'text-[#556b68]'}`}
+              >
+                Belum Dibayar
               </button>
             </div>
-            {payments.map((p, idx) => {
-              const rowAmount = Math.max(0, Number(p.amount) || 0);
-              const showQrisBtn = p.method === 'QRIS' && rowAmount > 0 && !!business.qrisStaticPayload;
-              return (
-                <div key={p.id} className="space-y-2">
-                  <div
-                    className={
-                      payments.length > 1
-                        ? 'grid grid-cols-[minmax(0,5fr)_minmax(0,6fr)_44px] gap-2 items-center'
-                        : 'grid grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-2 items-center'
-                    }
-                  >
-                    <select
-                      value={p.method}
-                      onChange={(e) =>
-                        setPayments((arr) => arr.map((x, i) => (i === idx ? { ...x, method: e.target.value } : x)))
+
+            {payTiming === 'later' ? (
+              <div className="rounded-xl px-4 py-3 inset-surface text-xs text-amber-800">
+                Tagihan dicatat sebagai <strong>Belum Dibayar</strong> dan bisa dilunasi nanti di menu Order &amp; Riwayat.
+              </div>
+            ) : (
+              payments.map((p, idx) => {
+                const rowAmount = Math.max(0, Number(p.amount) || 0);
+                const showQrisBtn = p.method === 'QRIS' && rowAmount > 0 && !!business.qrisStaticPayload;
+                return (
+                  <div key={p.id} className="space-y-2">
+                    <div
+                      className={
+                        payments.length > 1
+                          ? 'grid grid-cols-[minmax(0,5fr)_minmax(0,6fr)_44px] gap-2 items-center'
+                          : 'grid grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-2 items-center'
                       }
-                      className={selectCls}
                     >
-                      {PAYMENT_METHODS.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                    <NumericInput
-                      min={0}
-                      value={p.amount}
-                      onValueChange={(_, raw) =>
-                        setPayments((arr) => arr.map((x, i) => (i === idx ? { ...x, amount: raw } : x)))
-                      }
-                      placeholder="Nominal Rp"
-                      calcTitle={`Nominal ${p.method} (Rp)`}
-                    />
-                    {payments.length > 1 && (
+                      <select
+                        value={p.method}
+                        onChange={(e) =>
+                          setPayments((arr) => arr.map((x, i) => (i === idx ? { ...x, method: e.target.value } : x)))
+                        }
+                        className={selectCls}
+                      >
+                        {PAYMENT_METHODS.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                      <NumericInput
+                        min={0}
+                        value={p.amount}
+                        onValueChange={(_, raw) =>
+                          setPayments((arr) => arr.map((x, i) => (i === idx ? { ...x, amount: raw } : x)))
+                        }
+                        placeholder="Nominal Rp"
+                        calcTitle={`Nominal ${p.method} (Rp)`}
+                      />
+                      {payments.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setPayments((arr) => arr.filter((_, i) => i !== idx))}
+                          aria-label="Hapus metode bayar"
+                          className="min-h-[44px] min-w-[44px] flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-xl"
+                        >
+                          <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                        </button>
+                      )}
+                    </div>
+                    {showQrisBtn && (
                       <button
                         type="button"
-                        onClick={() => setPayments((arr) => arr.filter((_, i) => i !== idx))}
-                        aria-label="Hapus metode bayar"
-                        className="min-h-[44px] min-w-[44px] flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-xl"
+                        onClick={() =>
+                          setQrisTarget({
+                            amount: rowAmount,
+                            title: payments.length > 1 ? `QRIS Split #${idx + 1}` : 'Pembayaran QRIS Dinamis',
+                          })
+                        }
+                        className={`${secondaryBtnCls} w-full justify-center text-[#0F766E]`}
                       >
-                        <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                        <QrCode className="w-4 h-4" strokeWidth={1.75} />
+                        <span>Tampilkan QRIS Dinamis ({formatRupiah(rowAmount)})</span>
                       </button>
                     )}
                   </div>
-                  {showQrisBtn && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setQrisTarget({
-                          amount: rowAmount,
-                          title: payments.length > 1 ? `QRIS Split #${idx + 1}` : 'Pembayaran QRIS Dinamis',
-                        })
-                      }
-                      className={`${secondaryBtnCls} w-full justify-center text-[#0F766E]`}
-                    >
-                      <QrCode className="w-4 h-4" strokeWidth={1.75} />
-                      <span>Tampilkan QRIS Dinamis ({formatRupiah(rowAmount)})</span>
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
 
           <div className="p-4 rounded-xl inset-surface space-y-1 text-sm tabular-nums">

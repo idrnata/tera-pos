@@ -559,9 +559,12 @@ export function buildWhatsAppSummary(params: {
   }
   rows.push(`*TOTAL TAGIHAN: ${formatRupiah(summary.grandTotal)}*`);
 
-  if (paidTotal !== undefined && paidTotal > 0) {
-    rows.push(`Sudah Dibayar: ${formatRupiah(paidTotal)}`);
+  if ((balanceDue ?? 0) > 0) {
+    rows.push(`Status Pembayaran: ${paidTotal && paidTotal > 0 ? 'Belum Lunas (DP)' : 'Belum Dibayar'}`);
+    rows.push(`Sudah Dibayar: ${formatRupiah(paidTotal ?? 0)}`);
     rows.push(`Sisa Tagihan: ${formatRupiah(Math.max(0, balanceDue ?? 0))}`);
+  } else if (paidTotal !== undefined && paidTotal > 0) {
+    rows.push('Status Pembayaran: Lunas');
   }
   if (bankInfo) rows.push(`\nRekening Pembayaran:\n${bankInfo}`);
   if (notes) rows.push(`\nCatatan: ${notes}`);
