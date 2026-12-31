@@ -424,8 +424,11 @@ service cloud.firestore {
     }
 
     match /staffMemberships/{memberUid} {
-      allow get: if isSignedIn() && isValidId(memberUid) &&
-        (request.auth.uid == memberUid || existing().ownerId == request.auth.uid || isPlatformAdmin());
+      allow get: if isSignedIn() && isValidId(memberUid) && (
+        request.auth.uid == memberUid ||
+        (isVerified() && (resource == null || existing().ownerId == request.auth.uid)) ||
+        isPlatformAdmin()
+      );
       allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isPlatformAdmin());
       allow create: if isVerified() && isValidId(memberUid) &&
         isValidStaffMembership(incoming(), memberUid) &&
