@@ -109,7 +109,8 @@ export const HomeView: React.FC<{
       <div className="flex flex-wrap items-end justify-end md:justify-between gap-4">
         <div className="hidden md:block">
           <p className="text-xs font-medium text-[#59706d]">
-            {business.category || 'Usaha Universal'} · {business.taxEnabled ? `${business.taxLabel} ${business.taxRate}%` : 'Tanpa Pajak'}
+            {business.category || 'Usaha Universal'}
+            {business.taxEnabled ? ` · ${business.taxLabel} ${business.taxRate}%` : ''}
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#102120] mt-1">
             {business.name}
@@ -128,7 +129,7 @@ export const HomeView: React.FC<{
       </div>
 
       {/* KPI Strip — Full width */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className={`grid grid-cols-2 gap-4 ${business.enablePassThrough ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
         <div className="solid-card rounded-2xl p-4">
           <div className="text-xs text-[#556b68] font-medium">Omzet Bersih</div>
           <div className="mt-2 text-lg sm:text-2xl font-bold text-[#102120] tabular-nums truncate">
@@ -177,15 +178,17 @@ export const HomeView: React.FC<{
           </div>
         </div>
 
-        <div className="solid-card rounded-2xl p-4">
-          <div className="text-xs text-[#556b68] font-medium">Titipan / Non-Omzet</div>
-          <div className="mt-2 text-lg sm:text-2xl font-bold text-[#102120] tabular-nums truncate">
-            {formatRupiah(stats.totalPassThrough)}
+        {business.enablePassThrough && (
+          <div className="solid-card rounded-2xl p-4">
+            <div className="text-xs text-[#556b68] font-medium">Titipan / Non-Omzet</div>
+            <div className="mt-2 text-lg sm:text-2xl font-bold text-[#102120] tabular-nums truncate">
+              {formatRupiah(stats.totalPassThrough)}
+            </div>
+            <div className="mt-1 text-xs text-[#556b68]">
+              {activeShift ? 'Shift kasir terbuka' : 'Shift belum dibuka'}
+            </div>
           </div>
-          <div className="mt-1 text-xs text-[#556b68]">
-            {activeShift ? 'Shift kasir terbuka' : 'Shift belum dibuka'}
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Main 2-column split */}

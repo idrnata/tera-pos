@@ -388,6 +388,7 @@ function MainApp() {
         enableOrderStatus: true,
         enableInvoices: true,
         enableShifts: true,
+        enablePassThrough: false,
         orderStatuses: ['Masuk', 'Diproses', 'Siap Ambil', 'Selesai'],
         prefixSale: 'SL',
         prefixOrder: 'ORD',
@@ -761,6 +762,7 @@ function MainApp() {
             />
           ) : tab === 'catalog' ? (
             <CatalogView
+              business={activeBusiness}
               items={items}
               suppliers={suppliers}
               canViewHpp={canViewHpp}

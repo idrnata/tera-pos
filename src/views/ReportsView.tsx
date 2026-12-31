@@ -91,18 +91,31 @@ export const ReportsView: React.FC<{
   }, [transactions, expenses]);
 
   const handleExportCsv = () => {
+    const headers = [
+      'No Dokumen',
+      'Jenis',
+      'Pelanggan',
+      'Omzet Bersih',
+      ...(business.taxEnabled ? ['Pajak'] : []),
+      ...(business.pphEnabled ? ['PPh'] : []),
+      ...(business.enablePassThrough ? ['Titipan'] : []),
+      ...(business.roundingEnabled ? ['Pembulatan'] : []),
+      'Total',
+      'HPP',
+      'Status',
+    ];
     downloadCsv(
       `laporan-${business.name.toLowerCase().replace(/\s+/g, '-')}.csv`,
-      ['No Dokumen', 'Jenis', 'Pelanggan', 'Omzet Bersih', 'Pajak', 'PPh', 'Titipan', 'Pembulatan', 'Total', 'HPP', 'Status'],
+      headers,
       transactions.map((t) => [
         t.docNumber,
         t.docType,
         t.customerName || 'Umum',
         t.summary.subtotalAfterDiscount,
-        t.summary.taxAmount,
-        t.summary.pphAmount,
-        t.summary.passThroughTotal,
-        t.summary.roundingDiff,
+        ...(business.taxEnabled ? [t.summary.taxAmount] : []),
+        ...(business.pphEnabled ? [t.summary.pphAmount] : []),
+        ...(business.enablePassThrough ? [t.summary.passThroughTotal] : []),
+        ...(business.roundingEnabled ? [t.summary.roundingDiff] : []),
         t.summary.grandTotal,
         canViewHpp ? t.summary.hppTotal : 0,
         t.voided ? 'Void' : t.paymentStatus,
@@ -146,34 +159,56 @@ export const ReportsView: React.FC<{
         </div>
       </div>
 
-      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-2 text-sm tabular-nums">
-          <h3 className="text-xs font-semibold text-[#556b68]">Laba &amp; Rugi</h3>
-          <div className="flex justify-between"><span>Omzet Kotor</span><span>{formatRupiah(report.grossSales)}</span></div>
-          <div className="flex justify-between text-[#556b68]"><span>Diskon</span><span>-{formatRupiah(report.discounts)}</span></div>
-          <div className="flex justify-between font-medium"><span>Omzet Bersih</span><span>{formatRupiah(report.netRevenue)}</span></div>
-          {canViewHpp && (
-            <>
-              <div className="flex justify-between text-[#556b68]"><span>Total HPP (Snapshot)</span><span>-{formatRupiah(report.hpp)}</span></div>
-              <div className="flex justify-between font-medium"><span>Laba Kotor</span><span>{formatRupiah(report.grossProfit)}</span></div>
-              <div className="flex justify-between text-[#556b68]"><span>Beban Operasional</span><span>-{formatRupiah(report.opex)}</span></div>
-              <div className="flex justify-between pt-2 border-t border-[#102120]/10 font-bold text-base text-[#0F766E]">
-                <span>Laba Bersih</span>
-                <span>{formatRupiah(report.netProfit)}</span>
-              </div>
-            </>
-          )}
-        </div>
+      {(() => {
+        const showTax = business.taxEnabled;
+        const showPph = !!business.pphEnabled;
+        const showService = !!business.serviceEnabled;
+        const showPassThrough = !!business.enablePassThrough;
+        const showRounding = !!business.roundingEnabled;
+        const showMiddleCard = showTax || showPph || showService || showPassThrough || showRounding;
+        return (
+          <div className={`grid sm:grid-cols-2 gap-4 ${showMiddleCard ? 'lg:grid-cols-3' : 'lg:grid-cols-2'}`}>
+            <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-2 text-sm tabular-nums">
+              <h3 className="text-xs font-semibold text-[#556b68]">Laba &amp; Rugi</h3>
+              <div className="flex justify-between"><span>Omzet Kotor</span><span>{formatRupiah(report.grossSales)}</span></div>
+              <div className="flex justify-between text-[#556b68]"><span>Diskon</span><span>-{formatRupiah(report.discounts)}</span></div>
+              <div className="flex justify-between font-medium"><span>Omzet Bersih</span><span>{formatRupiah(report.netRevenue)}</span></div>
+              {canViewHpp && (
+                <>
+                  <div className="flex justify-between text-[#556b68]"><span>Total HPP (Snapshot)</span><span>-{formatRupiah(report.hpp)}</span></div>
+                  <div className="flex justify-between font-medium"><span>Laba Kotor</span><span>{formatRupiah(report.grossProfit)}</span></div>
+                  <div className="flex justify-between text-[#556b68]"><span>Beban Operasional</span><span>-{formatRupiah(report.opex)}</span></div>
+                  <div className="flex justify-between pt-2 border-t border-[#102120]/10 font-bold text-base text-[#0F766E]">
+                    <span>Laba Bersih</span>
+                    <span>{formatRupiah(report.netProfit)}</span>
+                  </div>
+                </>
+              )}
+            </div>
 
-        <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-2 text-sm tabular-nums">
-          <h3 className="text-xs font-semibold text-[#556b68]">Pajak, Service &amp; Non-Omzet</h3>
-          <div className="flex justify-between"><span>DPP</span><span>{formatRupiah(report.totalDpp)}</span></div>
-          <div className="flex justify-between"><span>{business.taxLabel}</span><span>{formatRupiah(report.totalTax)}</span></div>
-          <div className="flex justify-between"><span>Potongan {business.pphLabel || 'PPh'}</span><span>-{formatRupiah(report.totalPph)}</span></div>
-          <div className="flex justify-between"><span>{business.serviceLabel || 'Service Charge'}</span><span>{formatRupiah(report.totalService)}</span></div>
-          <div className="flex justify-between text-amber-800"><span>Titipan (Non-Omzet)</span><span>{formatRupiah(report.totalPassThrough)}</span></div>
-          <div className="flex justify-between pt-2 border-t border-[#102120]/10"><span>Selisih Pembulatan</span><span>{formatRupiah(report.totalRounding)}</span></div>
-        </div>
+            {showMiddleCard && (
+              <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-2 text-sm tabular-nums">
+                <h3 className="text-xs font-semibold text-[#556b68]">Pajak, Service &amp; Non-Omzet</h3>
+                {showTax && (
+                  <>
+                    <div className="flex justify-between"><span>DPP</span><span>{formatRupiah(report.totalDpp)}</span></div>
+                    <div className="flex justify-between"><span>{business.taxLabel}</span><span>{formatRupiah(report.totalTax)}</span></div>
+                  </>
+                )}
+                {showPph && (
+                  <div className="flex justify-between"><span>Potongan {business.pphLabel || 'PPh'}</span><span>-{formatRupiah(report.totalPph)}</span></div>
+                )}
+                {showService && (
+                  <div className="flex justify-between"><span>{business.serviceLabel || 'Service Charge'}</span><span>{formatRupiah(report.totalService)}</span></div>
+                )}
+                {showPassThrough && (
+                  <div className="flex justify-between text-amber-800"><span>Titipan (Non-Omzet)</span><span>{formatRupiah(report.totalPassThrough)}</span></div>
+                )}
+                {showRounding && (
+                  <div className="flex justify-between pt-2 border-t border-[#102120]/10"><span>Selisih Pembulatan</span><span>{formatRupiah(report.totalRounding)}</span></div>
+                )}
+              </div>
+            )}
 
         <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-2 text-sm tabular-nums">
           <h3 className="text-xs font-semibold text-[#556b68]">Arus Pembayaran &amp; Piutang</h3>
@@ -197,6 +232,8 @@ export const ReportsView: React.FC<{
           </div>
         </div>
       </div>
+        );
+      })()}
     </div>
   );
 };

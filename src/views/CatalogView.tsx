@@ -21,6 +21,7 @@ import {
 } from '../lib/calculator';
 import { makeId } from '../lib/crypto';
 import type {
+  Business,
   CatalogItem,
   ItemMode,
   ItemVariant,
@@ -49,6 +50,7 @@ const MODE_LABEL: Record<ItemMode, string> = {
 };
 
 export const CatalogView: React.FC<{
+  business: Business;
   items: CatalogItem[];
   suppliers: Supplier[];
   canViewHpp: boolean;
@@ -70,7 +72,7 @@ export const CatalogView: React.FC<{
     supplierName?: string;
     notes?: string;
   }) => Promise<void>;
-}> = ({ items, suppliers, canViewHpp, onSaveSupplier, onSaveItem, onDeleteItem, onAdjustStock }) => {
+}> = ({ business, items, suppliers, canViewHpp, onSaveSupplier, onSaveItem, onDeleteItem, onAdjustStock }) => {
   const [search, setSearch] = useState('');
   const [modeFilter, setModeFilter] = useState<'all' | ItemMode>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => {
@@ -304,6 +306,8 @@ export const CatalogView: React.FC<{
         hppDelta: Math.round(v.hpp - effectiveBaseHpp),
       }));
 
+      const effectivePassThrough = !!business.enablePassThrough && isPassThrough;
+
       await onSaveItem(
         {
           name: name.trim(),
@@ -322,10 +326,10 @@ export const CatalogView: React.FC<{
           minStock: finalMinStock,
           yieldPercent: Math.min(100, Math.max(1, Number(yieldPercent) || 100)),
           directCost: Math.max(0, Number(directCost) || 0),
-          taxable: isPassThrough ? false : taxable,
-          discountable: isPassThrough ? false : discountable,
-          pphApplicable: isPassThrough ? false : pphApplicable,
-          isPassThrough,
+          taxable: effectivePassThrough ? false : taxable,
+          discountable: effectivePassThrough ? false : discountable,
+          pphApplicable: effectivePassThrough ? false : pphApplicable,
+          isPassThrough: effectivePassThrough,
           active,
           variants: syncedVariants,
           priceTiers: priceTiers.filter((t) => t.minQty > 0 && t.price >= 0),
@@ -521,7 +525,7 @@ export const CatalogView: React.FC<{
                       <Wrench className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
                     )}
                     <h3 className="text-sm font-semibold text-[#102120] truncate">{item.name}</h3>
-                    {item.isPassThrough && (
+                    {business.enablePassThrough && item.isPassThrough && (
                       <span className="text-xs font-medium text-amber-700 shrink-0">Titipan</span>
                     )}
                   </div>
@@ -639,7 +643,7 @@ export const CatalogView: React.FC<{
                             <span>{item.category}</span>
                           </>
                         )}
-                        {item.isPassThrough && (
+                        {business.enablePassThrough && item.isPassThrough && (
                           <>
                             <span aria-hidden="true">·</span>
                             <span className="text-amber-700 font-medium">Titipan</span>
@@ -1577,22 +1581,32 @@ export const CatalogView: React.FC<{
 
               {/* Tax & Accounting Flags */}
               <div className="inset-surface rounded-xl p-4 divide-y divide-[#102120]/7">
-                <SwitchRow
-                  label="Biaya Titipan / Non-Omzet"
-                  description="Contoh: materai, ongkir (bebas diskon & pajak)"
-                  checked={isPassThrough}
-                  onChange={setIsPassThrough}
-                />
-                {!isPassThrough && (
+                {business.enablePassThrough && (
+                  <SwitchRow
+                    label="Biaya Titipan / Non-Omzet"
+                    description="Contoh: materai, ongkir (bebas diskon & pajak)"
+                    checked={isPassThrough}
+                    onChange={setIsPassThrough}
+                  />
+                )}
+                {!(business.enablePassThrough && isPassThrough) && (
                   <>
-                    <SwitchRow label="Kena Pajak (PPN / PB1)" checked={taxable} onChange={setTaxable} />
+                    {business.taxEnabled && (
+                      <SwitchRow
+                        label={`Kena Pajak (${business.taxLabel || 'PPN / PB1'})`}
+                        checked={taxable}
+                        onChange={setTaxable}
+                      />
+                    )}
                     <SwitchRow label="Boleh Kena Diskon Nota" checked={discountable} onChange={setDiscountable} />
-                    <SwitchRow
-                      label="Objek Potongan PPh"
-                      description="Untuk jasa profesional / transaksi B2B"
-                      checked={pphApplicable}
-                      onChange={setPphApplicable}
-                    />
+                    {business.pphEnabled && (
+                      <SwitchRow
+                        label={`Objek Potongan ${business.pphLabel || 'PPh'}`}
+                        description="Untuk jasa profesional / transaksi B2B"
+                        checked={pphApplicable}
+                        onChange={setPphApplicable}
+                      />
+                    )}
                   </>
                 )}
                 <SwitchRow label="Tampilkan di Kasir" checked={active} onChange={setActive} />

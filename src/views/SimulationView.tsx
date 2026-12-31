@@ -109,6 +109,7 @@ export const SimulationView: React.FC<{
     const it = items.find((x) => x.id === idToAdd);
     if (!it) return;
     const minOrd = it.minOrder ?? 1;
+    const isPass = !!business.enablePassThrough && !!it.isPassThrough;
     setLines((prev) => [
       ...prev,
       {
@@ -124,10 +125,10 @@ export const SimulationView: React.FC<{
         unitHpp: it.hpp,
         discountType: 'percent',
         discountValue: 0,
-        taxable: it.isPassThrough ? false : (it.taxable ?? true),
-        discountable: it.isPassThrough ? false : (it.discountable ?? true),
-        pphApplicable: it.isPassThrough ? false : !!it.pphApplicable,
-        isPassThrough: !!it.isPassThrough,
+        taxable: isPass ? false : (it.taxable ?? true),
+        discountable: isPass ? false : (it.discountable ?? true),
+        pphApplicable: isPass ? false : !!it.pphApplicable,
+        isPassThrough: isPass,
       },
     ]);
     setPickItemId('');
@@ -331,7 +332,7 @@ export const SimulationView: React.FC<{
                           <Trash2 className="w-4 h-4" strokeWidth={1.75} />
                         </button>
                       </div>
-                      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                      <div className={`grid gap-2 ${business.enablePassThrough ? 'grid-cols-3 sm:grid-cols-4' : 'grid-cols-3'}`}>
                         <Field label={`Qty (${l.unit})`}>
                           <NumericInput
                             allowDecimal
@@ -378,27 +379,29 @@ export const SimulationView: React.FC<{
                             calcTitle="Diskon Item (%)"
                           />
                         </Field>
-                        <div className="flex items-end">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setLines((arr) =>
-                                arr.map((x, i) =>
-                                  i === idx
-                                    ? { ...x, isPassThrough: !x.isPassThrough, taxable: x.isPassThrough, discountable: x.isPassThrough }
-                                    : x
+                        {business.enablePassThrough && (
+                          <div className="flex items-end">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLines((arr) =>
+                                  arr.map((x, i) =>
+                                    i === idx
+                                      ? { ...x, isPassThrough: !x.isPassThrough, taxable: x.isPassThrough, discountable: x.isPassThrough }
+                                      : x
+                                  )
                                 )
-                              )
-                            }
-                            className={`min-h-[44px] w-full rounded-xl text-xs font-medium border transition-colors ${
-                              l.isPassThrough
-                                ? 'bg-amber-50 border-amber-300 text-amber-800'
-                                : 'bg-white border-[#102120]/10 text-[#556b68]'
-                            }`}
-                          >
-                            {l.isPassThrough ? 'Titipan' : 'Omzet'}
-                          </button>
-                        </div>
+                              }
+                              className={`min-h-[44px] w-full rounded-xl text-xs font-medium border transition-colors ${
+                                l.isPassThrough
+                                  ? 'bg-amber-50 border-amber-300 text-amber-800'
+                                  : 'bg-white border-[#102120]/10 text-[#556b68]'
+                              }`}
+                            >
+                              {l.isPassThrough ? 'Titipan' : 'Omzet'}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -408,7 +411,9 @@ export const SimulationView: React.FC<{
               {/* Custom charges */}
               <div className="pt-3 border-t border-[#102120]/7 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[#102120]">Biaya Tambahan / Titipan</span>
+                  <span className="text-xs font-semibold text-[#102120]">
+                    {business.enablePassThrough ? 'Biaya Tambahan / Titipan' : 'Biaya Tambahan'}
+                  </span>
                   <button
                     type="button"
                     onClick={() =>
@@ -447,37 +452,52 @@ export const SimulationView: React.FC<{
                         <Trash2 className="w-4 h-4" strokeWidth={1.75} />
                       </button>
                     </div>
-                    <div className="grid grid-cols-3 gap-2 items-end">
-                      <div className="col-span-2">
-                        <Field label="Nominal (Rp)">
-                          <NumericInput
-                            min={0}
-                            value={chg.value}
-                            onValueChange={(num) =>
-                              setCharges((arr) =>
-                                arr.map((x, i) => (i === idx ? { ...x, value: num } : x))
-                              )
-                            }
-                            calcTitle="Nominal Biaya (Rp)"
-                          />
-                        </Field>
+                    {business.enablePassThrough ? (
+                      <div className="grid grid-cols-3 gap-2 items-end">
+                        <div className="col-span-2">
+                          <Field label="Nominal (Rp)">
+                            <NumericInput
+                              min={0}
+                              value={chg.value}
+                              onValueChange={(num) =>
+                                setCharges((arr) =>
+                                  arr.map((x, i) => (i === idx ? { ...x, value: num } : x))
+                                )
+                              }
+                              calcTitle="Nominal Biaya (Rp)"
+                            />
+                          </Field>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCharges((arr) =>
+                              arr.map((x, i) => (i === idx ? { ...x, isPassThrough: !x.isPassThrough } : x))
+                            )
+                          }
+                          className={`min-h-[44px] rounded-xl text-xs font-medium border ${
+                            chg.isPassThrough
+                              ? 'bg-amber-50 border-amber-300 text-amber-800'
+                              : 'bg-white border-[#102120]/10 text-[#556b68]'
+                          }`}
+                        >
+                          {chg.isPassThrough ? 'Titipan' : 'Omzet'}
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCharges((arr) =>
-                            arr.map((x, i) => (i === idx ? { ...x, isPassThrough: !x.isPassThrough } : x))
-                          )
-                        }
-                        className={`min-h-[44px] rounded-xl text-xs font-medium border ${
-                          chg.isPassThrough
-                            ? 'bg-amber-50 border-amber-300 text-amber-800'
-                            : 'bg-white border-[#102120]/10 text-[#556b68]'
-                        }`}
-                      >
-                        {chg.isPassThrough ? 'Titipan' : 'Omzet'}
-                      </button>
-                    </div>
+                    ) : (
+                      <Field label="Nominal (Rp)">
+                        <NumericInput
+                          min={0}
+                          value={chg.value}
+                          onValueChange={(num) =>
+                            setCharges((arr) =>
+                              arr.map((x, i) => (i === idx ? { ...x, value: num } : x))
+                            )
+                          }
+                          calcTitle="Nominal Biaya (Rp)"
+                        />
+                      </Field>
+                    )}
                   </div>
                 ))}
               </div>
@@ -508,30 +528,36 @@ export const SimulationView: React.FC<{
                     />
                   </div>
                 </Field>
-                <Field label="Mode Pajak">
-                  <select
-                    value={!settings.taxEnabled ? 'off' : settings.taxMode}
-                    onChange={(e) => {
-                      if (e.target.value === 'off') setSettings((s) => ({ ...s, taxEnabled: false }));
-                      else setSettings((s) => ({ ...s, taxEnabled: true, taxMode: e.target.value as 'exclusive' | 'inclusive' }));
-                    }}
-                    className={selectCls}
-                  >
-                    <option value="off">Tanpa Pajak</option>
-                    <option value="exclusive">{settings.taxLabel} Eksklusif ({settings.taxRate}%)</option>
-                    <option value="inclusive">{settings.taxLabel} Inklusif ({settings.taxRate}%)</option>
-                  </select>
-                </Field>
-                <SwitchRow
-                  label={`${settings.serviceLabel} (${settings.serviceRate}%)`}
-                  checked={settings.serviceEnabled}
-                  onChange={(v) => setSettings((s) => ({ ...s, serviceEnabled: v }))}
-                />
-                <SwitchRow
-                  label={`Potongan ${settings.pphLabel} (${settings.pphRate}%)`}
-                  checked={settings.pphEnabled}
-                  onChange={(v) => setSettings((s) => ({ ...s, pphEnabled: v }))}
-                />
+                {business.taxEnabled && (
+                  <Field label="Mode Pajak">
+                    <select
+                      value={!settings.taxEnabled ? 'off' : settings.taxMode}
+                      onChange={(e) => {
+                        if (e.target.value === 'off') setSettings((s) => ({ ...s, taxEnabled: false }));
+                        else setSettings((s) => ({ ...s, taxEnabled: true, taxMode: e.target.value as 'exclusive' | 'inclusive' }));
+                      }}
+                      className={selectCls}
+                    >
+                      <option value="off">Tanpa Pajak</option>
+                      <option value="exclusive">{settings.taxLabel} Eksklusif ({settings.taxRate}%)</option>
+                      <option value="inclusive">{settings.taxLabel} Inklusif ({settings.taxRate}%)</option>
+                    </select>
+                  </Field>
+                )}
+                {business.serviceEnabled && (
+                  <SwitchRow
+                    label={`${settings.serviceLabel} (${settings.serviceRate}%)`}
+                    checked={settings.serviceEnabled}
+                    onChange={(v) => setSettings((s) => ({ ...s, serviceEnabled: v }))}
+                  />
+                )}
+                {business.pphEnabled && (
+                  <SwitchRow
+                    label={`Potongan ${settings.pphLabel} (${settings.pphRate}%)`}
+                    checked={settings.pphEnabled}
+                    onChange={(v) => setSettings((s) => ({ ...s, pphEnabled: v }))}
+                  />
+                )}
               </div>
 
               <Field label="Catatan Penawaran">
@@ -651,7 +677,7 @@ export const SimulationView: React.FC<{
                   <span>-{formatRupiah(summary.pphAmount)}</span>
                 </div>
               )}
-              {summary.passThroughTotal > 0 && (
+              {business.enablePassThrough && summary.passThroughTotal > 0 && (
                 <div className="flex justify-between text-amber-800">
                   <span>Titipan / Non-Omzet</span>
                   <span>{formatRupiah(summary.passThroughTotal)}</span>

@@ -49,6 +49,7 @@ export interface Business {
   enableOrderStatus?: boolean;
   enableInvoices?: boolean;
   enableShifts?: boolean;
+  enablePassThrough?: boolean;
   orderStatuses?: string[];
   prefixSale?: string;
   prefixOrder?: string;

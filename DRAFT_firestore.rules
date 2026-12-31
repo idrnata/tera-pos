@@ -74,7 +74,7 @@ service cloud.firestore {
           'serviceEnabled', 'serviceLabel', 'serviceRate', 'serviceTaxable',
           'pphEnabled', 'pphLabel', 'pphRate',
           'roundingEnabled', 'roundingStep', 'allowStackDiscount',
-          'enableOrderStatus', 'enableInvoices', 'enableShifts', 'orderStatuses',
+          'enableOrderStatus', 'enableInvoices', 'enableShifts', 'enablePassThrough', 'orderStatuses',
           'prefixSale', 'prefixOrder', 'prefixInvoice', 'prefixQuotation', 'nextSequence',
           'managerPinHash', 'createdAt', 'updatedAt'
         ]) &&
@@ -104,6 +104,7 @@ service cloud.firestore {
         isOptBool(data, 'enableOrderStatus') &&
         isOptBool(data, 'enableInvoices') &&
         isOptBool(data, 'enableShifts') &&
+        isOptBool(data, 'enablePassThrough') &&
         isOptBoundedList(data, 'orderStatuses', 10) &&
         isOptString(data, 'prefixSale', 24) &&
         isOptString(data, 'prefixOrder', 24) &&
@@ -377,7 +378,7 @@ service cloud.firestore {
           'serviceEnabled', 'serviceLabel', 'serviceRate', 'serviceTaxable',
           'pphEnabled', 'pphLabel', 'pphRate',
           'roundingEnabled', 'roundingStep', 'allowStackDiscount',
-          'enableOrderStatus', 'enableInvoices', 'enableShifts', 'orderStatuses',
+          'enableOrderStatus', 'enableInvoices', 'enableShifts', 'enablePassThrough', 'orderStatuses',
           'prefixSale', 'prefixOrder', 'prefixInvoice', 'prefixQuotation', 'nextSequence',
           'managerPinHash', 'updatedAt'
         ]);

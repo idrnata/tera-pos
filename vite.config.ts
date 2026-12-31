@@ -15,7 +15,7 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'Tera — Kasir & Tagihan Multi-Usaha',
+          name: 'Tera — Teman catatan harian usahamu',
           short_name: 'Tera',
           description: 'Aplikasi kasir, HPP, stok, simulasi tagihan, dan invoicing multi-usaha universal.',
           theme_color: '#0F766E',

@@ -46,6 +46,7 @@
         "enableOrderStatus": { "type": "boolean" },
         "enableInvoices": { "type": "boolean" },
         "enableShifts": { "type": "boolean" },
+        "enablePassThrough": { "type": "boolean" },
         "orderStatuses": { "type": "array" },
         "prefixSale": { "type": "string", "maxLength": 24 },
         "prefixOrder": { "type": "string", "maxLength": 24 },

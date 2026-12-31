@@ -279,6 +279,7 @@ export const POSView: React.FC<{
         variant
       );
       const unitHpp = resolveEffectiveUnitHpp(item, variant);
+      const isPass = !!business.enablePassThrough && !!item.isPassThrough;
       return [
         ...prev,
         {
@@ -296,10 +297,10 @@ export const POSView: React.FC<{
           unitHpp,
           discountType: 'percent',
           discountValue: 0,
-          taxable: item.isPassThrough ? false : (item.taxable ?? true),
-          discountable: item.isPassThrough ? false : (item.discountable ?? true),
-          pphApplicable: item.isPassThrough ? false : !!item.pphApplicable,
-          isPassThrough: !!item.isPassThrough,
+          taxable: isPass ? false : (item.taxable ?? true),
+          discountable: isPass ? false : (item.discountable ?? true),
+          pphApplicable: isPass ? false : !!item.pphApplicable,
+          isPassThrough: isPass,
         },
       ];
     });
@@ -730,7 +731,7 @@ export const POSView: React.FC<{
             <span>-{formatRupiah(summary.pphAmount)}</span>
           </div>
         )}
-        {summary.passThroughTotal > 0 && (
+        {business.enablePassThrough && summary.passThroughTotal > 0 && (
           <div className="flex justify-between text-xs text-amber-800">
             <span>Titipan / Non-Omzet</span>
             <span>{formatRupiah(summary.passThroughTotal)}</span>
@@ -881,7 +882,7 @@ export const POSView: React.FC<{
                         </div>
                         <div className="text-xs text-[#556b68] truncate tabular-nums">
                           {it.category || it.unit}
-                          {it.isPassThrough ? ' · Titipan' : ''}
+                          {business.enablePassThrough && it.isPassThrough ? ' · Titipan' : ''}
                           {it.variants && it.variants.length > 0 ? ` · ${it.variants.length} varian` : ''}
                           {it.mode === 'direct' && (
                             <span className={low ? 'text-rose-700 font-medium' : ''}>
@@ -918,7 +919,7 @@ export const POSView: React.FC<{
                       <div>
                         <div className="text-xs text-[#556b68] truncate">
                           {it.category || it.unit}
-                          {it.isPassThrough ? ' · Titipan' : ''}
+                          {business.enablePassThrough && it.isPassThrough ? ' · Titipan' : ''}
                           {it.variants && it.variants.length > 0 ? ` · ${it.variants.length} var` : ''}
                         </div>
                         <div className="text-sm font-semibold text-[#102120] mt-1 line-clamp-2">
@@ -1300,18 +1301,28 @@ export const POSView: React.FC<{
             </Field>
           )}
 
-          <div className="grid grid-cols-2 gap-2 py-1 border-y border-[#102120]/8">
-            <SwitchRow
-              label={settings.taxLabel}
-              checked={settings.taxEnabled}
-              onChange={(v) => setSettings((s) => ({ ...s, taxEnabled: v }))}
-            />
-            <SwitchRow
-              label="Pembulatan"
-              checked={settings.roundingEnabled}
-              onChange={(v) => setSettings((s) => ({ ...s, roundingEnabled: v }))}
-            />
-          </div>
+          {(business.taxEnabled || business.roundingEnabled) && (
+            <div
+              className={`grid gap-2 py-1 border-y border-[#102120]/8 ${
+                business.taxEnabled && business.roundingEnabled ? 'grid-cols-2' : 'grid-cols-1'
+              }`}
+            >
+              {business.taxEnabled && (
+                <SwitchRow
+                  label={settings.taxLabel}
+                  checked={settings.taxEnabled}
+                  onChange={(v) => setSettings((s) => ({ ...s, taxEnabled: v }))}
+                />
+              )}
+              {business.roundingEnabled && (
+                <SwitchRow
+                  label="Pembulatan"
+                  checked={settings.roundingEnabled}
+                  onChange={(v) => setSettings((s) => ({ ...s, roundingEnabled: v }))}
+                />
+              )}
+            </div>
+          )}
 
           {/* Split Payment */}
           <div className="space-y-3">
