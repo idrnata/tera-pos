@@ -219,6 +219,18 @@ export async function deleteBusiness(uid: string, businessId: string): Promise<v
       }
     }
 
+    const membershipSnap = await getDocs(
+      query(
+        collection(db, 'staffMemberships'),
+        where('ownerId', '==', uid),
+        where('businessId', '==', businessId),
+        limit(500)
+      )
+    );
+    for (const d of membershipSnap.docs) {
+      refsToDelete.push(d.ref);
+    }
+
     for (let i = 0; i < refsToDelete.length; i += 400) {
       const batch = writeBatch(db);
       for (const ref of refsToDelete.slice(i, i + 400)) {
@@ -1342,7 +1354,6 @@ export async function createStaffWithMembership(params: {
 }): Promise<{ staffId: string; authUid: string; businessCode: string }> {
   const cleanCode = normalizeBusinessCode(params.businessCode);
   const cleanUser = normalizeStaffUsername(params.username);
-  const staffId = makeId('stf');
 
   const { authUid, syntheticEmail } = await provisionStaffAuthAccount({
     businessCode: cleanCode,
@@ -1351,43 +1362,116 @@ export async function createStaffWithMembership(params: {
     displayName: params.name,
   });
 
-  const batch = writeBatch(db);
-  batch.set(
-    doc(db, 'businesses', params.businessId, 'staff', staffId),
-    clean({
-      businessId: params.businessId,
-      ownerId: params.ownerUid,
-      name: params.name.trim().slice(0, 120),
-      username: cleanUser,
-      authUid,
-      email: syntheticEmail,
-      role: params.role,
-      maxDiscountPercent: Math.min(100, Math.max(0, Number(params.maxDiscountPercent) || 0)),
-      canViewHpp: !!params.canViewHpp,
-      active: true,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    })
-  );
+  const membershipRef = doc(db, 'staffMemberships', authUid);
+  let membershipExists = false;
+  let existingStaffId = '';
+  let existingBusinessId = '';
+  try {
+    const snap = await getDoc(membershipRef);
+    if (snap.exists()) {
+      membershipExists = true;
+      const data = snap.data() as StaffMembership;
+      existingStaffId = data.staffId || '';
+      existingBusinessId = data.businessId || '';
+    }
+  } catch {
+    throw new Error(
+      'Kombinasi Kode Toko dan User ID ini sudah dipakai di toko lain. Gunakan User ID lain atau ubah Kode Toko.'
+    );
+  }
 
-  batch.set(
-    doc(db, 'staffMemberships', authUid),
-    clean({
-      authUid,
-      businessId: params.businessId,
-      ownerId: params.ownerUid,
-      staffId,
-      businessCode: cleanCode,
-      username: cleanUser,
-      name: params.name.trim().slice(0, 120),
-      role: params.role,
-      maxDiscountPercent: Math.min(100, Math.max(0, Number(params.maxDiscountPercent) || 0)),
-      canViewHpp: !!params.canViewHpp,
-      active: true,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    })
-  );
+  const staffId =
+    membershipExists && existingBusinessId === params.businessId && existingStaffId
+      ? existingStaffId
+      : makeId('stf');
+  const staffRef = doc(db, 'businesses', params.businessId, 'staff', staffId);
+
+  let staffDocExists = false;
+  if (membershipExists && existingBusinessId === params.businessId && existingStaffId) {
+    try {
+      const staffSnap = await getDoc(staffRef);
+      staffDocExists = staffSnap.exists();
+    } catch {
+      staffDocExists = false;
+    }
+  }
+
+  const cleanName = params.name.trim().slice(0, 120);
+  const maxDiscountPercent = Math.min(100, Math.max(0, Number(params.maxDiscountPercent) || 0));
+  const canViewHpp = !!params.canViewHpp;
+
+  const batch = writeBatch(db);
+  if (staffDocExists) {
+    batch.update(
+      staffRef,
+      clean({
+        name: cleanName,
+        username: cleanUser,
+        authUid,
+        email: syntheticEmail,
+        role: params.role,
+        maxDiscountPercent,
+        canViewHpp,
+        active: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } else {
+    batch.set(
+      staffRef,
+      clean({
+        businessId: params.businessId,
+        ownerId: params.ownerUid,
+        name: cleanName,
+        username: cleanUser,
+        authUid,
+        email: syntheticEmail,
+        role: params.role,
+        maxDiscountPercent,
+        canViewHpp,
+        active: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  }
+
+  if (membershipExists) {
+    batch.update(
+      membershipRef,
+      clean({
+        businessId: params.businessId,
+        staffId,
+        businessCode: cleanCode,
+        username: cleanUser,
+        name: cleanName,
+        role: params.role,
+        maxDiscountPercent,
+        canViewHpp,
+        active: true,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } else {
+    batch.set(
+      membershipRef,
+      clean({
+        authUid,
+        businessId: params.businessId,
+        ownerId: params.ownerUid,
+        staffId,
+        businessCode: cleanCode,
+        username: cleanUser,
+        name: cleanName,
+        role: params.role,
+        maxDiscountPercent,
+        canViewHpp,
+        active: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  }
 
   try {
     await batch.commit();

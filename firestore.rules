@@ -449,18 +449,17 @@ service cloud.firestore {
       allow update: if isVerified() && isValidId(memberUid) &&
         isValidStaffMembership(incoming(), memberUid) &&
         existing().ownerId == request.auth.uid &&
-        ownsBusiness(existing().businessId) &&
+        ownsBusiness(incoming().businessId) &&
         incoming().authUid == existing().authUid &&
-        incoming().businessId == existing().businessId &&
         incoming().ownerId == existing().ownerId &&
-        incoming().staffId == existing().staffId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'role', 'maxDiscountPercent', 'canViewHpp', 'active', 'businessCode', 'updatedAt'
+          'businessId', 'staffId', 'businessCode', 'username',
+          'name', 'role', 'maxDiscountPercent', 'canViewHpp', 'active', 'updatedAt'
         ]);
       allow delete: if isVerified() && isValidId(memberUid) &&
-        existing().ownerId == request.auth.uid && ownsBusiness(existing().businessId);
+        existing().ownerId == request.auth.uid;
     }
 
     match /businesses/{businessId} {

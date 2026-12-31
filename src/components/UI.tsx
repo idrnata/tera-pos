@@ -228,7 +228,7 @@ export function Toast({
       <button
         type="button"
         onClick={onClose}
-        className={`pointer-events-auto min-h-[44px] px-4 py-2 rounded-xl shadow-lg text-sm font-medium ${toneCls} max-w-sm text-left`}
+        className={`pointer-events-auto min-h-[44px] px-4 py-2 rounded-xl shadow-lg text-sm font-medium ${toneCls} max-w-sm text-left break-words [overflow-wrap:anywhere]`}
       >
         {message}
       </button>

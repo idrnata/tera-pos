@@ -320,7 +320,18 @@ export const SettingsView: React.FC<{
       setStUsername('');
       setStPassword('');
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Gagal membuat akun tim.', 'error');
+      let msg = err instanceof Error ? err.message : 'Gagal membuat akun tim.';
+      if (msg.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(msg) as { error?: string; path?: string };
+          if (parsed.error) {
+            msg = `Izin ditolak (${parsed.path || 'database'}). Muat ulang halaman atau cek Kode Toko / User ID.`;
+          }
+        } catch {
+          // keep original message
+        }
+      }
+      onToast(msg, 'error');
     } finally {
       setCreatingStaff(false);
     }
