@@ -45,8 +45,13 @@ export const SettingsView: React.FC<{
   sessionUsername?: string;
   onChangeActiveRole: (role: StaffRole) => void;
   onSwitchBusiness: (businessId: string) => void;
-  onCreateBusiness: (name: string, category: string) => Promise<void>;
-  onLoadTemplate: (tpl: SampleSeedTemplate, customName?: string, customCategory?: string) => Promise<void>;
+  onCreateBusiness: (name: string, category: string, businessCode?: string) => Promise<void>;
+  onLoadTemplate: (
+    tpl: SampleSeedTemplate,
+    customName?: string,
+    customCategory?: string,
+    customBusinessCode?: string
+  ) => Promise<void>;
   onUpdateBusiness: (patch: Partial<Omit<Business, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>>) => Promise<void>;
   onDeleteBusiness: (businessId: string) => Promise<void>;
   onCreateStaffAccount: (payload: {
@@ -102,10 +107,14 @@ export const SettingsView: React.FC<{
   );
   const [newBizModal, setNewBizModal] = useState(false);
   const [newBizName, setNewBizName] = useState('');
+  const [newBizCode, setNewBizCode] = useState('');
   const [newBizCat, setNewBizCat] = useState('');
+  const [newBizErr, setNewBizErr] = useState('');
   const [selectedTpl, setSelectedTpl] = useState<SampleSeedTemplate | null>(null);
   const [tplName, setTplName] = useState('');
+  const [tplCode, setTplCode] = useState('');
   const [tplCat, setTplCat] = useState('');
+  const [tplErr, setTplErr] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
   const [deleteBizOpen, setDeleteBizOpen] = useState(false);
   const [deletingBiz, setDeletingBiz] = useState(false);
@@ -425,6 +434,12 @@ export const SettingsView: React.FC<{
                 <span className="hidden sm:inline">{copiedCode ? 'Tersalin' : 'Salin'}</span>
               </button>
             </div>
+            {staff.some((m) => !!m.authUid) &&
+              normalizeBusinessCode(cfg.businessCode || '') !== normalizeBusinessCode(business.businessCode || '') && (
+                <div className="mt-2 rounded-xl px-3 py-2 bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed">
+                  Kode Toko diubah. Akun tim yang sudah dibuat sebelumnya tetap memakai kode lama, jadi hapus &amp; buat ulang akun tim jika ingin login pakai kode baru.
+                </div>
+              )}
           </Field>
           <Field label="Telepon"><input type="text" value={cfg.phone || ''} onChange={(e) => setCfg({ ...cfg, phone: e.target.value })} className={inputCls} /></Field>
           <Field label="Zona Waktu">
@@ -900,6 +915,8 @@ export const SettingsView: React.FC<{
         onClose={() => {
           setNewBizModal(false);
           setSelectedTpl(null);
+          setNewBizErr('');
+          setTplErr('');
         }}
         title={selectedTpl ? `Sesuaikan ${selectedTpl.label}` : 'Tambah Usaha Baru'}
         maxWidth="max-w-lg"
@@ -908,12 +925,21 @@ export const SettingsView: React.FC<{
           <form
             onSubmit={async (e) => {
               e.preventDefault();
+              setTplErr('');
+              const cleanCode = tplCode.trim() ? normalizeBusinessCode(tplCode) : '';
+              if (cleanCode && !isValidBusinessCode(cleanCode)) {
+                setTplErr('Kode Toko harus 3–32 karakter (huruf kecil, angka, atau tanda hubung).');
+                return;
+              }
               await onLoadTemplate(
                 selectedTpl,
                 tplName.trim() || selectedTpl.business.name,
-                tplCat.trim() || selectedTpl.business.category
+                tplCat.trim() || selectedTpl.business.category,
+                cleanCode || undefined
               );
               setSelectedTpl(null);
+              setTplCode('');
+              setTplErr('');
               setNewBizModal(false);
             }}
             className="space-y-4"
@@ -921,11 +947,27 @@ export const SettingsView: React.FC<{
             <Field label="Nama Usaha">
               <input type="text" required value={tplName} onChange={(e) => setTplName(e.target.value)} className={inputCls} />
             </Field>
+            <Field
+              label="Kode Toko (Opsional)"
+              hint="Buat sendiri agar mudah diingat tim saat login (3–32 karakter)."
+            >
+              <input
+                type="text"
+                autoCapitalize="none"
+                autoCorrect="off"
+                value={tplCode}
+                onChange={(e) => setTplCode(e.target.value)}
+                onBlur={() => setTplCode((v) => (v.trim() ? normalizeBusinessCode(v) : ''))}
+                placeholder="Misal: kopi-senja"
+                className={inputCls}
+              />
+            </Field>
             <Field label="Bidang / Kategori Usaha">
               <input type="text" value={tplCat} onChange={(e) => setTplCat(e.target.value)} className={inputCls} />
             </Field>
+            {tplErr && <p className="text-xs text-rose-700">{tplErr}</p>}
             <div className="flex flex-wrap justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setSelectedTpl(null)} className={secondaryBtnCls}>
+              <button type="button" onClick={() => { setSelectedTpl(null); setTplErr(''); }} className={secondaryBtnCls}>
                 Kembali
               </button>
               <button type="submit" disabled={!tplName.trim()} className={primaryBtnCls}>
@@ -939,15 +981,39 @@ export const SettingsView: React.FC<{
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!newBizName.trim()) return;
-                await onCreateBusiness(newBizName.trim(), newBizCat.trim() || 'Umum');
+                setNewBizErr('');
+                const cleanCode = newBizCode.trim() ? normalizeBusinessCode(newBizCode) : '';
+                if (cleanCode && !isValidBusinessCode(cleanCode)) {
+                  setNewBizErr('Kode Toko harus 3–32 karakter (huruf kecil, angka, atau tanda hubung).');
+                  return;
+                }
+                await onCreateBusiness(newBizName.trim(), newBizCat.trim() || 'Umum', cleanCode || undefined);
                 setNewBizName('');
+                setNewBizCode('');
                 setNewBizCat('');
+                setNewBizErr('');
                 setNewBizModal(false);
               }}
               className="space-y-3"
             >
               <Field label="Nama Usaha"><input type="text" required value={newBizName} onChange={(e) => setNewBizName(e.target.value)} className={inputCls} /></Field>
+              <Field
+                label="Kode Toko (Opsional)"
+                hint="Buat sendiri agar mudah diingat tim saat login (3–32 karakter)."
+              >
+                <input
+                  type="text"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  value={newBizCode}
+                  onChange={(e) => setNewBizCode(e.target.value)}
+                  onBlur={() => setNewBizCode((v) => (v.trim() ? normalizeBusinessCode(v) : ''))}
+                  placeholder={newBizName.trim() ? normalizeBusinessCode(newBizName) || 'toko-baru' : 'Misal: cabang-kemang'}
+                  className={inputCls}
+                />
+              </Field>
               <Field label="Bidang / Keterangan"><input type="text" value={newBizCat} onChange={(e) => setNewBizCat(e.target.value)} className={inputCls} /></Field>
+              {newBizErr && <p className="text-xs text-rose-700">{newBizErr}</p>}
               <button type="submit" className={`${primaryBtnCls} w-full`}>Buat Usaha Kosong</button>
             </form>
 
@@ -961,7 +1027,9 @@ export const SettingsView: React.FC<{
                     onClick={() => {
                       setSelectedTpl(t);
                       setTplName(t.business.name);
+                      setTplCode(normalizeBusinessCode(t.business.name));
                       setTplCat(t.business.category || 'Umum');
+                      setTplErr('');
                     }}
                     className="p-3 rounded-xl border border-[#102120]/10 text-left text-xs font-medium text-[#102120] hover:border-[#0F766E] bg-white"
                   >

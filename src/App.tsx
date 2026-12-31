@@ -26,7 +26,12 @@ import { calcMovingAverageHpp, roundQty } from './lib/calculator';
 import { formatDocNumber, makeId } from './lib/crypto';
 import { auth, testConnection } from './lib/firebase';
 import type { SampleSeedTemplate } from './lib/sampleData';
-import { isStaffSyntheticEmail } from './lib/staffAuth';
+import {
+  deriveDefaultBusinessCode,
+  isStaffSyntheticEmail,
+  isValidBusinessCode,
+  normalizeBusinessCode,
+} from './lib/staffAuth';
 import type { BusinessBundle } from './lib/store';
 import { buildTesterDataset } from './lib/testerData';
 import {
@@ -430,14 +435,18 @@ function MainApp() {
     category: string,
     taxEnabled = false,
     taxLabel = 'PPN',
-    taxRate = 11
+    taxRate = 11,
+    businessCode?: string
   ) => {
     if (!effectiveUid) return;
     setBusy(true);
     try {
+      const cleanCode = businessCode ? normalizeBusinessCode(businessCode) : '';
+      const validCode = isValidBusinessCode(cleanCode) ? cleanCode : undefined;
       const payload = {
         name,
         category,
+        ...(validCode ? { businessCode: validCode } : {}),
         timezone: 'Asia/Jakarta' as const,
         taxEnabled,
         taxLabel,
@@ -465,10 +474,12 @@ function MainApp() {
         nextSequence: 1,
       };
       if (isTesterMode) {
+        const testerId = makeId('biz');
         const biz: Business = {
-          id: makeId('biz'),
+          id: testerId,
           ownerId: effectiveUid,
           ...payload,
+          businessCode: validCode || deriveDefaultBusinessCode(name, testerId),
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         };
@@ -493,22 +504,28 @@ function MainApp() {
   const handleLoadTemplate = async (
     tpl: SampleSeedTemplate,
     customName?: string,
-    customCategory?: string
+    customCategory?: string,
+    customBusinessCode?: string
   ) => {
     if (!effectiveUid) return;
     setBusy(true);
     try {
+      const cleanCode = customBusinessCode ? normalizeBusinessCode(customBusinessCode) : '';
+      const validCode = isValidBusinessCode(cleanCode) ? cleanCode : undefined;
       const overrides = {
         name: customName?.trim() || tpl.business.name,
         category: customCategory?.trim() || tpl.business.category,
+        ...(validCode ? { businessCode: validCode } : {}),
       };
       if (isTesterMode) {
         const now = new Date().toISOString();
+        const testerId = makeId('biz');
         const biz: Business = {
-          id: makeId('biz'),
+          id: testerId,
           ownerId: effectiveUid,
           ...tpl.business,
           ...overrides,
+          businessCode: validCode || deriveDefaultBusinessCode(overrides.name, testerId),
           createdAt: now,
           updatedAt: now,
         };
@@ -1300,7 +1317,9 @@ function MainApp() {
               sessionUsername={staffMembership?.username}
               onChangeActiveRole={setActiveRole}
               onSwitchBusiness={handleSwitchBusiness}
-              onCreateBusiness={(name, category) => handleCreateBlankBusiness(name, category)}
+              onCreateBusiness={(name, category, businessCode) =>
+                handleCreateBlankBusiness(name, category, false, 'PPN', 11, businessCode)
+              }
               onLoadTemplate={handleLoadTemplate}
               onUpdateBusiness={async (patch) => {
                 if (isTesterMode) {

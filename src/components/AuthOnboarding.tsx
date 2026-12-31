@@ -13,7 +13,7 @@ import {
   Store,
 } from 'lucide-react';
 import { SAMPLE_TEMPLATES, type SampleSeedTemplate } from '../lib/sampleData';
-import { normalizeBusinessCode, normalizeStaffUsername } from '../lib/staffAuth';
+import { isValidBusinessCode, normalizeBusinessCode, normalizeStaffUsername } from '../lib/staffAuth';
 import { APP_BRAND } from '../types/models';
 import { NumericInput } from './NumericInput';
 import { Field, inputCls, Modal, primaryBtnCls, secondaryBtnCls, selectCls } from './UI';
@@ -281,39 +281,77 @@ export const SignInScreen: React.FC<{
 };
 
 export const BusinessOnboarding: React.FC<{
-  onCreateBlank: (name: string, category: string, taxEnabled: boolean, taxLabel: string, taxRate: number) => Promise<void>;
-  onLoadTemplate: (tpl: SampleSeedTemplate, customName?: string, customCategory?: string) => Promise<void>;
+  onCreateBlank: (
+    name: string,
+    category: string,
+    taxEnabled: boolean,
+    taxLabel: string,
+    taxRate: number,
+    businessCode?: string
+  ) => Promise<void>;
+  onLoadTemplate: (
+    tpl: SampleSeedTemplate,
+    customName?: string,
+    customCategory?: string,
+    customBusinessCode?: string
+  ) => Promise<void>;
   onOpenAdmin?: () => void;
   busy: boolean;
 }> = ({ onCreateBlank, onLoadTemplate, onOpenAdmin, busy }) => {
   const [name, setName] = useState('');
+  const [businessCode, setBusinessCode] = useState('');
   const [category, setCategory] = useState('Umum / Campuran');
   const [taxEnabled, setTaxEnabled] = useState(false);
   const [taxLabel, setTaxLabel] = useState('PPN');
   const [taxRate, setTaxRate] = useState('11');
+  const [formError, setFormError] = useState('');
   const [selectedTpl, setSelectedTpl] = useState<SampleSeedTemplate | null>(null);
   const [tplName, setTplName] = useState('');
   const [tplCategory, setTplCategory] = useState('');
+  const [tplBusinessCode, setTplBusinessCode] = useState('');
+  const [tplError, setTplError] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    await onCreateBlank(name.trim(), category, taxEnabled, taxLabel.trim() || 'PPN', Number(taxRate) || 0);
+    setFormError('');
+    const cleanCode = businessCode.trim() ? normalizeBusinessCode(businessCode) : '';
+    if (cleanCode && !isValidBusinessCode(cleanCode)) {
+      setFormError('Kode Toko harus 3–32 karakter (huruf kecil, angka, atau tanda hubung).');
+      return;
+    }
+    await onCreateBlank(
+      name.trim(),
+      category,
+      taxEnabled,
+      taxLabel.trim() || 'PPN',
+      Number(taxRate) || 0,
+      cleanCode || undefined
+    );
   };
 
   const openTemplateModal = (tpl: SampleSeedTemplate) => {
     setSelectedTpl(tpl);
     setTplName(tpl.business.name);
     setTplCategory(tpl.business.category || 'Umum');
+    setTplBusinessCode(normalizeBusinessCode(tpl.business.name));
+    setTplError('');
   };
 
   const handleConfirmTemplate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTpl) return;
+    setTplError('');
+    const cleanCode = tplBusinessCode.trim() ? normalizeBusinessCode(tplBusinessCode) : '';
+    if (cleanCode && !isValidBusinessCode(cleanCode)) {
+      setTplError('Kode Toko harus 3–32 karakter (huruf kecil, angka, atau tanda hubung).');
+      return;
+    }
     await onLoadTemplate(
       selectedTpl,
       tplName.trim() || selectedTpl.business.name,
-      tplCategory.trim() || selectedTpl.business.category
+      tplCategory.trim() || selectedTpl.business.category,
+      cleanCode || undefined
     );
     setSelectedTpl(null);
   };
@@ -347,7 +385,7 @@ export const BusinessOnboarding: React.FC<{
           <Store className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
           <span>Buat Usaha Baru dari Kosong</span>
         </div>
-        <div className="grid sm:grid-cols-2 gap-4">
+        <div className="grid sm:grid-cols-3 gap-4">
           <Field label="Nama Usaha">
             <input
               type="text"
@@ -355,6 +393,21 @@ export const BusinessOnboarding: React.FC<{
               onChange={(e) => setName(e.target.value)}
               placeholder="Misal: Toko Berkah Mandiri"
               required
+              className={inputCls}
+            />
+          </Field>
+          <Field
+            label="Kode Toko (Opsional)"
+            hint="Buat sendiri agar mudah diingat tim saat login (3–32 karakter)."
+          >
+            <input
+              type="text"
+              autoCapitalize="none"
+              autoCorrect="off"
+              value={businessCode}
+              onChange={(e) => setBusinessCode(e.target.value)}
+              onBlur={() => setBusinessCode((v) => (v.trim() ? normalizeBusinessCode(v) : ''))}
+              placeholder={name.trim() ? normalizeBusinessCode(name) || 'toko-berkah' : 'Misal: berkah-mandiri'}
               className={inputCls}
             />
           </Field>
@@ -368,6 +421,7 @@ export const BusinessOnboarding: React.FC<{
             />
           </Field>
         </div>
+        {formError && <p className="text-xs text-rose-700">{formError}</p>}
         <div className="grid sm:grid-cols-3 gap-4 items-end">
           <Field label="Status Pajak Default">
             <select
@@ -456,6 +510,21 @@ export const BusinessOnboarding: React.FC<{
               className={inputCls}
             />
           </Field>
+          <Field
+            label="Kode Toko (Opsional)"
+            hint="Buat sendiri agar mudah diingat tim saat login (huruf kecil, angka, tanda hubung)."
+          >
+            <input
+              type="text"
+              autoCapitalize="none"
+              autoCorrect="off"
+              value={tplBusinessCode}
+              onChange={(e) => setTplBusinessCode(e.target.value)}
+              onBlur={() => setTplBusinessCode((v) => (v.trim() ? normalizeBusinessCode(v) : ''))}
+              placeholder="Misal: kopi-senja"
+              className={inputCls}
+            />
+          </Field>
           <Field label="Bidang / Kategori Usaha">
             <input
               type="text"
@@ -465,6 +534,7 @@ export const BusinessOnboarding: React.FC<{
               className={inputCls}
             />
           </Field>
+          {tplError && <p className="text-xs text-rose-700">{tplError}</p>}
           <div className="flex flex-wrap justify-end gap-2 pt-2">
             <button type="button" disabled={busy} onClick={() => setSelectedTpl(null)} className={secondaryBtnCls}>
               Batal

@@ -65,7 +65,7 @@ export interface BackendAdapter {
   seedSampleBusiness(
     uid: string,
     tpl: SampleSeedTemplate,
-    overrides?: { name?: string; category?: string }
+    overrides?: { name?: string; category?: string; businessCode?: string }
   ): Promise<Business>;
   fetchBusinessBundle(ownerId: string, businessId: string, role?: StaffRole): Promise<BusinessBundle>;
   saveCatalogItem(

@@ -236,12 +236,14 @@ export async function deleteBusiness(uid: string, businessId: string): Promise<v
 export async function seedSampleBusiness(
   uid: string,
   tpl: SampleSeedTemplate,
-  overrides?: { name?: string; category?: string }
+  overrides?: { name?: string; category?: string; businessCode?: string }
 ): Promise<Business> {
+  const cleanOverrideCode = overrides?.businessCode ? normalizeBusinessCode(overrides.businessCode) : '';
   const biz = await createBusiness(uid, {
     ...tpl.business,
     ...(overrides?.name?.trim() ? { name: overrides.name.trim() } : {}),
     ...(overrides?.category?.trim() ? { category: overrides.category.trim() } : {}),
+    ...(isValidBusinessCode(cleanOverrideCode) ? { businessCode: cleanOverrideCode } : {}),
   });
   const batch = writeBatch(db);
   for (const item of tpl.items) {
