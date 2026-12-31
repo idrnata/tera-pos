@@ -106,16 +106,16 @@ service cloud.firestore {
     }
 
     function isValidBusiness(data) {
-      return data.keys().hasAll(['ownerId', 'name', 'taxEnabled', 'taxLabel', 'taxRate', 'taxMode', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasAll(['ownerId', 'name', 'taxEnabled', 'taxLabel', 'taxRate', 'taxMode', 'updatedAt']) &&
         data.ownerId is string && isValidId(data.ownerId) &&
         (!( 'businessCode' in data ) || data.businessCode == null || (data.businessCode is string && data.businessCode.size() >= 3 && data.businessCode.size() <= 32 && data.businessCode.matches('^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$'))) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         isOptString(data, 'category', 80) &&
-        isOptString(data, 'address', 300) &&
+        isOptString(data, 'address', 500) &&
         isOptString(data, 'phone', 40) &&
         isOptString(data, 'npwp', 40) &&
         isOptString(data, 'bankInfo', 200) &&
-        isOptString(data, 'receiptFooter', 240) &&
+        isOptString(data, 'receiptFooter', 500) &&
         (!( 'timezone' in data ) || data.timezone == null || (data.timezone in ['Asia/Jakarta', 'Asia/Makassar', 'Asia/Jayapura'])) &&
         data.taxEnabled is bool &&
         data.taxLabel is string && data.taxLabel.size() <= 30 &&
@@ -135,20 +135,20 @@ service cloud.firestore {
         isOptBool(data, 'enableInvoices') &&
         isOptBool(data, 'enableShifts') &&
         isOptBool(data, 'enablePassThrough') &&
-        isOptBoundedList(data, 'orderStatuses', 10) &&
+        isOptBoundedList(data, 'orderStatuses', 20) &&
         isOptString(data, 'prefixSale', 24) &&
         isOptString(data, 'prefixOrder', 24) &&
         isOptString(data, 'prefixInvoice', 24) &&
         isOptString(data, 'prefixQuotation', 24) &&
         isOptNumber(data, 'nextSequence') &&
         isOptString(data, 'managerPinHash', 128) &&
-        isOptString(data, 'qrisStaticPayload', 1024) &&
+        isOptString(data, 'qrisStaticPayload', 4096) &&
         isOptString(data, 'qrisMerchantName', 120) &&
         isOptString(data, 'qrisMerchantCity', 80) &&
         isOptBool(data, 'qrisFeeEnabled') &&
         (!( 'qrisFeeType' in data ) || data.qrisFeeType == null || (data.qrisFeeType in ['fixed', 'percentage'])) &&
         isOptNumber(data, 'qrisFeeValue') &&
-        data.createdAt is timestamp &&
+        (!( 'createdAt' in data ) || data.createdAt == null || data.createdAt is timestamp || data.createdAt is string) &&
         data.updatedAt is timestamp;
     }
 
@@ -472,12 +472,13 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         incoming().ownerId == request.auth.uid &&
+        incoming().createdAt is timestamp &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isSignedIn() && isValidId(businessId) &&
         isValidBusiness(incoming()) &&
         incoming().ownerId == existing().ownerId &&
-        incoming().createdAt == existing().createdAt &&
+        (!( 'createdAt' in existing() ) || incoming().createdAt == existing().createdAt) &&
         incoming().updatedAt == request.time &&
         (
           (

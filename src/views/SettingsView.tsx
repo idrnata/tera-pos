@@ -4,6 +4,7 @@ import { NumericInput } from '../components/NumericInput';
 import { QRISModal } from '../components/QRISModal';
 import { hashPin } from '../lib/crypto';
 import { decodeQRFromImageFile, validateQRIS } from '../lib/qris';
+import { auth } from '../lib/firebase';
 import { SAMPLE_TEMPLATES, type SampleSeedTemplate } from '../lib/sampleData';
 import {
   deriveDefaultBusinessCode,
@@ -228,7 +229,24 @@ export const SettingsView: React.FC<{
       try {
         const parsed = JSON.parse(raw) as { error?: string; path?: string };
         if (parsed.error) {
-          return `Izin ditolak (${parsed.path || 'database'}). Pastikan masuk sebagai Pemilik usaha ini.`;
+          const checks: string[] = [];
+          if (auth.currentUser?.uid !== business.ownerId) {
+            checks.push(`uid!=ownerId`);
+          }
+          if (!auth.currentUser?.emailVerified) {
+            checks.push(`emailVerified=false`);
+          }
+          if (typeof business.taxRate !== 'number' || business.taxRate < 0 || business.taxRate > 100) {
+            checks.push(`taxRate=${String(business.taxRate)}`);
+          }
+          if ((cfg.qrisStaticPayload || '').length > 1024) {
+            checks.push(`qrisLen=${(cfg.qrisStaticPayload || '').length}`);
+          }
+          if (!business.createdAt) {
+            checks.push(`createdAt=empty`);
+          }
+          const detail = checks.length > 0 ? ` [${checks.join(', ')}]` : '';
+          return `Izin ditolak (${parsed.path || 'database'})${detail}. Pastikan masuk sebagai Pemilik usaha ini.`;
         }
       } catch {
         // keep raw message
