@@ -2,9 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   getRedirectResult,
   onAuthStateChanged,
-  signInWithPopup,
-  signInWithRedirect,
-  signOut,
   type User,
 } from 'firebase/auth';
 import {
@@ -12,6 +9,7 @@ import {
   Briefcase,
   ChevronDown,
   Home,
+  LogOut,
   Package,
   Settings,
   ShieldCheck,
@@ -23,43 +21,13 @@ import { DocumentModal, type PrintableDocument } from './components/DocumentModa
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { Toast } from './components/UI';
+import { activeBackend } from './lib/backend';
 import { calcMovingAverageHpp, roundQty } from './lib/calculator';
 import { formatDocNumber, makeId } from './lib/crypto';
-import { auth, googleProvider, testConnection } from './lib/firebase';
+import { auth, testConnection } from './lib/firebase';
 import type { SampleSeedTemplate } from './lib/sampleData';
-import {
-  addShiftCashLog,
-  addTransactionPayment,
-  closeShift,
-  createBusiness,
-  createTransactionAtomic,
-  deleteBusiness,
-  deleteCatalogItem,
-  deleteCustomer,
-  deleteExpense,
-  deleteQuotation,
-  deleteStaffMember,
-  deleteSupplier,
-  deleteTransactionAtomic,
-  ensureUserProfile,
-  fetchBusinessBundle,
-  fetchBusinesses,
-  markQuotationConverted,
-  openShift,
-  recordInventoryAdjustment,
-  saveCatalogItem,
-  saveCustomer,
-  saveExpense,
-  saveQuotation,
-  saveStaffMember,
-  saveSupplier,
-  seedSampleBusiness,
-  setUserActiveBusiness,
-  updateBusiness,
-  updateTransactionOrderStatus,
-  voidTransactionAtomic,
-  type BusinessBundle,
-} from './lib/store';
+import { isStaffSyntheticEmail } from './lib/staffAuth';
+import type { BusinessBundle } from './lib/store';
 import { buildTesterDataset } from './lib/testerData';
 import {
   APP_BRAND,
@@ -73,6 +41,7 @@ import {
   type Quotation,
   type Shift,
   type StaffMember,
+  type StaffMembership,
   type StaffRole,
   type Supplier,
   type Transaction,
@@ -108,6 +77,7 @@ const EMPTY_BUNDLE: BusinessBundle = {
 function MainApp() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [staffMembership, setStaffMembership] = useState<StaffMembership | null>(null);
   const [isTesterMode, setIsTesterMode] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState('');
@@ -197,16 +167,47 @@ function MainApp() {
       setAuthReady(true);
       if (!u) {
         if (!isTesterMode) {
+          setStaffMembership(null);
           setBusinesses([]);
           setActiveBusinessId('');
+          setActiveRole('owner');
         }
         return;
       }
       setIsTesterMode(false);
       setDataLoading(true);
       try {
-        const profile = await ensureUserProfile(u);
-        const list = await fetchBusinesses(u.uid);
+        if (isStaffSyntheticEmail(u.email)) {
+          const membership = await activeBackend.getStaffMembership(u.uid);
+          if (!membership || !membership.active) {
+            setStaffMembership(null);
+            setBusinesses([]);
+            setActiveBusinessId('');
+            setAuthError('Akun tim ini belum aktif atau sudah dinonaktifkan Pemilik usaha.');
+            await activeBackend.signOut();
+            return;
+          }
+          const biz = await activeBackend.fetchBusinessById(membership.businessId);
+          if (!biz) {
+            setStaffMembership(null);
+            setBusinesses([]);
+            setActiveBusinessId('');
+            setAuthError('Usaha untuk akun tim ini tidak ditemukan.');
+            await activeBackend.signOut();
+            return;
+          }
+          setStaffMembership(membership);
+          setBusinesses([biz]);
+          setActiveBusinessId(biz.id);
+          setActiveRole(membership.role);
+          setTab(membership.role === 'staff' ? 'pos' : 'home');
+          return;
+        }
+
+        setStaffMembership(null);
+        setActiveRole('owner');
+        const profile = await activeBackend.ensureUserProfile(u);
+        const list = await activeBackend.fetchBusinesses(u.uid);
         setBusinesses(list);
         if (list.length > 0) {
           const preferred =
@@ -224,12 +225,18 @@ function MainApp() {
     return unsub;
   }, [showToast, isTesterMode]);
 
+  const activeBusiness = useMemo(
+    () => businesses.find((b) => b.id === activeBusinessId) || null,
+    [businesses, activeBusinessId]
+  );
+  const activeBusinessOwnerId = activeBusiness?.ownerId || '';
+
   const reloadBundle = useCallback(
-    async (uid: string, bizId: string) => {
-      if (!uid || !bizId) return;
+    async (ownerId: string, bizId: string, role: StaffRole) => {
+      if (!ownerId || !bizId) return;
       setDataLoading(true);
       try {
-        const bundle = await fetchBusinessBundle(uid, bizId);
+        const bundle = await activeBackend.fetchBusinessBundle(ownerId, bizId, role);
         applyBundle(bundle);
       } finally {
         setDataLoading(false);
@@ -244,31 +251,78 @@ function MainApp() {
       applyBundle(testerBundles[activeBusinessId] || EMPTY_BUNDLE);
       return;
     }
-    if (!user?.uid) return;
-    reloadBundle(user.uid, activeBusinessId);
-  }, [user?.uid, activeBusinessId, isTesterMode, reloadBundle, applyBundle, testerBundles]);
-
-  const activeBusiness = useMemo(
-    () => businesses.find((b) => b.id === activeBusinessId) || null,
-    [businesses, activeBusinessId]
-  );
+    const ownerId = staffMembership?.ownerId || activeBusinessOwnerId;
+    if (!ownerId) return;
+    const queryRole: StaffRole = staffMembership ? staffMembership.role : 'owner';
+    reloadBundle(ownerId, activeBusinessId, queryRole);
+  }, [
+    activeBusinessId,
+    activeBusinessOwnerId,
+    isTesterMode,
+    staffMembership,
+    reloadBundle,
+    applyBundle,
+    testerBundles,
+  ]);
 
   const activeShift = useMemo(
     () => shifts.find((s) => s.status === 'open') || null,
     [shifts]
   );
 
-  const isAdmin = !isTesterMode && isPlatformAdminEmail(user?.email);
+  const isStaffSession = !!staffMembership;
+  const isOwnerSession = isTesterMode || !isStaffSession;
+  const effectiveRole: StaffRole = staffMembership ? staffMembership.role : activeRole;
+  const isAdmin = !isTesterMode && !isStaffSession && isPlatformAdminEmail(user?.email);
   const showTesterInPreview = isPreviewEnvironment();
 
-  const canViewHpp = activeRole === 'owner' || activeRole === 'admin';
-  const maxDiscountPct = activeRole === 'cashier' ? 10 : 100;
-  const effectiveUid = isTesterMode ? 'tester_local_uid' : user?.uid || '';
-  const actorName = isTesterMode ? 'Tester Owner' : user?.displayName || 'Owner';
+  const canViewHpp = isStaffSession
+    ? Boolean(staffMembership?.canViewHpp)
+    : effectiveRole === 'owner' || effectiveRole === 'admin';
+  const maxDiscountPct = isStaffSession
+    ? Number(staffMembership?.maxDiscountPercent ?? 0)
+    : effectiveRole === 'cashier'
+      ? 10
+      : 100;
+  const effectiveUid = isTesterMode
+    ? 'tester_local_uid'
+    : staffMembership?.ownerId || activeBusinessOwnerId || user?.uid || '';
+  const queryRoleForBundle: StaffRole = staffMembership ? staffMembership.role : 'owner';
+  const actorName = isTesterMode
+    ? 'Tester Owner'
+    : staffMembership
+      ? staffMembership.name
+      : user?.displayName || 'Owner';
+
+  const visibleNavItems = useMemo(() => {
+    if (effectiveRole === 'staff') {
+      return NAV_ITEMS.filter((n) => n.id === 'pos');
+    }
+    if (effectiveRole === 'cashier') {
+      return NAV_ITEMS.filter((n) => n.id === 'home' || n.id === 'pos' || n.id === 'catalog');
+    }
+    return NAV_ITEMS;
+  }, [effectiveRole]);
+
+  const mobileNavItems = useMemo(() => {
+    if (visibleNavItems.length === 5) return visibleNavItems;
+    return [
+      ...visibleNavItems,
+      { id: 'settings' as AppTab, label: 'Akun', icon: Settings },
+    ];
+  }, [visibleNavItems]);
+
+  useEffect(() => {
+    if (tab === 'settings' || (tab === 'admin' && isAdmin)) return;
+    if (!visibleNavItems.some((n) => n.id === tab)) {
+      setTab(visibleNavItems[0]?.id || 'pos');
+    }
+  }, [tab, visibleNavItems, isAdmin]);
 
   const handleEnterTesterMode = () => {
     const dataset = buildTesterDataset();
     setIsTesterMode(true);
+    setStaffMembership(null);
     setBusinesses(dataset.businesses);
     setTesterBundles(dataset.bundles);
     const firstId = dataset.businesses[0].id;
@@ -290,14 +344,16 @@ function MainApp() {
       showToast('Keluar dari Mode Tester.', 'info');
       return;
     }
-    await signOut(auth);
+    setStaffMembership(null);
+    setActiveRole('owner');
+    await activeBackend.signOut();
   };
 
   const handleSignIn = async () => {
     setAuthBusy(true);
     setAuthError('');
     try {
-      await signInWithPopup(auth, googleProvider);
+      await activeBackend.signInOwnerPopup();
     } catch (err) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
@@ -334,7 +390,7 @@ function MainApp() {
     setAuthBusy(true);
     setAuthError('');
     try {
-      await signInWithRedirect(auth, googleProvider);
+      await activeBackend.signInOwnerRedirect();
     } catch (err) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
@@ -349,10 +405,22 @@ function MainApp() {
     }
   };
 
+  const handleStaffSignIn = async (businessCode: string, username: string, password: string) => {
+    setAuthBusy(true);
+    setAuthError('');
+    try {
+      await activeBackend.signInStaff({ businessCode, username, password });
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Gagal masuk sebagai tim.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
   const handleSwitchBusiness = async (bizId: string) => {
     setActiveBusinessId(bizId);
-    if (!isTesterMode && user) {
-      await setUserActiveBusiness(user.uid, bizId);
+    if (!isTesterMode && !isStaffSession && user) {
+      await activeBackend.setUserActiveBusiness(user.uid, bizId);
     }
     showToast('Usaha aktif diperbarui.', 'info');
   };
@@ -411,10 +479,10 @@ function MainApp() {
         showToast(`Usaha "${biz.name}" ditambahkan ke Mode Tester.`);
         return;
       }
-      const biz = await createBusiness(effectiveUid, payload);
+      const biz = await activeBackend.createBusiness(effectiveUid, payload);
       setBusinesses((prev) => [...prev, biz]);
       setActiveBusinessId(biz.id);
-      await setUserActiveBusiness(effectiveUid, biz.id);
+      await activeBackend.setUserActiveBusiness(effectiveUid, biz.id);
       setTab('catalog');
       showToast(`Usaha "${biz.name}" berhasil dibuat.`);
     } finally {
@@ -462,11 +530,11 @@ function MainApp() {
         showToast(`Usaha "${biz.name}" siap dicoba.`);
         return;
       }
-      const biz = await seedSampleBusiness(effectiveUid, tpl, overrides);
+      const biz = await activeBackend.seedSampleBusiness(effectiveUid, tpl, overrides);
       setBusinesses((prev) => [...prev, biz]);
       setActiveBusinessId(biz.id);
-      await setUserActiveBusiness(effectiveUid, biz.id);
-      await reloadBundle(effectiveUid, biz.id);
+      await activeBackend.setUserActiveBusiness(effectiveUid, biz.id);
+      await reloadBundle(effectiveUid, biz.id, queryRoleForBundle);
       setTab('pos');
       showToast(`Usaha "${biz.name}" siap dicoba.`);
     } finally {
@@ -495,11 +563,11 @@ function MainApp() {
       showToast(`Usaha "${target?.name || ''}" dihapus.`, 'info');
       return;
     }
-    if (!user) return;
-    await deleteBusiness(user.uid, bizId);
+    if (!user || isStaffSession) return;
+    await activeBackend.deleteBusiness(user.uid, bizId);
     setBusinesses(remaining);
     setActiveBusinessId(nextId);
-    await setUserActiveBusiness(user.uid, nextId);
+    await activeBackend.setUserActiveBusiness(user.uid, nextId);
     if (!nextId) {
       applyBundle(EMPTY_BUNDLE);
     }
@@ -509,7 +577,12 @@ function MainApp() {
 
   const refreshBusinesses = async () => {
     if (isTesterMode || !user) return;
-    const list = await fetchBusinesses(user.uid);
+    if (isStaffSession && activeBusinessId) {
+      const biz = await activeBackend.fetchBusinessById(activeBusinessId);
+      if (biz) setBusinesses([biz]);
+      return;
+    }
+    const list = await activeBackend.fetchBusinesses(user.uid);
     setBusinesses(list);
   };
 
@@ -528,6 +601,7 @@ function MainApp() {
         <SignInScreen
           onSignIn={handleSignIn}
           onSignInRedirect={handleSignInRedirect}
+          onStaffSignIn={handleStaffSignIn}
           onEnterTester={handleEnterTesterMode}
           showTester={showTesterInPreview}
           loading={authBusy}
@@ -590,7 +664,7 @@ function MainApp() {
             </div>
 
             <nav className="space-y-1">
-              {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+              {visibleNavItems.map(({ id, label, icon: Icon }) => {
                 const active = tab === id;
                 return (
                   <button
@@ -623,7 +697,7 @@ function MainApp() {
                 }`}
               >
                 <Settings className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-                <span>Pengaturan</span>
+                <span>{isOwnerSession ? 'Pengaturan' : 'Akun & Sesi'}</span>
               </button>
               {isAdmin && (
                 <button
@@ -639,6 +713,16 @@ function MainApp() {
                   <span>Admin</span>
                 </button>
               )}
+              {isStaffSession && (
+                <button
+                  type="button"
+                  onClick={handleExitSession}
+                  className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium text-rose-700 hover:bg-rose-50 transition-colors"
+                >
+                  <LogOut className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                  <span>Keluar</span>
+                </button>
+              )}
             </div>
             <PWAInstallButton compact />
             {activeBusiness && (
@@ -647,7 +731,8 @@ function MainApp() {
                   {isTesterMode ? 'Mode Tester (Lokal)' : activeBusiness.name}
                 </div>
                 <div className="text-[11px] text-[#556b68] truncate">
-                  Role: {activeRole}
+                  {isStaffSession && staffMembership ? `${staffMembership.name} (@${staffMembership.username}) · ` : ''}
+                  Role: {effectiveRole}
                 </div>
               </div>
             )}
@@ -766,6 +851,7 @@ function MainApp() {
               items={items}
               suppliers={suppliers}
               canViewHpp={canViewHpp}
+              canManageCatalog={effectiveRole === 'owner' || effectiveRole === 'admin'}
               onSaveSupplier={async (payload) => {
                 if (isTesterMode) {
                   const id = makeId('sup');
@@ -777,8 +863,8 @@ function MainApp() {
                   showToast('Supplier disimpan.');
                   return id;
                 }
-                const id = await saveSupplier(effectiveUid, activeBusiness.id, payload);
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                const id = await activeBackend.saveSupplier(effectiveUid, activeBusiness.id, payload);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast('Supplier disimpan.');
                 return id;
               }}
@@ -794,8 +880,8 @@ function MainApp() {
                   showToast(existingId ? 'Item diperbarui.' : 'Item baru ditambahkan.');
                   return;
                 }
-                await saveCatalogItem(effectiveUid, activeBusiness.id, payload, existingId);
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await activeBackend.saveCatalogItem(effectiveUid, activeBusiness.id, payload, existingId);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast(existingId ? 'Item diperbarui.' : 'Item baru ditambahkan.');
               }}
               onDeleteItem={async (id) => {
@@ -807,8 +893,8 @@ function MainApp() {
                   showToast('Item dihapus.', 'info');
                   return;
                 }
-                await deleteCatalogItem(activeBusiness.id, id);
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await activeBackend.deleteCatalogItem(activeBusiness.id, id);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast('Item dihapus.', 'info');
               }}
               onAdjustStock={async (params) => {
@@ -880,13 +966,13 @@ function MainApp() {
                   showToast(`Stok diperbarui (${newStock} ${params.item.unit}).`);
                   return;
                 }
-                const res = await recordInventoryAdjustment({
+                const res = await activeBackend.recordInventoryAdjustment({
                   uid: effectiveUid,
                   businessId: activeBusiness.id,
                   ...params,
                   createdBy: actorName,
                 });
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast(`Stok diperbarui (${res.newStock} ${params.item.unit}).`);
               }}
             />
@@ -913,7 +999,7 @@ function MainApp() {
               customers={customers}
               transactions={transactions}
               activeShift={activeShift}
-              activeRole={activeRole}
+              activeRole={effectiveRole}
               maxDiscountPct={maxDiscountPct}
               onSaveCustomer={async (payload) => {
                 if (isTesterMode) {
@@ -926,12 +1012,13 @@ function MainApp() {
                   showToast('Pelanggan disimpan.');
                   return id;
                 }
-                const id = await saveCustomer(effectiveUid, activeBusiness.id, payload);
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                const id = await activeBackend.saveCustomer(effectiveUid, activeBusiness.id, payload);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast('Pelanggan disimpan.');
                 return id;
               }}
               onCreateTransaction={async ({ payload, customer }) => {
+                const payloadWithActor = { ...payload, cashierName: actorName };
                 if (isTesterMode) {
                   const id = makeId('trx');
                   const now = new Date().toISOString();
@@ -941,7 +1028,7 @@ function MainApp() {
                   updateTesterBundle(activeBusiness.id, (prev) => {
                     const nextItems = prev.items.map((it) => {
                       if (it.mode !== 'direct') return it;
-                      const rel = payload.lines.filter((l) => l.itemId === it.id && !l.isPassThrough);
+                      const rel = payloadWithActor.lines.filter((l) => l.itemId === it.id && !l.isPassThrough);
                       if (rel.length === 0) return it;
                       if (Array.isArray(it.variants) && it.variants.some((v) => typeof v.stock === 'number')) {
                         const nextVariants = it.variants.map((v) => {
@@ -955,16 +1042,16 @@ function MainApp() {
                       const used = rel.reduce((s, l) => s + l.effectiveQty, 0);
                       return used > 0 ? { ...it, stock: Math.max(0, roundQty((it.stock ?? 0) - used)) } : it;
                     });
-                    const nextCustomers = customer && payload.balanceDue > 0
-                      ? prev.customers.map((c) => (c.id === customer.id ? { ...c, receivableBalance: Math.round((c.receivableBalance || 0) + payload.balanceDue) } : c))
+                    const nextCustomers = customer && payloadWithActor.balanceDue > 0
+                      ? prev.customers.map((c) => (c.id === customer.id ? { ...c, receivableBalance: Math.round((c.receivableBalance || 0) + payloadWithActor.balanceDue) } : c))
                       : prev.customers;
-                    const cashPaid = payload.payments
+                    const cashPaid = payloadWithActor.payments
                       .filter((p) => p.method.toLowerCase().includes('tunai') || p.method.toLowerCase().includes('cash'))
                       .reduce((s, p) => s + p.amount, 0);
                     const nextShifts = prev.shifts.map((s) => {
                       if (s.status !== 'open') return s;
                       const nextCashSales = Math.round((s.cashSales ?? 0) + cashPaid);
-                      const nextRounding = Math.round((s.roundingDiff ?? 0) + (payload.summary.roundingDiff ?? 0));
+                      const nextRounding = Math.round((s.roundingDiff ?? 0) + (payloadWithActor.summary.roundingDiff ?? 0));
                       return {
                         ...s,
                         cashSales: nextCashSales,
@@ -977,23 +1064,23 @@ function MainApp() {
                       items: nextItems,
                       customers: nextCustomers,
                       shifts: nextShifts,
-                      transactions: [{ ...payload, id, businessId: activeBusiness.id, ownerId: effectiveUid, createdAt: now, updatedAt: now }, ...prev.transactions],
+                      transactions: [{ ...payloadWithActor, id, businessId: activeBusiness.id, ownerId: effectiveUid, createdAt: now, updatedAt: now }, ...prev.transactions],
                     };
                   });
-                  showToast(`Transaksi ${payload.docNumber} tersimpan.`);
+                  showToast(`Transaksi ${payloadWithActor.docNumber} tersimpan.`);
                   return id;
                 }
-                const id = await createTransactionAtomic({
+                const id = await activeBackend.createTransactionAtomic({
                   uid: effectiveUid,
                   business: activeBusiness,
-                  payload,
+                  payload: payloadWithActor,
                   catalogItems: items,
                   customer,
                   activeShift,
                 });
                 await refreshBusinesses();
-                await reloadBundle(effectiveUid, activeBusiness.id);
-                showToast(`Transaksi ${payload.docNumber} tersimpan.`);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
+                showToast(`Transaksi ${payloadWithActor.docNumber} tersimpan.`);
                 return id;
               }}
               onUpdateOrderStatus={async (txId, orderStatus) => {
@@ -1005,8 +1092,8 @@ function MainApp() {
                   showToast(`Status order: ${orderStatus}.`);
                   return;
                 }
-                await updateTransactionOrderStatus(activeBusiness.id, txId, { orderStatus });
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await activeBackend.updateTransactionOrderStatus(activeBusiness.id, txId, { orderStatus });
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast(`Status order: ${orderStatus}.`);
               }}
               onAddPayment={async (tx, payment: PaymentEntry, customer) => {
@@ -1027,8 +1114,8 @@ function MainApp() {
                   showToast('Pembayaran berhasil dicatat.');
                   return;
                 }
-                await addTransactionPayment({ businessId: activeBusiness.id, tx, payment, customer });
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await activeBackend.addTransactionPayment({ businessId: activeBusiness.id, tx, payment, customer });
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast('Pembayaran berhasil dicatat.');
               }}
               onVoidTransaction={async (tx, reason, customer) => {
@@ -1062,7 +1149,7 @@ function MainApp() {
                   showToast('Transaksi di-void & stok dikembalikan.', 'info');
                   return;
                 }
-                await voidTransactionAtomic({
+                await activeBackend.voidTransactionAtomic({
                   uid: effectiveUid,
                   businessId: activeBusiness.id,
                   tx,
@@ -1071,67 +1158,71 @@ function MainApp() {
                   catalogItems: items,
                   customer,
                 });
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast('Transaksi di-void & stok dikembalikan.', 'info');
               }}
-              onDeleteTransaction={async (tx, customer) => {
-                if (isTesterMode) {
-                  updateTesterBundle(activeBusiness.id, (prev) => ({
-                    ...prev,
-                    transactions: prev.transactions.filter((t) => t.id !== tx.id),
-                    items: tx.voided
-                      ? prev.items
-                      : prev.items.map((it) => {
-                          if (it.mode !== 'direct') return it;
-                          const rel = tx.lines.filter((l) => l.itemId === it.id && !l.isPassThrough);
-                          if (rel.length === 0) return it;
-                          if (Array.isArray(it.variants) && it.variants.some((v) => typeof v.stock === 'number')) {
-                            const nextVariants = it.variants.map((v) => {
-                              if (typeof v.stock !== 'number') return v;
-                              const retV = rel.filter((l) => l.variantId === v.id).reduce((s, l) => s + l.effectiveQty, 0);
-                              return retV > 0 ? { ...v, stock: roundQty(v.stock + retV) } : v;
-                            });
-                            const sumStock = roundQty(nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0));
-                            return { ...it, variants: nextVariants, stock: sumStock };
-                          }
-                          const ret = rel.reduce((s, l) => s + l.effectiveQty, 0);
-                          return ret > 0 ? { ...it, stock: roundQty((it.stock ?? 0) + ret) } : it;
-                        }),
-                    customers:
-                      !tx.voided && customer && tx.balanceDue > 0
-                        ? prev.customers.map((c) =>
-                            c.id === customer.id ? { ...c, receivableBalance: Math.max(0, c.receivableBalance - tx.balanceDue) } : c
-                          )
-                        : prev.customers,
-                    shifts:
-                      !tx.voided && activeShift && activeShift.status === 'open' && tx.shiftId === activeShift.id
-                        ? prev.shifts.map((s) => {
-                            if (s.id !== activeShift.id) return s;
-                            const cashPaid = (tx.payments || [])
-                              .filter((p) => p.method.toLowerCase().includes('tunai') || p.method.toLowerCase().includes('cash'))
-                              .reduce((sum, p) => sum + p.amount, 0);
-                            const nextCashSales = Math.max(0, Math.round((s.cashSales ?? 0) - cashPaid));
-                            const nextRounding = Math.round((s.roundingDiff ?? 0) - (tx.summary.roundingDiff ?? 0));
-                            const expectedCash = Math.round(
-                              s.openingCash + nextCashSales + (s.cashIn ?? 0) - (s.cashOut ?? 0)
-                            );
-                            return { ...s, cashSales: nextCashSales, roundingDiff: nextRounding, expectedCash };
-                          })
-                        : prev.shifts,
-                  }));
-                  showToast('Transaksi dihapus permanen.', 'info');
-                  return;
-                }
-                await deleteTransactionAtomic({
-                  businessId: activeBusiness.id,
-                  tx,
-                  catalogItems: items,
-                  customer,
-                  activeShift,
-                });
-                await reloadBundle(effectiveUid, activeBusiness.id);
-                showToast('Transaksi dihapus permanen.', 'info');
-              }}
+              onDeleteTransaction={
+                isOwnerSession
+                  ? async (tx, customer) => {
+                      if (isTesterMode) {
+                        updateTesterBundle(activeBusiness.id, (prev) => ({
+                          ...prev,
+                          transactions: prev.transactions.filter((t) => t.id !== tx.id),
+                          items: tx.voided
+                            ? prev.items
+                            : prev.items.map((it) => {
+                                if (it.mode !== 'direct') return it;
+                                const rel = tx.lines.filter((l) => l.itemId === it.id && !l.isPassThrough);
+                                if (rel.length === 0) return it;
+                                if (Array.isArray(it.variants) && it.variants.some((v) => typeof v.stock === 'number')) {
+                                  const nextVariants = it.variants.map((v) => {
+                                    if (typeof v.stock !== 'number') return v;
+                                    const retV = rel.filter((l) => l.variantId === v.id).reduce((s, l) => s + l.effectiveQty, 0);
+                                    return retV > 0 ? { ...v, stock: roundQty(v.stock + retV) } : v;
+                                  });
+                                  const sumStock = roundQty(nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0));
+                                  return { ...it, variants: nextVariants, stock: sumStock };
+                                }
+                                const ret = rel.reduce((s, l) => s + l.effectiveQty, 0);
+                                return ret > 0 ? { ...it, stock: roundQty((it.stock ?? 0) + ret) } : it;
+                              }),
+                          customers:
+                            !tx.voided && customer && tx.balanceDue > 0
+                              ? prev.customers.map((c) =>
+                                  c.id === customer.id ? { ...c, receivableBalance: Math.max(0, c.receivableBalance - tx.balanceDue) } : c
+                                )
+                              : prev.customers,
+                          shifts:
+                            !tx.voided && activeShift && activeShift.status === 'open' && tx.shiftId === activeShift.id
+                              ? prev.shifts.map((s) => {
+                                  if (s.id !== activeShift.id) return s;
+                                  const cashPaid = (tx.payments || [])
+                                    .filter((p) => p.method.toLowerCase().includes('tunai') || p.method.toLowerCase().includes('cash'))
+                                    .reduce((sum, p) => sum + p.amount, 0);
+                                  const nextCashSales = Math.max(0, Math.round((s.cashSales ?? 0) - cashPaid));
+                                  const nextRounding = Math.round((s.roundingDiff ?? 0) - (tx.summary.roundingDiff ?? 0));
+                                  const expectedCash = Math.round(
+                                    s.openingCash + nextCashSales + (s.cashIn ?? 0) - (s.cashOut ?? 0)
+                                  );
+                                  return { ...s, cashSales: nextCashSales, roundingDiff: nextRounding, expectedCash };
+                                })
+                              : prev.shifts,
+                        }));
+                        showToast('Transaksi dihapus permanen.', 'info');
+                        return;
+                      }
+                      await activeBackend.deleteTransactionAtomic({
+                        businessId: activeBusiness.id,
+                        tx,
+                        catalogItems: items,
+                        customer,
+                        activeShift,
+                      });
+                      await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
+                      showToast('Transaksi dihapus permanen.', 'info');
+                    }
+                  : undefined
+              }
               onOpenShift={async (openingCash) => {
                 if (isTesterMode) {
                   const now = new Date().toISOString();
@@ -1149,8 +1240,8 @@ function MainApp() {
                   showToast('Shift kasir dibuka.');
                   return;
                 }
-                await openShift(effectiveUid, activeBusiness.id, actorName, openingCash);
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await activeBackend.openShift(effectiveUid, activeBusiness.id, actorName, openingCash);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast('Shift kasir dibuka.');
               }}
               onAddCashLog={async (shift, type, amount, reason) => {
@@ -1173,8 +1264,8 @@ function MainApp() {
                   showToast('Arus kas dicatat.');
                   return;
                 }
-                await addShiftCashLog(activeBusiness.id, shift, type, amount, reason);
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await activeBackend.addShiftCashLog(activeBusiness.id, shift, type, amount, reason);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast('Arus kas dicatat.');
               }}
               onCloseShift={async (shift, actualCash, notes) => {
@@ -1190,8 +1281,8 @@ function MainApp() {
                   showToast('Shift kasir ditutup.', 'info');
                   return;
                 }
-                await closeShift(activeBusiness.id, shift, actualCash, notes);
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await activeBackend.closeShift(activeBusiness.id, shift, actualCash, notes);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast('Shift kasir ditutup.', 'info');
               }}
               onPreviewDoc={setPreviewDoc}
@@ -1203,7 +1294,10 @@ function MainApp() {
               business={activeBusiness}
               businesses={businesses}
               staff={staff}
-              activeRole={activeRole}
+              activeRole={effectiveRole}
+              isOwnerSession={isOwnerSession}
+              sessionActorName={actorName}
+              sessionUsername={staffMembership?.username}
               onChangeActiveRole={setActiveRole}
               onSwitchBusiness={handleSwitchBusiness}
               onCreateBusiness={(name, category) => handleCreateBlankBusiness(name, category)}
@@ -1214,33 +1308,78 @@ function MainApp() {
                   showToast('Pengaturan usaha disimpan.');
                   return;
                 }
-                await updateBusiness(activeBusiness.id, patch);
+                await activeBackend.updateBusiness(activeBusiness.id, patch);
                 setBusinesses((prev) => prev.map((b) => (b.id === activeBusiness.id ? { ...b, ...patch } : b)));
                 refreshBusinesses().catch(() => {});
                 showToast('Pengaturan usaha disimpan.');
               }}
               onDeleteBusiness={handleDeleteBusiness}
-              onSaveStaff={async (payload) => {
+              onCreateStaffAccount={async (payload) => {
                 if (isTesterMode) {
                   const now = new Date().toISOString();
                   updateTesterBundle(activeBusiness.id, (prev) => ({
                     ...prev,
-                    staff: [{ ...payload, id: makeId('stf'), businessId: activeBusiness.id, ownerId: effectiveUid, createdAt: now, updatedAt: now }, ...prev.staff],
+                    staff: [
+                      {
+                        id: makeId('stf'),
+                        businessId: activeBusiness.id,
+                        ownerId: effectiveUid,
+                        name: payload.name,
+                        username: payload.username,
+                        role: payload.role,
+                        maxDiscountPercent: payload.maxDiscountPercent,
+                        canViewHpp: payload.canViewHpp,
+                        active: true,
+                        createdAt: now,
+                        updatedAt: now,
+                      },
+                      ...prev.staff,
+                    ],
                   }));
-                  showToast('Anggota tim ditambahkan.');
+                  showToast(`Akun @${payload.username} ditambahkan ke Mode Tester.`);
                   return;
                 }
-                await saveStaffMember(effectiveUid, activeBusiness.id, payload);
-                await reloadBundle(effectiveUid, activeBusiness.id);
-                showToast('Anggota tim ditambahkan.');
+                await activeBackend.createStaffWithAccount({
+                  ownerUid: effectiveUid,
+                  businessId: activeBusiness.id,
+                  ...payload,
+                });
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
+                showToast(`Akun @${payload.username} berhasil dibuat.`);
               }}
-              onDeleteStaff={async (id) => {
+              onUpdateStaffAccount={async (member, patch) => {
                 if (isTesterMode) {
-                  updateTesterBundle(activeBusiness.id, (prev) => ({ ...prev, staff: prev.staff.filter((s) => s.id !== id) }));
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    staff: prev.staff.map((s) => (s.id === member.id ? { ...s, ...patch } : s)),
+                  }));
+                  showToast(patch.active === false ? 'Akses tim dinonaktifkan.' : 'Data tim diperbarui.');
                   return;
                 }
-                await deleteStaffMember(activeBusiness.id, id);
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await activeBackend.updateStaffWithMembership({
+                  businessId: activeBusiness.id,
+                  businessCode: activeBusiness.businessCode || '',
+                  staffMember: member,
+                  patch,
+                });
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
+                showToast(patch.active === false ? 'Akses tim dinonaktifkan.' : 'Data tim diperbarui.');
+              }}
+              onDeleteStaffAccount={async (member) => {
+                if (isTesterMode) {
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    staff: prev.staff.filter((s) => s.id !== member.id),
+                  }));
+                  showToast('Anggota tim dihapus.', 'info');
+                  return;
+                }
+                await activeBackend.deleteStaffWithMembership({
+                  businessId: activeBusiness.id,
+                  staffMember: member,
+                });
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
+                showToast('Anggota tim dihapus.', 'info');
               }}
               onSignOut={handleExitSession}
               onToast={showToast}
@@ -1269,8 +1408,8 @@ function MainApp() {
                   showToast('Pelanggan disimpan.');
                   return;
                 }
-                await saveCustomer(effectiveUid, activeBusiness.id, payload);
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await activeBackend.saveCustomer(effectiveUid, activeBusiness.id, payload);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast('Pelanggan disimpan.');
               }}
               onDeleteCustomer={async (id) => {
@@ -1278,8 +1417,8 @@ function MainApp() {
                   updateTesterBundle(activeBusiness.id, (prev) => ({ ...prev, customers: prev.customers.filter((c) => c.id !== id) }));
                   return;
                 }
-                await deleteCustomer(activeBusiness.id, id);
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await activeBackend.deleteCustomer(activeBusiness.id, id);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
               }}
               onSaveSupplier={async (payload) => {
                 if (isTesterMode) {
@@ -1291,8 +1430,8 @@ function MainApp() {
                   showToast('Supplier disimpan.');
                   return;
                 }
-                await saveSupplier(effectiveUid, activeBusiness.id, payload);
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await activeBackend.saveSupplier(effectiveUid, activeBusiness.id, payload);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast('Supplier disimpan.');
               }}
               onDeleteSupplier={async (id) => {
@@ -1300,8 +1439,8 @@ function MainApp() {
                   updateTesterBundle(activeBusiness.id, (prev) => ({ ...prev, suppliers: prev.suppliers.filter((s) => s.id !== id) }));
                   return;
                 }
-                await deleteSupplier(activeBusiness.id, id);
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await activeBackend.deleteSupplier(activeBusiness.id, id);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
               }}
               onSaveExpense={async (payload) => {
                 if (isTesterMode) {
@@ -1313,8 +1452,8 @@ function MainApp() {
                   showToast('Pengeluaran dicatat.');
                   return;
                 }
-                await saveExpense(effectiveUid, activeBusiness.id, payload);
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await activeBackend.saveExpense(effectiveUid, activeBusiness.id, payload);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast('Pengeluaran dicatat.');
               }}
               onDeleteExpense={async (id) => {
@@ -1322,8 +1461,8 @@ function MainApp() {
                   updateTesterBundle(activeBusiness.id, (prev) => ({ ...prev, expenses: prev.expenses.filter((e) => e.id !== id) }));
                   return;
                 }
-                await deleteExpense(activeBusiness.id, id);
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await activeBackend.deleteExpense(activeBusiness.id, id);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
               }}
               onSaveQuotation={async (payload, existingId) => {
                 if (isTesterMode) {
@@ -1337,8 +1476,8 @@ function MainApp() {
                   showToast('Draft simulasi disimpan.');
                   return;
                 }
-                await saveQuotation(effectiveUid, activeBusiness.id, payload, existingId);
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await activeBackend.saveQuotation(effectiveUid, activeBusiness.id, payload, existingId);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast('Draft simulasi disimpan.');
               }}
               onDeleteQuotation={async (id) => {
@@ -1350,8 +1489,8 @@ function MainApp() {
                   showToast('Draft dihapus.', 'info');
                   return;
                 }
-                await deleteQuotation(activeBusiness.id, id);
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await activeBackend.deleteQuotation(activeBusiness.id, id);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast('Draft dihapus.', 'info');
               }}
               onConvertToTransaction={async (q) => {
@@ -1375,6 +1514,7 @@ function MainApp() {
                   balanceDue: q.summary.grandTotal,
                   paymentStatus: 'unpaid',
                   notes: q.notes,
+                  cashierName: actorName,
                   voided: false,
                 };
                 if (isTesterMode) {
@@ -1393,7 +1533,7 @@ function MainApp() {
                   return;
                 }
                 const cust = customers.find((c) => c.id === q.customerId) || null;
-                const txId = await createTransactionAtomic({
+                const txId = await activeBackend.createTransactionAtomic({
                   uid: effectiveUid,
                   business: activeBusiness,
                   catalogItems: items,
@@ -1401,9 +1541,9 @@ function MainApp() {
                   activeShift,
                   payload: txPayload,
                 });
-                await markQuotationConverted(activeBusiness.id, q.id, txId);
+                await activeBackend.markQuotationConverted(activeBusiness.id, q.id, txId);
                 await refreshBusinesses();
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 setTab('pos');
                 showToast(`Draft dikonversi ke ${docNumber}.`);
               }}
@@ -1418,7 +1558,7 @@ function MainApp() {
                   showToast(`Harga ${item.name} diperbarui.`);
                   return;
                 }
-                await saveCatalogItem(
+                await activeBackend.saveCatalogItem(
                   effectiveUid,
                   activeBusiness.id,
                   {
@@ -1430,10 +1570,11 @@ function MainApp() {
                     discountable: item.discountable, pphApplicable: item.pphApplicable, isPassThrough: item.isPassThrough,
                     active: item.active, variants: item.variants, priceTiers: item.priceTiers,
                     channelPrices: item.channelPrices, recipe: item.recipe,
+                    supplierId: item.supplierId, supplierName: item.supplierName,
                   },
                   item.id
                 );
-                await reloadBundle(effectiveUid, activeBusiness.id);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast(`Harga ${item.name} diperbarui.`);
               }}
               onPreviewDoc={setPreviewDoc}
@@ -1444,8 +1585,16 @@ function MainApp() {
 
       {/* Mobile / Tablet Portrait Compact Glossy Liquid Glass Bottom Capsule */}
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 px-4 sm:px-6 pb-safe pointer-events-none no-print">
-        <div className="liquid-glass-pill rounded-full mb-2 p-1 max-w-md mx-auto grid grid-cols-5 gap-1 items-center pointer-events-auto">
-          {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+        <div
+          className={`liquid-glass-pill rounded-full mb-2 p-1 max-w-md mx-auto grid gap-1 items-center pointer-events-auto ${
+            mobileNavItems.length === 2
+              ? 'grid-cols-2'
+              : mobileNavItems.length === 4
+                ? 'grid-cols-4'
+                : 'grid-cols-5'
+          }`}
+        >
+          {mobileNavItems.map(({ id, label, icon: Icon }) => {
             const active = tab === id;
             return (
               <button

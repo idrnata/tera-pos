@@ -1,6 +1,19 @@
 import React, { useState } from 'react';
-import { ArrowRight, Calculator, Layers, LogIn, Plus, QrCode, ShieldCheck, Store } from 'lucide-react';
+import {
+  ArrowRight,
+  Calculator,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Layers,
+  LogIn,
+  Plus,
+  QrCode,
+  ShieldCheck,
+  Store,
+} from 'lucide-react';
 import { SAMPLE_TEMPLATES, type SampleSeedTemplate } from '../lib/sampleData';
+import { normalizeBusinessCode, normalizeStaffUsername } from '../lib/staffAuth';
 import { APP_BRAND } from '../types/models';
 import { NumericInput } from './NumericInput';
 import { Field, inputCls, Modal, primaryBtnCls, secondaryBtnCls, selectCls } from './UI';
@@ -8,11 +21,24 @@ import { Field, inputCls, Modal, primaryBtnCls, secondaryBtnCls, selectCls } fro
 export const SignInScreen: React.FC<{
   onSignIn: () => void;
   onSignInRedirect?: () => void;
+  onStaffSignIn: (businessCode: string, username: string, password: string) => Promise<void>;
   onEnterTester: () => void;
   showTester?: boolean;
   loading: boolean;
   error?: string;
-}> = ({ onSignIn, onSignInRedirect, onEnterTester, showTester = false, loading, error }) => {
+}> = ({ onSignIn, onSignInRedirect, onStaffSignIn, onEnterTester, showTester = false, loading, error }) => {
+  const [loginMode, setLoginMode] = useState<'owner' | 'staff'>('owner');
+  const [businessCode, setBusinessCode] = useState('');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+
+  const handleStaffSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!businessCode.trim() || !username.trim() || !password) return;
+    await onStaffSignIn(businessCode, username, password);
+  };
+
   return (
     <div className="min-h-dvh flex flex-col justify-between px-4 sm:px-6 lg:px-8 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
       <header className="max-w-6xl w-full mx-auto flex items-center justify-between gap-4">
@@ -35,30 +61,139 @@ export const SignInScreen: React.FC<{
             rapi di satu tempat, tanpa ribet hitung ulang di buku atau spreadsheet.
           </p>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={onSignIn}
-              disabled={loading}
-              className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 rounded-xl bg-[#0F766E] text-white text-sm font-semibold hover:bg-[#0D625C] shadow-lg shadow-[#0F766E]/20 transition-all"
-            >
-              <LogIn className="w-4 h-4" strokeWidth={1.75} />
-              <span>{loading ? 'Sebentar ya...' : 'Masuk dengan Google'}</span>
-            </button>
-            {showTester && (
+          <div className="max-w-md space-y-4">
+            <div className="grid grid-cols-2 p-1 rounded-xl bg-[#e6eeec] h-[44px] items-center">
               <button
                 type="button"
-                onClick={onEnterTester}
-                disabled={loading}
-                className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 rounded-xl bg-white border border-[#102120]/12 text-[#102120] text-sm font-semibold hover:bg-[#f4f8f7] transition-all"
+                onClick={() => setLoginMode('owner')}
+                className={`h-[36px] rounded-lg text-xs font-semibold transition-all ${
+                  loginMode === 'owner'
+                    ? 'bg-white text-[#102120] shadow-xs'
+                    : 'text-[#556b68] hover:text-[#102120]'
+                }`}
               >
-                <Store className="w-4 h-4" strokeWidth={1.75} />
-                <span>Coba Contoh (Preview)</span>
+                Pemilik (Google)
               </button>
+              <button
+                type="button"
+                onClick={() => setLoginMode('staff')}
+                className={`h-[36px] rounded-lg text-xs font-semibold transition-all ${
+                  loginMode === 'staff'
+                    ? 'bg-white text-[#102120] shadow-xs'
+                    : 'text-[#556b68] hover:text-[#102120]'
+                }`}
+              >
+                Tim / Kasir
+              </button>
+            </div>
+
+            {loginMode === 'owner' ? (
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={onSignIn}
+                  disabled={loading}
+                  className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 rounded-xl bg-[#0F766E] text-white text-sm font-semibold hover:bg-[#0D625C] shadow-lg shadow-[#0F766E]/20 transition-all"
+                >
+                  <LogIn className="w-4 h-4" strokeWidth={1.75} />
+                  <span>{loading ? 'Sebentar ya...' : 'Masuk dengan Google'}</span>
+                </button>
+                {showTester && (
+                  <button
+                    type="button"
+                    onClick={onEnterTester}
+                    disabled={loading}
+                    className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 rounded-xl bg-white border border-[#102120]/12 text-[#102120] text-sm font-semibold hover:bg-[#f4f8f7] transition-all"
+                  >
+                    <Store className="w-4 h-4" strokeWidth={1.75} />
+                    <span>Coba Contoh (Preview)</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <form onSubmit={handleStaffSubmit} className="solid-card rounded-2xl p-4 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#102120]">
+                  <KeyRound className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+                  <span>Masuk Tim Tanpa Email / No. HP</span>
+                </div>
+                <Field label="Kode Toko" hint="Minta Kode Toko dari Pemilik usaha di menu Pengaturan.">
+                  <input
+                    type="text"
+                    required
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    value={businessCode}
+                    onChange={(e) => setBusinessCode(e.target.value)}
+                    onBlur={() => setBusinessCode((v) => normalizeBusinessCode(v))}
+                    placeholder="Misal: kopi-senja-a1b2"
+                    className={inputCls}
+                  />
+                </Field>
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <Field label="User ID">
+                    <input
+                      type="text"
+                      required
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      onBlur={() => setUsername((v) => normalizeStaffUsername(v))}
+                      placeholder="Misal: kasir1"
+                      className={inputCls}
+                    />
+                  </Field>
+                  <Field label="Password">
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Minimal 6 karakter"
+                        className={`${inputCls} pr-11`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? 'Sembunyikan password' : 'Lihat password'}
+                        className="absolute right-0 top-0 h-[44px] w-[44px] flex items-center justify-center text-[#556b68] hover:text-[#102120]"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-4 h-4" strokeWidth={1.75} />
+                        ) : (
+                          <Eye className="w-4 h-4" strokeWidth={1.75} />
+                        )}
+                      </button>
+                    </div>
+                  </Field>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <button
+                    type="submit"
+                    disabled={loading || !businessCode.trim() || !username.trim() || !password}
+                    className="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 rounded-xl bg-[#0F766E] text-white text-sm font-semibold hover:bg-[#0D625C] shadow-lg shadow-[#0F766E]/20 transition-all disabled:opacity-50"
+                  >
+                    <LogIn className="w-4 h-4" strokeWidth={1.75} />
+                    <span>{loading ? 'Memeriksa...' : 'Masuk sebagai Tim'}</span>
+                  </button>
+                  {showTester && (
+                    <button
+                      type="button"
+                      onClick={onEnterTester}
+                      disabled={loading}
+                      className="inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-xl bg-white border border-[#102120]/12 text-[#102120] text-sm font-semibold hover:bg-[#f4f8f7] transition-all"
+                    >
+                      <Store className="w-4 h-4" strokeWidth={1.75} />
+                      <span>Preview</span>
+                    </button>
+                  )}
+                </div>
+              </form>
             )}
           </div>
 
-          {showTester && (
+          {showTester && loginMode === 'owner' && (
             <p className="text-xs text-[#617774]">
               Tombol ini khusus tampil di preview untuk melihat contoh Cafe, Material, Laundry, dan Notaris tanpa menyimpan ke akunmu.
             </p>
@@ -67,7 +202,7 @@ export const SignInScreen: React.FC<{
           {error && (
             <div className="space-y-2">
               <p className="text-sm text-rose-700">{error}</p>
-              {onSignInRedirect && (
+              {loginMode === 'owner' && onSignInRedirect && (
                 <button
                   type="button"
                   onClick={onSignInRedirect}

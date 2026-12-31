@@ -24,6 +24,7 @@ export interface UserProfile {
 export interface Business {
   id: string;
   ownerId: string;
+  businessCode?: string;
   name: string;
   category?: string;
   address?: string;
@@ -396,6 +397,8 @@ export interface StaffMember {
   businessId: string;
   ownerId: string;
   name: string;
+  username?: string;
+  authUid?: string;
   email?: string;
   role: StaffRole;
   maxDiscountPercent: number;
@@ -404,5 +407,23 @@ export interface StaffMember {
   createdAt?: unknown;
   updatedAt?: unknown;
 }
+
+export interface StaffMembership {
+  authUid: string;
+  businessId: string;
+  ownerId: string;
+  staffId: string;
+  businessCode: string;
+  username: string;
+  name: string;
+  role: StaffRole;
+  maxDiscountPercent: number;
+  canViewHpp: boolean;
+  active: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type BackendProviderKind = 'firebase' | 'supabase';
 
 export type AppTab = 'home' | 'pos' | 'catalog' | 'reports' | 'business' | 'settings' | 'admin';

@@ -23,6 +23,8 @@ import type {
   Quotation,
   Shift,
   StaffMember,
+  StaffMembership,
+  StaffRole,
   Supplier,
   Transaction,
   UserProfile,
@@ -31,6 +33,13 @@ import { calcMovingAverageHpp, roundQty } from './calculator';
 import { makeId } from './crypto';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import type { SampleSeedTemplate } from './sampleData';
+import {
+  deriveDefaultBusinessCode,
+  isValidBusinessCode,
+  normalizeBusinessCode,
+  normalizeStaffUsername,
+  provisionStaffAuthAccount,
+} from './staffAuth';
 
 function clean<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -114,22 +123,55 @@ export async function fetchBusinesses(uid: string): Promise<Business[]> {
   }
 }
 
+export async function fetchBusinessById(businessId: string): Promise<Business | null> {
+  const path = `businesses/${businessId}`;
+  try {
+    const snap = await getDoc(doc(db, 'businesses', businessId));
+    if (!snap.exists()) return null;
+    return { id: snap.id, ...(snap.data() as Omit<Business, 'id'>) };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+export async function getStaffMembership(authUid: string): Promise<StaffMembership | null> {
+  const path = `staffMemberships/${authUid}`;
+  try {
+    const snap = await getDoc(doc(db, 'staffMemberships', authUid));
+    if (!snap.exists()) return null;
+    return snap.data() as StaffMembership;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
 export async function createBusiness(
   uid: string,
   payload: Omit<Business, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>
 ): Promise<Business> {
   const id = makeId('biz');
   const path = `businesses/${id}`;
+  const cleanCode = payload.businessCode ? normalizeBusinessCode(payload.businessCode) : '';
+  const businessCode = isValidBusinessCode(cleanCode)
+    ? cleanCode
+    : deriveDefaultBusinessCode(payload.name, id);
   try {
     const data = clean({
       ...payload,
+      businessCode,
       ownerId: uid,
       nextSequence: payload.nextSequence ?? 1,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
     await setDoc(doc(db, 'businesses', id), data);
-    return { id, ...(payload as Omit<Business, 'id'>), ownerId: uid, nextSequence: payload.nextSequence ?? 1 };
+    return {
+      id,
+      ...(payload as Omit<Business, 'id'>),
+      businessCode,
+      ownerId: uid,
+      nextSequence: payload.nextSequence ?? 1,
+    };
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }
@@ -276,7 +318,11 @@ export interface BusinessBundle {
   staff: StaffMember[];
 }
 
-export async function fetchBusinessBundle(uid: string, businessId: string): Promise<BusinessBundle> {
+export async function fetchBusinessBundle(
+  uid: string,
+  businessId: string,
+  role: StaffRole = 'owner'
+): Promise<BusinessBundle> {
   const base = `businesses/${businessId}`;
   const loadCol = async <T extends { id: string }>(
     sub: string,
@@ -306,17 +352,21 @@ export async function fetchBusinessBundle(uid: string, businessId: string): Prom
     }
   };
 
+  const canReadFull = role === 'owner' || role === 'admin';
+  const canReadCashier = canReadFull || role === 'cashier';
+  const canReadStaff = canReadCashier || role === 'staff';
+
   const [items, customers, suppliers, quotations, transactions, movements, expenses, shifts, staff] =
     await Promise.all([
       loadCol<CatalogItem>('items', 200),
-      loadCol<Customer>('customers', 150),
-      loadCol<Supplier>('suppliers', 100),
-      loadCol<Quotation>('quotations', 100),
-      loadCol<Transaction>('transactions', 150),
-      loadCol<InventoryMovement>('inventoryMovements', 120),
-      loadCol<Expense>('expenses', 120),
-      loadCol<Shift>('shifts', 60),
-      loadCol<StaffMember>('staff', 50),
+      canReadCashier ? loadCol<Customer>('customers', 150) : Promise.resolve([]),
+      canReadFull ? loadCol<Supplier>('suppliers', 100) : Promise.resolve([]),
+      canReadCashier ? loadCol<Quotation>('quotations', 100) : Promise.resolve([]),
+      canReadStaff ? loadCol<Transaction>('transactions', 150) : Promise.resolve([]),
+      canReadFull ? loadCol<InventoryMovement>('inventoryMovements', 120) : Promise.resolve([]),
+      canReadFull ? loadCol<Expense>('expenses', 120) : Promise.resolve([]),
+      canReadCashier ? loadCol<Shift>('shifts', 60) : Promise.resolve([]),
+      canReadFull ? loadCol<StaffMember>('staff', 50) : Promise.resolve([]),
     ]);
 
   const toMillis = (v: unknown): number => {
@@ -1272,6 +1322,151 @@ export async function deleteStaffMember(businessId: string, staffId: string): Pr
   const path = `businesses/${businessId}/staff/${staffId}`;
   try {
     await deleteDoc(doc(db, 'businesses', businessId, 'staff', staffId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function createStaffWithMembership(params: {
+  ownerUid: string;
+  businessId: string;
+  businessCode: string;
+  name: string;
+  username: string;
+  password: string;
+  role: StaffRole;
+  maxDiscountPercent: number;
+  canViewHpp: boolean;
+}): Promise<{ staffId: string; authUid: string; businessCode: string }> {
+  const cleanCode = normalizeBusinessCode(params.businessCode);
+  const cleanUser = normalizeStaffUsername(params.username);
+  const staffId = makeId('stf');
+
+  const { authUid, syntheticEmail } = await provisionStaffAuthAccount({
+    businessCode: cleanCode,
+    username: cleanUser,
+    password: params.password,
+    displayName: params.name,
+  });
+
+  const batch = writeBatch(db);
+  batch.set(
+    doc(db, 'businesses', params.businessId, 'staff', staffId),
+    clean({
+      businessId: params.businessId,
+      ownerId: params.ownerUid,
+      name: params.name.trim().slice(0, 120),
+      username: cleanUser,
+      authUid,
+      email: syntheticEmail,
+      role: params.role,
+      maxDiscountPercent: Math.min(100, Math.max(0, Number(params.maxDiscountPercent) || 0)),
+      canViewHpp: !!params.canViewHpp,
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  batch.set(
+    doc(db, 'staffMemberships', authUid),
+    clean({
+      authUid,
+      businessId: params.businessId,
+      ownerId: params.ownerUid,
+      staffId,
+      businessCode: cleanCode,
+      username: cleanUser,
+      name: params.name.trim().slice(0, 120),
+      role: params.role,
+      maxDiscountPercent: Math.min(100, Math.max(0, Number(params.maxDiscountPercent) || 0)),
+      canViewHpp: !!params.canViewHpp,
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  try {
+    await batch.commit();
+    return { staffId, authUid, businessCode: cleanCode };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `staffMemberships/${authUid}`);
+  }
+}
+
+export async function updateStaffMemberAndMembership(params: {
+  businessId: string;
+  businessCode: string;
+  staffMember: StaffMember;
+  patch: Partial<Pick<StaffMember, 'name' | 'role' | 'maxDiscountPercent' | 'canViewHpp' | 'active'>>;
+}): Promise<void> {
+  const { businessId, businessCode, staffMember, patch } = params;
+  const path = `businesses/${businessId}/staff/${staffMember.id}`;
+  const cleanCode = normalizeBusinessCode(businessCode);
+
+  const batch = writeBatch(db);
+  batch.update(
+    doc(db, 'businesses', businessId, 'staff', staffMember.id),
+    clean({
+      ...patch,
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  if (staffMember.authUid) {
+    const membershipRef = doc(db, 'staffMemberships', staffMember.authUid);
+    try {
+      const snap = await getDoc(membershipRef);
+      if (snap.exists()) {
+        batch.update(
+          membershipRef,
+          clean({
+            name: patch.name ?? staffMember.name,
+            role: patch.role ?? staffMember.role,
+            maxDiscountPercent: patch.maxDiscountPercent ?? staffMember.maxDiscountPercent,
+            canViewHpp: patch.canViewHpp ?? staffMember.canViewHpp,
+            active: patch.active ?? staffMember.active,
+            businessCode: isValidBusinessCode(cleanCode) ? cleanCode : snap.data().businessCode,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    } catch {
+      // Ignore lookup edge case if membership doc was already removed
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteStaffMemberAndMembership(params: {
+  businessId: string;
+  staffMember: StaffMember;
+}): Promise<void> {
+  const { businessId, staffMember } = params;
+  const path = `businesses/${businessId}/staff/${staffMember.id}`;
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'businesses', businessId, 'staff', staffMember.id));
+
+  if (staffMember.authUid) {
+    const membershipRef = doc(db, 'staffMemberships', staffMember.authUid);
+    try {
+      const snap = await getDoc(membershipRef);
+      if (snap.exists()) {
+        batch.delete(membershipRef);
+      }
+    } catch {
+      // Ignore if membership doc was already removed
+    }
+  }
+
+  try {
+    await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }

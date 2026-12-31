@@ -54,6 +54,7 @@ export const CatalogView: React.FC<{
   items: CatalogItem[];
   suppliers: Supplier[];
   canViewHpp: boolean;
+  canManageCatalog?: boolean;
   onSaveSupplier?: (
     payload: Omit<Supplier, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>
   ) => Promise<string>;
@@ -72,7 +73,17 @@ export const CatalogView: React.FC<{
     supplierName?: string;
     notes?: string;
   }) => Promise<void>;
-}> = ({ business, items, suppliers, canViewHpp, onSaveSupplier, onSaveItem, onDeleteItem, onAdjustStock }) => {
+}> = ({
+  business,
+  items,
+  suppliers,
+  canViewHpp,
+  canManageCatalog = true,
+  onSaveSupplier,
+  onSaveItem,
+  onDeleteItem,
+  onAdjustStock,
+}) => {
   const [search, setSearch] = useState('');
   const [modeFilter, setModeFilter] = useState<'all' | ItemMode>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => {
@@ -477,15 +488,17 @@ export const CatalogView: React.FC<{
               <List className="w-4 h-4" strokeWidth={1.75} />
             </button>
           </div>
-          <button
-            type="button"
-            onClick={openCreate}
-            aria-label="Tambah Item"
-            title="Tambah Item"
-            className="h-[44px] w-11 rounded-xl bg-[#0F766E] text-white hover:bg-[#0D625C] active:scale-[0.99] flex items-center justify-center shrink-0 transition-all"
-          >
-            <Plus className="w-5 h-5" strokeWidth={1.75} />
-          </button>
+          {canManageCatalog && (
+            <button
+              type="button"
+              onClick={openCreate}
+              aria-label="Tambah Item"
+              title="Tambah Item"
+              className="h-[44px] w-11 rounded-xl bg-[#0F766E] text-white hover:bg-[#0D625C] active:scale-[0.99] flex items-center justify-center shrink-0 transition-all"
+            >
+              <Plus className="w-5 h-5" strokeWidth={1.75} />
+            </button>
+          )}
         </div>
       </div>
 
@@ -493,12 +506,18 @@ export const CatalogView: React.FC<{
         <EmptyState
           icon={<Package className="w-6 h-6" strokeWidth={1.75} />}
           title="Belum ada item di katalog"
-          description="Isi Nama, Satuan Jual, dan Harga Jual untuk mulai."
+          description={
+            canManageCatalog
+              ? 'Isi Nama, Satuan Jual, dan Harga Jual untuk mulai.'
+              : 'Belum ada item yang ditambahkan oleh Pemilik atau Admin.'
+          }
           action={
-            <button type="button" onClick={openCreate} className={primaryBtnCls}>
-              <Plus className="w-4 h-4" strokeWidth={1.75} />
-              <span>Tambah Item Pertama</span>
-            </button>
+            canManageCatalog ? (
+              <button type="button" onClick={openCreate} className={primaryBtnCls}>
+                <Plus className="w-4 h-4" strokeWidth={1.75} />
+                <span>Tambah Item Pertama</span>
+              </button>
+            ) : undefined
           }
         />
       ) : viewMode === 'list' ? (
@@ -582,38 +601,40 @@ export const CatalogView: React.FC<{
                     </span>
                     <span className="text-xs text-[#556b68]"> / {item.unit}</span>
                   </div>
-                  <div className="flex items-center gap-1">
-                    {item.mode === 'direct' && (
+                  {canManageCatalog && (
+                    <div className="flex items-center gap-1">
+                      {item.mode === 'direct' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const firstVar = item.variants?.[0];
+                            setStockItem(item);
+                            setAdjVariantId(firstVar ? firstVar.id : '');
+                            setAdjType('restock');
+                            setAdjQty('');
+                            setAdjCost(String(firstVar?.hpp ?? item.hpp ?? 0));
+                            setAdjSupplierId(firstVar?.supplierId || item.supplierId || '');
+                            setAdjNotes('');
+                          }}
+                          aria-label={`Stok / Opname ${item.name}`}
+                          title="Stok / Opname"
+                          className="min-h-[44px] min-w-[44px] rounded-xl bg-white border border-[#102120]/12 text-[#102120] flex items-center justify-center hover:bg-[#f4f8f7] transition-colors"
+                        >
+                          <ArrowDownToLine className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => {
-                          const firstVar = item.variants?.[0];
-                          setStockItem(item);
-                          setAdjVariantId(firstVar ? firstVar.id : '');
-                          setAdjType('restock');
-                          setAdjQty('');
-                          setAdjCost(String(firstVar?.hpp ?? item.hpp ?? 0));
-                          setAdjSupplierId(firstVar?.supplierId || item.supplierId || '');
-                          setAdjNotes('');
-                        }}
-                        aria-label={`Stok / Opname ${item.name}`}
-                        title="Stok / Opname"
-                        className="min-h-[44px] min-w-[44px] rounded-xl bg-white border border-[#102120]/12 text-[#102120] flex items-center justify-center hover:bg-[#f4f8f7] transition-colors"
+                        onClick={() => openEdit(item)}
+                        aria-label={`Ubah ${item.name}`}
+                        title="Ubah"
+                        className="min-h-[44px] px-3 rounded-xl text-xs font-medium text-[#3c524f] hover:bg-[#102120]/5 inline-flex items-center gap-2 transition-colors"
                       >
-                        <ArrowDownToLine className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
+                        <Edit3 className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
+                        <span className="hidden sm:inline">Ubah</span>
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => openEdit(item)}
-                      aria-label={`Ubah ${item.name}`}
-                      title="Ubah"
-                      className="min-h-[44px] px-3 rounded-xl text-xs font-medium text-[#3c524f] hover:bg-[#102120]/5 inline-flex items-center gap-2 transition-colors"
-                    >
-                      <Edit3 className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
-                      <span className="hidden sm:inline">Ubah</span>
-                    </button>
-                  </div>
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -716,39 +737,41 @@ export const CatalogView: React.FC<{
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-3 border-t border-[#102120]/7">
-                  {item.mode === 'direct' ? (
+                {canManageCatalog && (
+                  <div className="flex items-center justify-between gap-2 pt-3 border-t border-[#102120]/7">
+                    {item.mode === 'direct' ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const firstVar = item.variants?.[0];
+                          setStockItem(item);
+                          setAdjVariantId(firstVar ? firstVar.id : '');
+                          setAdjType('restock');
+                          setAdjQty('');
+                          setAdjCost(String(firstVar?.hpp ?? item.hpp ?? 0));
+                          setAdjSupplierId(firstVar?.supplierId || item.supplierId || '');
+                          setAdjNotes('');
+                        }}
+                        className="min-h-[44px] px-3 rounded-xl bg-white border border-[#102120]/12 text-[#102120] text-xs font-medium inline-flex items-center gap-2 hover:bg-[#f4f8f7] transition-colors"
+                      >
+                        <ArrowDownToLine className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
+                        <span>Stok / Opname</span>
+                      </button>
+                    ) : (
+                      <span className="text-xs text-[#556b68]">
+                        {item.mode === 'recipe' ? `${item.recipe?.length ?? 0} komponen` : 'Non-stok'}
+                      </span>
+                    )}
                     <button
                       type="button"
-                      onClick={() => {
-                        const firstVar = item.variants?.[0];
-                        setStockItem(item);
-                        setAdjVariantId(firstVar ? firstVar.id : '');
-                        setAdjType('restock');
-                        setAdjQty('');
-                        setAdjCost(String(firstVar?.hpp ?? item.hpp ?? 0));
-                        setAdjSupplierId(firstVar?.supplierId || item.supplierId || '');
-                        setAdjNotes('');
-                      }}
-                      className="min-h-[44px] px-3 rounded-xl bg-white border border-[#102120]/12 text-[#102120] text-xs font-medium inline-flex items-center gap-2 hover:bg-[#f4f8f7] transition-colors"
+                      onClick={() => openEdit(item)}
+                      className="min-h-[44px] px-3 rounded-xl text-xs font-medium text-[#3c524f] hover:bg-[#f4f8f7] inline-flex items-center gap-2 transition-colors"
                     >
-                      <ArrowDownToLine className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
-                      <span>Stok / Opname</span>
+                      <Edit3 className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
+                      <span>Ubah</span>
                     </button>
-                  ) : (
-                    <span className="text-xs text-[#556b68]">
-                      {item.mode === 'recipe' ? `${item.recipe?.length ?? 0} komponen` : 'Non-stok'}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => openEdit(item)}
-                    className="min-h-[44px] px-3 rounded-xl text-xs font-medium text-[#3c524f] hover:bg-[#f4f8f7] inline-flex items-center gap-2 transition-colors"
-                  >
-                    <Edit3 className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
-                    <span>Ubah</span>
-                  </button>
-                </div>
+                  </div>
+                )}
               </div>
             );
           })}

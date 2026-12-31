@@ -21,6 +21,7 @@
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessCode": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9][a-z0-9\\-]{1,30}[a-z0-9]$" },
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
         "category": { "type": "string", "maxLength": 80 },
         "address": { "type": "string", "maxLength": 300 },
@@ -276,6 +277,8 @@
         "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9._-]+$" },
+        "authUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "maxLength": 200 },
         "role": { "type": "string", "enum": ["owner", "admin", "cashier", "staff", "customer"] },
         "maxDiscountPercent": { "type": "number" },
@@ -285,6 +288,27 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["businessId", "ownerId", "name", "role", "maxDiscountPercent", "canViewHpp", "active", "createdAt", "updatedAt"]
+    },
+    "StaffMembership": {
+      "title": "StaffMembership",
+      "description": "Fast authUid-to-business lookup for role-based staff login and Firestore security enforcement.",
+      "type": "object",
+      "properties": {
+        "authUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessCode": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9][a-z0-9\\-]{1,30}[a-z0-9]$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9._-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "admin", "cashier", "staff", "customer"] },
+        "maxDiscountPercent": { "type": "number" },
+        "canViewHpp": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authUid", "businessId", "ownerId", "staffId", "businessCode", "username", "name", "role", "maxDiscountPercent", "canViewHpp", "active", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -331,6 +355,10 @@
     "/businesses/{businessId}/staff/{staffId}": {
       "schema": { "$ref": "#/entities/StaffMember" },
       "description": "Business staff roster and role permissions."
+    },
+    "/staffMemberships/{memberUid}": {
+      "schema": { "$ref": "#/entities/StaffMembership" },
+      "description": "Role-based staff membership index keyed by Firebase Auth UID."
     }
   }
 }

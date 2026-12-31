@@ -1,10 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { QrCode, Store, Trash2, Upload } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, KeyRound, LogOut, QrCode, Store, Trash2, Upload, UserCheck, UserX } from 'lucide-react';
 import { NumericInput } from '../components/NumericInput';
 import { QRISModal } from '../components/QRISModal';
 import { hashPin } from '../lib/crypto';
 import { decodeQRFromImageFile, validateQRIS } from '../lib/qris';
 import { SAMPLE_TEMPLATES, type SampleSeedTemplate } from '../lib/sampleData';
+import {
+  deriveDefaultBusinessCode,
+  isValidBusinessCode,
+  isValidStaffUsername,
+  normalizeBusinessCode,
+  normalizeStaffUsername,
+} from '../lib/staffAuth';
 import type { Business, StaffMember, StaffRole } from '../types/models';
 import {
   dangerBtnCls,
@@ -26,19 +33,36 @@ const ROLE_LABELS: Record<StaffRole, string> = {
   customer: 'Pelanggan',
 };
 
+const ASSIGNABLE_STAFF_ROLES: ('admin' | 'cashier' | 'staff')[] = ['admin', 'cashier', 'staff'];
+
 export const SettingsView: React.FC<{
   business: Business;
   businesses: Business[];
   staff: StaffMember[];
   activeRole: StaffRole;
+  isOwnerSession: boolean;
+  sessionActorName?: string;
+  sessionUsername?: string;
   onChangeActiveRole: (role: StaffRole) => void;
   onSwitchBusiness: (businessId: string) => void;
   onCreateBusiness: (name: string, category: string) => Promise<void>;
   onLoadTemplate: (tpl: SampleSeedTemplate, customName?: string, customCategory?: string) => Promise<void>;
   onUpdateBusiness: (patch: Partial<Omit<Business, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>>) => Promise<void>;
   onDeleteBusiness: (businessId: string) => Promise<void>;
-  onSaveStaff: (payload: Omit<StaffMember, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<void>;
-  onDeleteStaff: (id: string) => Promise<void>;
+  onCreateStaffAccount: (payload: {
+    name: string;
+    username: string;
+    password: string;
+    role: StaffRole;
+    maxDiscountPercent: number;
+    canViewHpp: boolean;
+    businessCode: string;
+  }) => Promise<void>;
+  onUpdateStaffAccount: (
+    member: StaffMember,
+    patch: Partial<Pick<StaffMember, 'name' | 'role' | 'maxDiscountPercent' | 'canViewHpp' | 'active'>>
+  ) => Promise<void>;
+  onDeleteStaffAccount: (member: StaffMember) => Promise<void>;
   onSignOut: () => void;
   onToast: (msg: string, tone?: 'success' | 'error' | 'info') => void;
 }> = ({
@@ -46,18 +70,30 @@ export const SettingsView: React.FC<{
   businesses,
   staff,
   activeRole,
+  isOwnerSession,
+  sessionActorName,
+  sessionUsername,
   onChangeActiveRole,
   onSwitchBusiness,
   onCreateBusiness,
   onLoadTemplate,
   onUpdateBusiness,
   onDeleteBusiness,
-  onSaveStaff,
-  onDeleteStaff,
+  onCreateStaffAccount,
+  onUpdateStaffAccount,
+  onDeleteStaffAccount,
   onSignOut,
   onToast,
 }) => {
-  const [cfg, setCfg] = useState<Business>(business);
+  const effectiveDefaultCode = useMemo(
+    () => business.businessCode || deriveDefaultBusinessCode(business.name, business.id),
+    [business.businessCode, business.name, business.id]
+  );
+
+  const [cfg, setCfg] = useState<Business>({
+    ...business,
+    businessCode: business.businessCode || deriveDefaultBusinessCode(business.name, business.id),
+  });
   const [newPin, setNewPin] = useState('');
   const [qrisPreviewOpen, setQrisPreviewOpen] = useState(false);
   const [qrisScanBusy, setQrisScanBusy] = useState(false);
@@ -73,14 +109,24 @@ export const SettingsView: React.FC<{
   const [savingSettings, setSavingSettings] = useState(false);
   const [deleteBizOpen, setDeleteBizOpen] = useState(false);
   const [deletingBiz, setDeletingBiz] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
 
-  // Staff form
+  // Staff creation form
   const [stName, setStName] = useState('');
-  const [stRole, setStRole] = useState<StaffRole>('cashier');
+  const [stUsername, setStUsername] = useState('');
+  const [stPassword, setStPassword] = useState('');
+  const [stShowPassword, setStShowPassword] = useState(false);
+  const [stRole, setStRole] = useState<'admin' | 'cashier' | 'staff'>('cashier');
   const [stMaxDisc, setStMaxDisc] = useState('10');
+  const [stCanViewHpp, setStCanViewHpp] = useState(false);
+  const [creatingStaff, setCreatingStaff] = useState(false);
+  const [busyStaffId, setBusyStaffId] = useState('');
 
   React.useEffect(() => {
-    setCfg(business);
+    setCfg({
+      ...business,
+      businessCode: business.businessCode || deriveDefaultBusinessCode(business.name, business.id),
+    });
     setStatusesText((business.orderStatuses || ['Masuk', 'Proses', 'Siap Ambil', 'Selesai']).join(', '));
   }, [business]);
 
@@ -92,12 +138,18 @@ export const SettingsView: React.FC<{
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanCode = normalizeBusinessCode(cfg.businessCode || effectiveDefaultCode);
+    if (!isValidBusinessCode(cleanCode)) {
+      onToast('Kode Toko harus 3–32 karakter (huruf kecil, angka, atau tanda hubung).', 'error');
+      return;
+    }
     const orderStatuses = statusesText
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
       .slice(0, 10);
     const patch: Partial<Omit<Business, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>> = {
+      businessCode: cleanCode,
       name: cfg.name.trim() || business.name,
       category: (cfg.category || '').trim(),
       address: (cfg.address || '').trim(),
@@ -199,6 +251,110 @@ export const SettingsView: React.FC<{
     }
   };
 
+  const handleCopyCode = async () => {
+    const codeToCopy = normalizeBusinessCode(cfg.businessCode || effectiveDefaultCode);
+    try {
+      await navigator.clipboard.writeText(codeToCopy);
+      setCopiedCode(true);
+      onToast(`Kode Toko "${codeToCopy}" disalin.`, 'info');
+      window.setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      onToast(`Kode Toko: ${codeToCopy}`, 'info');
+    }
+  };
+
+  const handleStaffRoleChange = (nextRole: 'admin' | 'cashier' | 'staff') => {
+    setStRole(nextRole);
+    setStCanViewHpp(nextRole === 'admin');
+    setStMaxDisc(nextRole === 'admin' ? '100' : nextRole === 'cashier' ? '10' : '0');
+  };
+
+  const handleCreateStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = stName.trim();
+    const cleanUser = normalizeStaffUsername(stUsername);
+    const cleanCode = normalizeBusinessCode(cfg.businessCode || effectiveDefaultCode);
+    if (!cleanName) return;
+    if (!isValidBusinessCode(cleanCode)) {
+      onToast('Kode Toko belum valid. Perbaiki Kode Toko di atas terlebih dahulu.', 'error');
+      return;
+    }
+    if (!isValidStaffUsername(cleanUser)) {
+      onToast('User ID harus 3–32 karakter (huruf kecil, angka, titik, atau garis bawah).', 'error');
+      return;
+    }
+    if (stPassword.length < 6) {
+      onToast('Password tim minimal 6 karakter.', 'error');
+      return;
+    }
+    const duplicate = staff.some((s) => (s.username || '').toLowerCase() === cleanUser);
+    if (duplicate) {
+      onToast(`User ID "${cleanUser}" sudah dipakai di usaha ini.`, 'error');
+      return;
+    }
+    setCreatingStaff(true);
+    try {
+      // Ensure businessCode is persisted on the business doc first if it was missing
+      if (!business.businessCode || business.businessCode !== cleanCode) {
+        await onUpdateBusiness({ businessCode: cleanCode });
+      }
+      await onCreateStaffAccount({
+        name: cleanName,
+        username: cleanUser,
+        password: stPassword,
+        role: stRole,
+        maxDiscountPercent: Math.min(100, Math.max(0, Number(stMaxDisc) || 0)),
+        canViewHpp: stCanViewHpp,
+        businessCode: cleanCode,
+      });
+      setStName('');
+      setStUsername('');
+      setStPassword('');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Gagal membuat akun tim.', 'error');
+    } finally {
+      setCreatingStaff(false);
+    }
+  };
+
+  if (!isOwnerSession) {
+    return (
+      <div className="space-y-6">
+        <div className="hidden md:block">
+          <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Akun &amp; Sesi</h1>
+          <p className="text-xs text-[#556b68] mt-1">
+            Informasi akun aktif di usaha {business.name}.
+          </p>
+        </div>
+
+        <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-4 max-w-xl">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-[#102120]">
+                {sessionActorName || 'Anggota Tim'}
+              </h3>
+              <p className="text-xs text-[#556b68] mt-1">
+                {sessionUsername ? `User ID: @${sessionUsername} · ` : ''}Role: {ROLE_LABELS[activeRole]}
+              </p>
+            </div>
+            <span className="px-3 py-1 rounded-lg text-xs font-semibold bg-[#0F766E]/10 text-[#0F766E]">
+              {ROLE_LABELS[activeRole]}
+            </span>
+          </div>
+          <div className="inset-surface rounded-xl p-4 text-xs text-[#556b68] space-y-1">
+            <div className="font-semibold text-[#102120]">{business.name}</div>
+            <div>Kode Toko: {effectiveDefaultCode}</div>
+            <div>Pengaturan inti usaha dan manajemen login tim hanya bisa diubah oleh Pemilik usaha.</div>
+          </div>
+          <button type="button" onClick={onSignOut} className={dangerBtnCls}>
+            <LogOut className="w-4 h-4" strokeWidth={1.75} />
+            <span>Keluar Akun</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-end md:justify-between gap-4">
@@ -214,7 +370,8 @@ export const SettingsView: React.FC<{
             <span>Usaha Baru</span>
           </button>
           <button type="button" onClick={onSignOut} className={secondaryBtnCls}>
-            Keluar
+            <LogOut className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
+            <span>Keluar</span>
           </button>
         </div>
       </div>
@@ -228,7 +385,7 @@ export const SettingsView: React.FC<{
             ))}
           </select>
         </Field>
-        <Field label="Simulasi Tampilan Role" hint="Uji tampilan Kasir (tanpa HPP) atau Staf.">
+        <Field label="Simulasi Tampilan Role" hint="Uji tampilan Kasir (tanpa HPP) atau Staf sebagai Pemilik.">
           <select value={activeRole} onChange={(e) => onChangeActiveRole(e.target.value as StaffRole)} className={selectCls}>
             {(Object.keys(ROLE_LABELS) as StaffRole[]).map((r) => (
               <option key={r} value={r}>{ROLE_LABELS[r]}</option>
@@ -242,6 +399,33 @@ export const SettingsView: React.FC<{
         <div className="grid sm:grid-cols-2 gap-4">
           <Field label="Nama Usaha"><input type="text" required value={cfg.name} onChange={(e) => setCfg({ ...cfg, name: e.target.value })} className={inputCls} /></Field>
           <Field label="Bidang / Kategori Usaha"><input type="text" value={cfg.category || ''} onChange={(e) => setCfg({ ...cfg, category: e.target.value })} placeholder="F&B, Retail, Jasa, dll." className={inputCls} /></Field>
+          <Field
+            label="Kode Toko (Untuk Login Tim)"
+            hint="Dipakai kasir/admin saat masuk dengan User ID + Password tanpa email."
+          >
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                required
+                autoCapitalize="none"
+                autoCorrect="off"
+                value={cfg.businessCode || ''}
+                onChange={(e) => setCfg({ ...cfg, businessCode: e.target.value })}
+                onBlur={() => setCfg((prev) => ({ ...prev, businessCode: normalizeBusinessCode(prev.businessCode || effectiveDefaultCode) }))}
+                placeholder="kopi-senja-a1b2"
+                className={inputCls}
+              />
+              <button
+                type="button"
+                onClick={handleCopyCode}
+                title="Salin Kode Toko"
+                className={secondaryBtnCls}
+              >
+                {copiedCode ? <Check className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} /> : <Copy className="w-4 h-4" strokeWidth={1.75} />}
+                <span className="hidden sm:inline">{copiedCode ? 'Tersalin' : 'Salin'}</span>
+              </button>
+            </div>
+          </Field>
           <Field label="Telepon"><input type="text" value={cfg.phone || ''} onChange={(e) => setCfg({ ...cfg, phone: e.target.value })} className={inputCls} /></Field>
           <Field label="Zona Waktu">
             <select value={cfg.timezone || 'Asia/Jakarta'} onChange={(e) => setCfg({ ...cfg, timezone: e.target.value as Business['timezone'] })} className={selectCls}>
@@ -252,9 +436,7 @@ export const SettingsView: React.FC<{
           </Field>
           <Field label="Alamat"><input type="text" value={cfg.address || ''} onChange={(e) => setCfg({ ...cfg, address: e.target.value })} className={inputCls} /></Field>
           <Field label="NPWP (Opsional)"><input type="text" value={cfg.npwp || ''} onChange={(e) => setCfg({ ...cfg, npwp: e.target.value })} className={inputCls} /></Field>
-          <div className="sm:col-span-2">
-            <Field label="Footer Struk"><input type="text" value={cfg.receiptFooter || ''} onChange={(e) => setCfg({ ...cfg, receiptFooter: e.target.value })} className={inputCls} /></Field>
-          </div>
+          <Field label="Footer Struk"><input type="text" value={cfg.receiptFooter || ''} onChange={(e) => setCfg({ ...cfg, receiptFooter: e.target.value })} className={inputCls} /></Field>
         </div>
 
         {/* QRIS Statis */}
@@ -472,56 +654,206 @@ export const SettingsView: React.FC<{
 
       {/* Staff / Role management */}
       <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-4">
-        <h3 className="text-sm font-semibold text-[#102120]">Tim &amp; Role (Owner, Admin, Kasir, Staf, Pelanggan)</h3>
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!stName.trim()) return;
-            await onSaveStaff({
-              name: stName.trim(),
-              role: stRole,
-              maxDiscountPercent: Math.min(100, Math.max(0, Number(stMaxDisc) || 0)),
-              canViewHpp: stRole === 'owner' || stRole === 'admin',
-              active: true,
-            });
-            setStName('');
-          }}
-          className="grid sm:grid-cols-4 gap-3 items-end"
-        >
-          <Field label="Nama"><input type="text" required value={stName} onChange={(e) => setStName(e.target.value)} className={inputCls} /></Field>
-          <Field label="Role">
-            <select value={stRole} onChange={(e) => setStRole(e.target.value as StaffRole)} className={selectCls}>
-              {(Object.keys(ROLE_LABELS) as StaffRole[]).map((r) => (
-                <option key={r} value={r}>{ROLE_LABELS[r]}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Batas Diskon (%)">
-            <NumericInput
-              allowDecimal
-              maxDecimals={2}
-              min={0}
-              max={100}
-              value={stMaxDisc}
-              onValueChange={(_, raw) => setStMaxDisc(raw)}
-              calcTitle="Batas Diskon (%)"
-            />
-          </Field>
-          <button type="submit" className={primaryBtnCls}>Tambah Staf</button>
-        </form>
-        <div className="divide-y divide-[#102120]/7">
-          {staff.map((m) => (
-            <div key={m.id} className="py-3 flex items-center justify-between gap-3 text-sm">
-              <div>
-                <div className="font-medium text-[#102120]">{m.name}</div>
-                <div className="text-xs text-[#556b68]">{ROLE_LABELS[m.role]} · Maks diskon {m.maxDiscountPercent}% · {m.canViewHpp ? 'Boleh lihat HPP' : 'Tanpa HPP'}</div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-[#102120] flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+              <span>Akun Login Tim &amp; Role (Admin, Kasir, Staf)</span>
+            </h3>
+            <p className="text-xs text-[#556b68] mt-1">
+              Buat User ID &amp; Password langsung untuk tim tanpa butuh email atau nomor HP pribadi.
+            </p>
+          </div>
+          <div className="inset-surface rounded-xl px-3 py-2 flex items-center gap-2 text-xs">
+            <span className="text-[#556b68]">Kode Toko:</span>
+            <span className="font-bold text-[#102120]">{normalizeBusinessCode(cfg.businessCode || effectiveDefaultCode)}</span>
+            <button
+              type="button"
+              onClick={handleCopyCode}
+              className="text-[#0F766E] font-semibold hover:underline ml-1"
+            >
+              Salin
+            </button>
+          </div>
+        </div>
+
+        <form onSubmit={handleCreateStaff} className="inset-surface rounded-2xl p-4 space-y-4">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <Field label="Nama Lengkap">
+              <input
+                type="text"
+                required
+                value={stName}
+                onChange={(e) => setStName(e.target.value)}
+                placeholder="Misal: Budi Santoso"
+                className={inputCls}
+              />
+            </Field>
+            <Field label="User ID Login" hint={stUsername ? `Masuk sebagai @${normalizeStaffUsername(stUsername) || '...'}` : 'Huruf kecil/angka, min 3 karakter.'}>
+              <input
+                type="text"
+                required
+                autoCapitalize="none"
+                autoCorrect="off"
+                value={stUsername}
+                onChange={(e) => setStUsername(e.target.value)}
+                onBlur={() => setStUsername((v) => normalizeStaffUsername(v))}
+                placeholder="Misal: kasir1"
+                className={inputCls}
+              />
+            </Field>
+            <Field label="Password Awal (min 6 karakter)">
+              <div className="relative">
+                <input
+                  type={stShowPassword ? 'text' : 'password'}
+                  required
+                  value={stPassword}
+                  onChange={(e) => setStPassword(e.target.value)}
+                  placeholder="Minimal 6 karakter"
+                  className={`${inputCls} pr-11`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setStShowPassword((v) => !v)}
+                  aria-label={stShowPassword ? 'Sembunyikan password' : 'Lihat password'}
+                  className="absolute right-0 top-0 h-[44px] w-[44px] flex items-center justify-center text-[#556b68] hover:text-[#102120]"
+                >
+                  {stShowPassword ? (
+                    <EyeOff className="w-4 h-4" strokeWidth={1.75} />
+                  ) : (
+                    <Eye className="w-4 h-4" strokeWidth={1.75} />
+                  )}
+                </button>
               </div>
-              <button type="button" onClick={() => onDeleteStaff(m.id)} className="min-h-[36px] w-9 flex items-center justify-center text-rose-600 rounded-lg hover:bg-rose-50">
-                <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+            </Field>
+            <Field label="Role">
+              <select
+                value={stRole}
+                onChange={(e) => handleStaffRoleChange(e.target.value as 'admin' | 'cashier' | 'staff')}
+                className={selectCls}
+              >
+                {ASSIGNABLE_STAFF_ROLES.map((r) => (
+                  <option key={r} value={r}>{ROLE_LABELS[r]}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Batas Diskon (%)">
+              <NumericInput
+                allowDecimal
+                maxDecimals={2}
+                min={0}
+                max={100}
+                value={stMaxDisc}
+                onValueChange={(_, raw) => setStMaxDisc(raw)}
+                calcTitle="Batas Diskon (%)"
+              />
+            </Field>
+            <div className="flex items-end">
+              <button
+                type="submit"
+                disabled={creatingStaff || !stName.trim() || !stUsername.trim() || stPassword.length < 6}
+                className={`${primaryBtnCls} w-full`}
+              >
+                {creatingStaff ? 'Membuat Akun...' : 'Buat Akun Tim'}
               </button>
             </div>
-          ))}
+          </div>
+
+          <SwitchRow
+            label="Izinkan lihat HPP & Modal"
+            description="Disarankan aktif hanya untuk Admin/Manajer."
+            checked={stCanViewHpp}
+            onChange={setStCanViewHpp}
+          />
+        </form>
+
+        <div className="divide-y divide-[#102120]/7">
+          {staff.length === 0 ? (
+            <div className="py-4 text-xs text-[#556b68]">
+              Belum ada akun tim tambahan. Tambahkan di atas supaya kasir atau admin bisa login dari HP/komputer sendiri.
+            </div>
+          ) : (
+            staff.map((m) => {
+              const isRowBusy = busyStaffId === m.id;
+              return (
+                <div key={m.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-[#102120]">{m.name}</span>
+                      {m.username && (
+                        <span className="px-2 py-1 rounded-lg bg-[#f4f8f7] border border-[#102120]/10 text-xs font-medium text-[#102120]">
+                          @{m.username}
+                        </span>
+                      )}
+                      <span
+                        className={`px-2 py-1 rounded-lg text-xs font-semibold ${
+                          m.active
+                            ? 'bg-[#0F766E]/10 text-[#0F766E]'
+                            : 'bg-rose-50 text-rose-700'
+                        }`}
+                      >
+                        {m.active ? 'Aktif' : 'Nonaktif'}
+                      </span>
+                    </div>
+                    <div className="text-xs text-[#556b68]">
+                      {ROLE_LABELS[m.role]} · Maks diskon {m.maxDiscountPercent}% · {m.canViewHpp ? 'Boleh lihat HPP' : 'Tanpa HPP'}
+                      {m.role !== 'owner' && !m.authUid && ' · Belum punya kredensial login'}
+                    </div>
+                  </div>
+                  {m.role !== 'owner' && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isRowBusy}
+                        onClick={async () => {
+                          setBusyStaffId(m.id);
+                          try {
+                            await onUpdateStaffAccount(m, { active: !m.active });
+                          } finally {
+                            setBusyStaffId('');
+                          }
+                        }}
+                        className={secondaryBtnCls}
+                        title={m.active ? 'Nonaktifkan akses login staf' : 'Aktifkan kembali akses login staf'}
+                      >
+                        {m.active ? (
+                          <>
+                            <UserX className="w-4 h-4 text-amber-700" strokeWidth={1.75} />
+                            <span>Nonaktifkan</span>
+                          </>
+                        ) : (
+                          <>
+                            <UserCheck className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+                            <span>Aktifkan</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isRowBusy}
+                        onClick={async () => {
+                          setBusyStaffId(m.id);
+                          try {
+                            await onDeleteStaffAccount(m);
+                          } finally {
+                            setBusyStaffId('');
+                          }
+                        }}
+                        aria-label={`Hapus ${m.name}`}
+                        className="min-h-[44px] min-w-[44px] flex items-center justify-center text-rose-600 rounded-xl hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-colors"
+                      >
+                        <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
         </div>
+        <p className="text-xs text-[#617774]">
+          Catatan keamanan: password tidak pernah disimpan sebagai teks polos. Jika staf lupa password, nonaktifkan atau hapus akun lama lalu buat ulang.
+        </p>
       </div>
 
       {/* Delete Business Zone */}
