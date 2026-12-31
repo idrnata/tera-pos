@@ -236,14 +236,44 @@ export const SettingsView: React.FC<{
           if (!auth.currentUser?.emailVerified) {
             checks.push(`emailVerified=false`);
           }
-          if (typeof business.taxRate !== 'number' || business.taxRate < 0 || business.taxRate > 100) {
+          if (!business.name || typeof business.name !== 'string' || business.name.length > 120) {
+            checks.push(`name=${String(business.name).length}`);
+          }
+          if (
+            cfg.businessCode &&
+            !isValidBusinessCode(normalizeBusinessCode(cfg.businessCode))
+          ) {
+            checks.push(`code=${cfg.businessCode}`);
+          }
+          if (typeof business.taxEnabled !== 'boolean') {
+            checks.push(`taxEnabled=${typeof business.taxEnabled}`);
+          }
+          if (typeof business.taxLabel !== 'string' || business.taxLabel.length > 60) {
+            checks.push(`taxLabel=${typeof business.taxLabel}:${String(business.taxLabel).length}`);
+          }
+          if (typeof business.taxRate !== 'number' || Number.isNaN(business.taxRate) || business.taxRate < 0 || business.taxRate > 100) {
             checks.push(`taxRate=${String(business.taxRate)}`);
           }
-          if ((cfg.qrisStaticPayload || '').length > 1024) {
+          if (business.taxMode !== 'exclusive' && business.taxMode !== 'inclusive') {
+            checks.push(`taxMode=${String(business.taxMode)}`);
+          }
+          if (business.timezone && !['Asia/Jakarta', 'Asia/Makassar', 'Asia/Jayapura'].includes(business.timezone)) {
+            checks.push(`tz=${String(business.timezone)}`);
+          }
+          if (business.qrisFeeType && !['fixed', 'percentage'].includes(business.qrisFeeType)) {
+            checks.push(`qrisFeeType=${String(business.qrisFeeType)}`);
+          }
+          if ((cfg.qrisStaticPayload || '').length > 4096) {
             checks.push(`qrisLen=${(cfg.qrisStaticPayload || '').length}`);
           }
-          if (!business.createdAt) {
-            checks.push(`createdAt=empty`);
+          if ((business.bankInfo || '').length > 500) {
+            checks.push(`bankLen=${(business.bankInfo || '').length}`);
+          }
+          if (business.orderStatuses && (!Array.isArray(business.orderStatuses) || business.orderStatuses.length > 20)) {
+            checks.push(`statuses=${Array.isArray(business.orderStatuses) ? business.orderStatuses.length : typeof business.orderStatuses}`);
+          }
+          if (typeof business.nextSequence !== 'undefined' && typeof business.nextSequence !== 'number') {
+            checks.push(`nextSeq=${typeof business.nextSequence}`);
           }
           const detail = checks.length > 0 ? ` [${checks.join(', ')}]` : '';
           return `Izin ditolak (${parsed.path || 'database'})${detail}. Pastikan masuk sebagai Pemilik usaha ini.`;
@@ -336,8 +366,8 @@ export const SettingsView: React.FC<{
     }
     setCreatingStaff(true);
     try {
-      // Ensure businessCode is persisted on the business doc first if it was missing
-      if (!business.businessCode || business.businessCode !== cleanCode) {
+      // Ensure businessCode is persisted on the business doc first if it changed or was missing
+      if (!business.businessCode || normalizeBusinessCode(business.businessCode) !== cleanCode) {
         await onUpdateBusiness({ businessCode: cleanCode });
       }
       await onCreateStaffAccount({
