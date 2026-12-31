@@ -48,6 +48,7 @@ export const SimulationView: React.FC<{
   onConvertToTransaction: (q: Quotation) => Promise<void>;
   onApplyPriceToItem: (itemId: string, newPrice: number) => Promise<void>;
   onPreviewDoc: (docData: PrintableDocument) => void;
+  embedded?: boolean;
 }> = ({
   business,
   items,
@@ -59,6 +60,7 @@ export const SimulationView: React.FC<{
   onConvertToTransaction,
   onApplyPriceToItem,
   onPreviewDoc,
+  embedded = false,
 }) => {
   const [subTab, setSubTab] = useState<'quotation' | 'hpp'>('quotation');
 
@@ -202,13 +204,15 @@ export const SimulationView: React.FC<{
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="hidden md:block">
-          <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Simulasi &amp; Kalkulator</h1>
-          <p className="text-xs text-[#556b68] mt-1">
-            Hitung estimasi tagihan atau margin HPP tanpa ubah stok &amp; omzet.
-          </p>
-        </div>
+      <div className={`flex flex-wrap items-end gap-4 ${embedded ? 'justify-start' : 'justify-between'}`}>
+        {!embedded && (
+          <div className="hidden md:block">
+            <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Simulasi &amp; Kalkulator</h1>
+            <p className="text-xs text-[#556b68] mt-1">
+              Hitung estimasi tagihan atau margin HPP tanpa ubah stok &amp; omzet.
+            </p>
+          </div>
+        )}
         <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1">
           <button
             type="button"

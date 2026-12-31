@@ -404,4 +404,4 @@ export interface StaffMember {
   updatedAt?: unknown;
 }
 
-export type AppTab = 'home' | 'pos' | 'catalog' | 'simulation' | 'business' | 'admin';
+export type AppTab = 'home' | 'pos' | 'catalog' | 'reports' | 'business' | 'settings' | 'admin';

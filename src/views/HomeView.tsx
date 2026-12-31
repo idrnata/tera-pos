@@ -38,7 +38,8 @@ export const HomeView: React.FC<{
   activeShift: Shift | null;
   canViewHpp: boolean;
   onNavigate: (tab: AppTab) => void;
-}> = ({ business, items, transactions, quotations, expenses, activeShift, canViewHpp, onNavigate }) => {
+  onOpenSimulation: () => void;
+}> = ({ business, items, transactions, quotations, expenses, activeShift, canViewHpp, onNavigate, onOpenSimulation }) => {
   const stats = useMemo(() => {
     const valid = transactions.filter((t) => !t.voided);
     const totalRevenue = valid.reduce((s, t) => s + (t.summary.subtotalAfterDiscount + t.summary.serviceChargeAmount + t.summary.additionalRevenueCharges), 0);
@@ -115,7 +116,7 @@ export const HomeView: React.FC<{
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => onNavigate('simulation')} className={secondaryBtnCls}>
+          <button type="button" onClick={onOpenSimulation} className={secondaryBtnCls}>
             <Calculator className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
             <span>Simulasi Tagihan</span>
           </button>
@@ -291,7 +292,7 @@ export const HomeView: React.FC<{
 
             <button
               type="button"
-              onClick={() => onNavigate('simulation')}
+              onClick={onOpenSimulation}
               className="w-full min-h-[48px] py-3 flex items-center justify-between gap-3 text-left hover:bg-[#f4f8f7] rounded-xl px-2 -mx-2 transition-colors"
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -308,7 +309,7 @@ export const HomeView: React.FC<{
 
             <button
               type="button"
-              onClick={() => onNavigate('business')}
+              onClick={() => onNavigate('reports')}
               className="w-full min-h-[48px] py-3 flex items-center justify-between gap-3 text-left hover:bg-[#f4f8f7] rounded-xl px-2 -mx-2 transition-colors"
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -332,7 +333,7 @@ export const HomeView: React.FC<{
           <h2 className="text-sm font-semibold text-[#102120]">Transaksi Terbaru</h2>
           <button
             type="button"
-            onClick={() => onNavigate('business')}
+            onClick={() => onNavigate('reports')}
             className="text-xs font-medium text-[#0F766E] hover:underline"
           >
             Lihat Laporan
