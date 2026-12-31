@@ -158,40 +158,42 @@ export const SettingsView: React.FC<{
       .map((s) => s.trim())
       .filter(Boolean)
       .slice(0, 10);
+    const validTimezone: Business['timezone'] =
+      cfg.timezone === 'Asia/Makassar' || cfg.timezone === 'Asia/Jayapura' ? cfg.timezone : 'Asia/Jakarta';
     const patch: Partial<Omit<Business, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>> = {
       businessCode: cleanCode,
-      name: cfg.name.trim() || business.name,
-      category: (cfg.category || '').trim(),
-      address: (cfg.address || '').trim(),
-      phone: (cfg.phone || '').trim(),
-      npwp: (cfg.npwp || '').trim(),
-      receiptFooter: (cfg.receiptFooter || '').trim(),
-      timezone: cfg.timezone || 'Asia/Jakarta',
-      taxEnabled: cfg.taxEnabled,
-      taxLabel: cfg.taxLabel.trim() || 'PPN',
+      name: (cfg.name.trim() || business.name || 'Usaha').slice(0, 120),
+      category: (cfg.category || '').trim().slice(0, 120),
+      address: (cfg.address || '').trim().slice(0, 500),
+      phone: (cfg.phone || '').trim().slice(0, 60),
+      npwp: (cfg.npwp || '').trim().slice(0, 60),
+      receiptFooter: (cfg.receiptFooter || '').trim().slice(0, 500),
+      timezone: validTimezone,
+      taxEnabled: !!cfg.taxEnabled,
+      taxLabel: (cfg.taxLabel.trim() || 'PPN').slice(0, 60),
       taxRate: Math.min(100, Math.max(0, Number(cfg.taxRate) || 0)),
-      taxMode: cfg.taxMode,
-      serviceEnabled: cfg.serviceEnabled,
-      serviceLabel: (cfg.serviceLabel || '').trim() || 'Biaya Layanan',
+      taxMode: cfg.taxMode === 'inclusive' ? 'inclusive' : 'exclusive',
+      serviceEnabled: !!cfg.serviceEnabled,
+      serviceLabel: ((cfg.serviceLabel || '').trim() || 'Biaya Layanan').slice(0, 60),
       serviceRate: Math.min(100, Math.max(0, Number(cfg.serviceRate) || 0)),
-      serviceTaxable: cfg.serviceTaxable,
-      pphEnabled: cfg.pphEnabled,
-      pphLabel: (cfg.pphLabel || '').trim() || 'PPh 23',
+      serviceTaxable: !!cfg.serviceTaxable,
+      pphEnabled: !!cfg.pphEnabled,
+      pphLabel: ((cfg.pphLabel || '').trim() || 'PPh 23').slice(0, 60),
       pphRate: Math.min(100, Math.max(0, Number(cfg.pphRate) || 0)),
-      roundingEnabled: cfg.roundingEnabled,
+      roundingEnabled: !!cfg.roundingEnabled,
       roundingStep: Number(cfg.roundingStep) || 100,
-      allowStackDiscount: cfg.allowStackDiscount,
-      enableOrderStatus: cfg.enableOrderStatus,
-      enableInvoices: cfg.enableInvoices,
-      enableShifts: cfg.enableShifts,
+      allowStackDiscount: cfg.allowStackDiscount !== false,
+      enableOrderStatus: cfg.enableOrderStatus !== false,
+      enableInvoices: cfg.enableInvoices !== false,
+      enableShifts: cfg.enableShifts !== false,
       enablePassThrough: !!cfg.enablePassThrough,
       orderStatuses: orderStatuses.length > 0 ? orderStatuses : ['Masuk', 'Proses', 'Selesai'],
-      prefixSale: (cfg.prefixSale || '').trim() || 'SL',
-      prefixOrder: (cfg.prefixOrder || '').trim() || 'ORD',
-      prefixInvoice: (cfg.prefixInvoice || '').trim() || 'INV',
-      prefixQuotation: (cfg.prefixQuotation || '').trim() || 'QUO',
+      prefixSale: ((cfg.prefixSale || '').trim() || 'SL').slice(0, 24),
+      prefixOrder: ((cfg.prefixOrder || '').trim() || 'ORD').slice(0, 24),
+      prefixInvoice: ((cfg.prefixInvoice || '').trim() || 'INV').slice(0, 24),
+      prefixQuotation: ((cfg.prefixQuotation || '').trim() || 'QUO').slice(0, 24),
       qrisFeeEnabled: !!cfg.qrisFeeEnabled,
-      qrisFeeType: cfg.qrisFeeType || 'fixed',
+      qrisFeeType: cfg.qrisFeeType === 'percentage' ? 'percentage' : 'fixed',
       qrisFeeValue: Math.max(0, Number(cfg.qrisFeeValue) || 0),
     };
     const rawQris = (cfg.qrisStaticPayload || '').trim();
@@ -201,9 +203,9 @@ export const SettingsView: React.FC<{
         onToast(check.errors[0] || 'Format QRIS statis tidak valid.', 'error');
         return;
       }
-      patch.qrisStaticPayload = rawQris;
-      patch.qrisMerchantName = check.parsed?.merchantName || cfg.name;
-      patch.qrisMerchantCity = check.parsed?.merchantCity || '';
+      patch.qrisStaticPayload = rawQris.slice(0, 4096);
+      patch.qrisMerchantName = (check.parsed?.merchantName || cfg.name).slice(0, 120);
+      patch.qrisMerchantCity = (check.parsed?.merchantCity || '').slice(0, 80);
     } else {
       patch.qrisStaticPayload = '';
       patch.qrisMerchantName = '';
