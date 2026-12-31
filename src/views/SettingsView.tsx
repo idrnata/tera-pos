@@ -215,11 +215,26 @@ export const SettingsView: React.FC<{
         setNewPin('');
       }
       await onUpdateBusiness(patch);
-    } catch {
-      onToast('Gagal menyimpan pengaturan usaha. Periksa koneksi lalu coba lagi.', 'error');
+    } catch (err) {
+      onToast(formatSettingsError(err, 'Gagal menyimpan pengaturan usaha.'), 'error');
     } finally {
       setSavingSettings(false);
     }
+  };
+
+  const formatSettingsError = (err: unknown, fallback: string): string => {
+    const raw = err instanceof Error ? err.message : fallback;
+    if (raw.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(raw) as { error?: string; path?: string };
+        if (parsed.error) {
+          return `Izin ditolak (${parsed.path || 'database'}). Pastikan masuk sebagai Pemilik usaha ini.`;
+        }
+      } catch {
+        // keep raw message
+      }
+    }
+    return raw || fallback;
   };
 
   const handleConfirmDeleteBusiness = async () => {
@@ -320,18 +335,7 @@ export const SettingsView: React.FC<{
       setStUsername('');
       setStPassword('');
     } catch (err) {
-      let msg = err instanceof Error ? err.message : 'Gagal membuat akun tim.';
-      if (msg.startsWith('{')) {
-        try {
-          const parsed = JSON.parse(msg) as { error?: string; path?: string };
-          if (parsed.error) {
-            msg = `Izin ditolak (${parsed.path || 'database'}). Muat ulang halaman atau cek Kode Toko / User ID.`;
-          }
-        } catch {
-          // keep original message
-        }
-      }
-      onToast(msg, 'error');
+      onToast(formatSettingsError(err, 'Gagal membuat akun tim.'), 'error');
     } finally {
       setCreatingStaff(false);
     }

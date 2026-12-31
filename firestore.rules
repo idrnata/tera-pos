@@ -34,23 +34,23 @@ service cloud.firestore {
     }
 
     function isOptString(data, field, maxLen) {
-      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
     }
 
     function isOptNumber(data, field) {
-      return !(field in data) || (data[field] is number);
+      return !(field in data) || data[field] == null || (data[field] is number);
     }
 
     function isOptBool(data, field) {
-      return !(field in data) || (data[field] is bool);
+      return !(field in data) || data[field] == null || (data[field] is bool);
     }
 
     function isOptBoundedList(data, field, maxLen) {
-      return !(field in data) || (data[field] is list && data[field].size() <= maxLen);
+      return !(field in data) || data[field] == null || (data[field] is list && data[field].size() <= maxLen);
     }
 
     function isOptMap(data, field) {
-      return !(field in data) || (data[field] is map);
+      return !(field in data) || data[field] == null || (data[field] is map);
     }
 
     function businessOwnerId(businessId) {
@@ -107,21 +107,8 @@ service cloud.firestore {
 
     function isValidBusiness(data) {
       return data.keys().hasAll(['ownerId', 'name', 'taxEnabled', 'taxLabel', 'taxRate', 'taxMode', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly([
-          'ownerId', 'businessCode', 'name', 'category', 'address', 'phone', 'npwp', 'bankInfo', 'receiptFooter',
-          'timezone', 'taxEnabled', 'taxLabel', 'taxRate', 'taxMode',
-          'serviceEnabled', 'serviceLabel', 'serviceRate', 'serviceTaxable',
-          'pphEnabled', 'pphLabel', 'pphRate',
-          'roundingEnabled', 'roundingStep', 'allowStackDiscount',
-          'enableOrderStatus', 'enableInvoices', 'enableShifts', 'enablePassThrough', 'orderStatuses',
-          'prefixSale', 'prefixOrder', 'prefixInvoice', 'prefixQuotation', 'nextSequence',
-          'managerPinHash',
-          'qrisStaticPayload', 'qrisMerchantName', 'qrisMerchantCity',
-          'qrisFeeEnabled', 'qrisFeeType', 'qrisFeeValue',
-          'createdAt', 'updatedAt'
-        ]) &&
         data.ownerId is string && isValidId(data.ownerId) &&
-        (!( 'businessCode' in data ) || (data.businessCode is string && data.businessCode.size() >= 3 && data.businessCode.size() <= 32 && data.businessCode.matches('^[a-z0-9][a-z0-9\\-]{1,30}[a-z0-9]$'))) &&
+        (!( 'businessCode' in data ) || data.businessCode == null || (data.businessCode is string && data.businessCode.size() >= 3 && data.businessCode.size() <= 32 && data.businessCode.matches('^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$'))) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         isOptString(data, 'category', 80) &&
         isOptString(data, 'address', 300) &&
@@ -129,7 +116,7 @@ service cloud.firestore {
         isOptString(data, 'npwp', 40) &&
         isOptString(data, 'bankInfo', 200) &&
         isOptString(data, 'receiptFooter', 240) &&
-        (!( 'timezone' in data ) || (data.timezone in ['Asia/Jakarta', 'Asia/Makassar', 'Asia/Jayapura'])) &&
+        (!( 'timezone' in data ) || data.timezone == null || (data.timezone in ['Asia/Jakarta', 'Asia/Makassar', 'Asia/Jayapura'])) &&
         data.taxEnabled is bool &&
         data.taxLabel is string && data.taxLabel.size() <= 30 &&
         data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 100 &&
@@ -159,7 +146,7 @@ service cloud.firestore {
         isOptString(data, 'qrisMerchantName', 120) &&
         isOptString(data, 'qrisMerchantCity', 80) &&
         isOptBool(data, 'qrisFeeEnabled') &&
-        (!( 'qrisFeeType' in data ) || (data.qrisFeeType in ['fixed', 'percentage'])) &&
+        (!( 'qrisFeeType' in data ) || data.qrisFeeType == null || (data.qrisFeeType in ['fixed', 'percentage'])) &&
         isOptNumber(data, 'qrisFeeValue') &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -409,7 +396,7 @@ service cloud.firestore {
         data.businessId is string && isValidId(data.businessId) &&
         data.ownerId is string && isValidId(data.ownerId) &&
         data.staffId is string && isValidId(data.staffId) &&
-        data.businessCode is string && data.businessCode.size() >= 3 && data.businessCode.size() <= 32 && data.businessCode.matches('^[a-z0-9][a-z0-9\\-]{1,30}[a-z0-9]$') &&
+        data.businessCode is string && data.businessCode.size() >= 3 && data.businessCode.size() <= 32 && data.businessCode.matches('^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$') &&
         data.username is string && data.username.size() >= 3 && data.username.size() <= 32 && data.username.matches('^[a-z0-9._-]+$') &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         data.role in ['owner', 'admin', 'cashier', 'staff', 'customer'] &&
@@ -471,6 +458,19 @@ service cloud.firestore {
       allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isPlatformAdmin());
       allow create: if isVerified() && isValidId(businessId) &&
         isValidBusiness(incoming()) &&
+        incoming().keys().hasOnly([
+          'ownerId', 'businessCode', 'name', 'category', 'address', 'phone', 'npwp', 'bankInfo', 'receiptFooter',
+          'timezone', 'taxEnabled', 'taxLabel', 'taxRate', 'taxMode',
+          'serviceEnabled', 'serviceLabel', 'serviceRate', 'serviceTaxable',
+          'pphEnabled', 'pphLabel', 'pphRate',
+          'roundingEnabled', 'roundingStep', 'allowStackDiscount',
+          'enableOrderStatus', 'enableInvoices', 'enableShifts', 'enablePassThrough', 'orderStatuses',
+          'prefixSale', 'prefixOrder', 'prefixInvoice', 'prefixQuotation', 'nextSequence',
+          'managerPinHash',
+          'qrisStaticPayload', 'qrisMerchantName', 'qrisMerchantCity',
+          'qrisFeeEnabled', 'qrisFeeType', 'qrisFeeValue',
+          'createdAt', 'updatedAt'
+        ]) &&
         incoming().ownerId == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
