@@ -148,7 +148,6 @@ service cloud.firestore {
         isOptBool(data, 'qrisFeeEnabled') &&
         (!( 'qrisFeeType' in data ) || data.qrisFeeType == null || (data.qrisFeeType in ['', 'fixed', 'percentage'])) &&
         isOptNumber(data, 'qrisFeeValue') &&
-        (!( 'createdAt' in data ) || data.createdAt == null || data.createdAt is timestamp || data.createdAt is string) &&
         data.updatedAt is timestamp;
     }
 

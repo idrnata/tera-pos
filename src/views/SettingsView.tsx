@@ -229,56 +229,76 @@ export const SettingsView: React.FC<{
     const raw = err instanceof Error ? err.message : fallback;
     if (raw.startsWith('{')) {
       try {
-        const parsed = JSON.parse(raw) as { error?: string; path?: string };
+        const parsed = JSON.parse(raw) as {
+          error?: string;
+          path?: string;
+          authInfo?: { userId?: string | null; emailVerified?: boolean | null };
+        };
         if (parsed.error) {
           const checks: string[] = [];
-          if (auth.currentUser?.uid !== business.ownerId) {
-            checks.push(`uid!=ownerId`);
+          const uid = auth.currentUser?.uid || parsed.authInfo?.userId || '';
+          const verified = Boolean(auth.currentUser?.emailVerified ?? parsed.authInfo?.emailVerified);
+          if (!uid || uid !== business.ownerId) {
+            checks.push(`uid!=owner(${uid.slice(0, 6)}/${String(business.ownerId).slice(0, 6)})`);
           }
-          if (!auth.currentUser?.emailVerified) {
+          if (!verified) {
             checks.push(`emailVerified=false`);
           }
-          if (!business.name || typeof business.name !== 'string' || business.name.length > 120) {
-            checks.push(`name=${String(business.name).length}`);
+          if (!cfg.name?.trim() || cfg.name.trim().length > 120) {
+            checks.push(`name=${String(cfg.name).length}`);
           }
-          if (
-            cfg.businessCode &&
-            !isValidBusinessCode(normalizeBusinessCode(cfg.businessCode))
-          ) {
-            checks.push(`code=${cfg.businessCode}`);
+          const normCode = normalizeBusinessCode(cfg.businessCode || effectiveDefaultCode);
+          if (!isValidBusinessCode(normCode)) {
+            checks.push(`code=${normCode}`);
           }
-          if (typeof business.taxEnabled !== 'boolean') {
-            checks.push(`taxEnabled=${typeof business.taxEnabled}`);
+          if (typeof cfg.taxEnabled !== 'boolean') {
+            checks.push(`taxEnabled=${typeof cfg.taxEnabled}`);
           }
-          if (typeof business.taxLabel !== 'string' || business.taxLabel.length > 60) {
-            checks.push(`taxLabel=${typeof business.taxLabel}:${String(business.taxLabel).length}`);
+          if (typeof cfg.taxLabel !== 'string' || cfg.taxLabel.length > 60) {
+            checks.push(`taxLabel=${typeof cfg.taxLabel}:${String(cfg.taxLabel).length}`);
           }
-          if (typeof business.taxRate !== 'number' || Number.isNaN(business.taxRate) || business.taxRate < 0 || business.taxRate > 100) {
-            checks.push(`taxRate=${String(business.taxRate)}`);
+          if (typeof cfg.taxRate !== 'number' || Number.isNaN(cfg.taxRate) || cfg.taxRate < 0 || cfg.taxRate > 100) {
+            checks.push(`taxRate=${String(cfg.taxRate)}`);
           }
-          if (business.taxMode !== 'exclusive' && business.taxMode !== 'inclusive') {
-            checks.push(`taxMode=${String(business.taxMode)}`);
+          if (cfg.taxMode !== 'exclusive' && cfg.taxMode !== 'inclusive') {
+            checks.push(`taxMode=${String(cfg.taxMode)}`);
           }
-          if (business.timezone && !['Asia/Jakarta', 'Asia/Makassar', 'Asia/Jayapura'].includes(business.timezone)) {
-            checks.push(`tz=${String(business.timezone)}`);
+          if (cfg.timezone && !['Asia/Jakarta', 'Asia/Makassar', 'Asia/Jayapura'].includes(cfg.timezone)) {
+            checks.push(`tz=${String(cfg.timezone)}`);
           }
-          if (business.qrisFeeType && !['fixed', 'percentage'].includes(business.qrisFeeType)) {
-            checks.push(`qrisFeeType=${String(business.qrisFeeType)}`);
+          if (cfg.qrisFeeType && !['fixed', 'percentage'].includes(cfg.qrisFeeType)) {
+            checks.push(`qrisFeeType=${String(cfg.qrisFeeType)}`);
           }
           if ((cfg.qrisStaticPayload || '').length > 4096) {
             checks.push(`qrisLen=${(cfg.qrisStaticPayload || '').length}`);
           }
-          if ((business.bankInfo || '').length > 500) {
-            checks.push(`bankLen=${(business.bankInfo || '').length}`);
+          if (typeof business.bankInfo === 'string' && business.bankInfo.length > 500) {
+            checks.push(`bankLen=${business.bankInfo.length}`);
+          } else if (business.bankInfo !== undefined && business.bankInfo !== null && typeof business.bankInfo !== 'string') {
+            checks.push(`bankType=${typeof business.bankInfo}`);
+          }
+          if (business.managerPinHash !== undefined && business.managerPinHash !== null && (typeof business.managerPinHash !== 'string' || business.managerPinHash.length > 128)) {
+            checks.push(`pin=${typeof business.managerPinHash}`);
           }
           if (business.orderStatuses && (!Array.isArray(business.orderStatuses) || business.orderStatuses.length > 20)) {
             checks.push(`statuses=${Array.isArray(business.orderStatuses) ? business.orderStatuses.length : typeof business.orderStatuses}`);
           }
-          if (typeof business.nextSequence !== 'undefined' && typeof business.nextSequence !== 'number') {
+          if (business.nextSequence !== undefined && business.nextSequence !== null && typeof business.nextSequence !== 'number') {
             checks.push(`nextSeq=${typeof business.nextSequence}`);
           }
-          const detail = checks.length > 0 ? ` [${checks.join(', ')}]` : '';
-          return `Izin ditolak (${parsed.path || 'database'})${detail}. Pastikan masuk sebagai Pemilik usaha ini.`;
+          const createdType =
+            business.createdAt === undefined
+              ? 'undef'
+              : business.createdAt === null
+                ? 'null'
+                : typeof business.createdAt === 'object' && 'toDate' in (business.createdAt as object)
+                  ? 'ts'
+                  : typeof business.createdAt;
+          if (!['undef', 'null', 'ts', 'string'].includes(createdType)) {
+            checks.push(`created=${createdType}`);
+          }
+          const diag = checks.length > 0 ? checks.join(', ') : `ok|${parsed.error.slice(0, 48)}`;
+          return `Izin ditolak (${parsed.path || 'database'}) [${diag}]. Pastikan masuk sebagai Pemilik usaha ini.`;
         }
       } catch {
         // keep raw message

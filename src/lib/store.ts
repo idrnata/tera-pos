@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  FieldValue,
   getDoc,
   getDocs,
   limit,
@@ -55,6 +56,7 @@ function clean<T extends Record<string, unknown>>(obj: T): Record<string, unknow
         v !== null &&
         typeof v === 'object' &&
         !(v instanceof Date) &&
+        !(v instanceof FieldValue) &&
         !('toDate' in v) &&
         !('_methodName' in v)
       ) {
@@ -220,15 +222,12 @@ export async function deleteBusiness(uid: string, businessId: string): Promise<v
     }
 
     const membershipSnap = await getDocs(
-      query(
-        collection(db, 'staffMemberships'),
-        where('ownerId', '==', uid),
-        where('businessId', '==', businessId),
-        limit(500)
-      )
+      query(collection(db, 'staffMemberships'), where('ownerId', '==', uid), limit(500))
     );
     for (const d of membershipSnap.docs) {
-      refsToDelete.push(d.ref);
+      if (d.data().businessId === businessId) {
+        refsToDelete.push(d.ref);
+      }
     }
 
     for (let i = 0; i < refsToDelete.length; i += 400) {

@@ -96,7 +96,7 @@ export function mapStaffAuthError(err: unknown, mode: 'create' | 'login'): strin
 async function getSecondaryApp(): Promise<FirebaseApp> {
   const existing = getApps().find((a) => a.name === PROVISIONER_APP_NAME);
   if (existing) return existing;
-  const envAuthDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined;
+  const envAuthDomain = import.meta.env?.VITE_FIREBASE_AUTH_DOMAIN as string | undefined;
   return initializeApp(
     {
       ...firebaseConfig,

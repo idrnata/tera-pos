@@ -7,7 +7,7 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const envAuthDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined;
+const envAuthDomain = import.meta.env?.VITE_FIREBASE_AUTH_DOMAIN as string | undefined;
 const app = initializeApp({
   ...firebaseConfig,
   authDomain: envAuthDomain?.trim() || firebaseConfig.authDomain,
