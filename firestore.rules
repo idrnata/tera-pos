@@ -536,6 +536,8 @@ service cloud.firestore {
             (incoming().voided == true &&
               incoming().diff(existing()).affectedKeys().hasOnly(['voided', 'voidReason', 'voidedBy', 'voidedAt', 'orderStatus', 'updatedAt']))
           );
+        allow delete: if isVerified() && isValidId(businessId) && isValidId(transactionId) &&
+          existing().ownerId == request.auth.uid && ownsBusiness(businessId);
       }
 
       match /inventoryMovements/{movementId} {

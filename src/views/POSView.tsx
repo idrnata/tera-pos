@@ -110,6 +110,7 @@ export const POSView: React.FC<{
   onUpdateOrderStatus: (txId: string, orderStatus: string) => Promise<void>;
   onAddPayment: (tx: Transaction, payment: PaymentEntry, customer?: Customer | null) => Promise<void>;
   onVoidTransaction: (tx: Transaction, reason: string, customer?: Customer | null) => Promise<void>;
+  onDeleteTransaction?: (tx: Transaction, customer?: Customer | null) => Promise<void>;
   onOpenShift: (openingCash: number) => Promise<void>;
   onAddCashLog: (shift: Shift, type: 'in' | 'out', amount: number, reason: string) => Promise<void>;
   onCloseShift: (shift: Shift, actualCash: number, notes?: string) => Promise<void>;
@@ -128,6 +129,7 @@ export const POSView: React.FC<{
   onUpdateOrderStatus,
   onAddPayment,
   onVoidTransaction,
+  onDeleteTransaction,
   onOpenShift,
   onAddCashLog,
   onCloseShift,
@@ -193,6 +195,7 @@ export const POSView: React.FC<{
   const [voidTx, setVoidTx] = useState<Transaction | null>(null);
   const [voidReason, setVoidReason] = useState('');
   const [voidPin, setVoidPin] = useState('');
+  const [deleteTx, setDeleteTx] = useState<Transaction | null>(null);
   const [shiftModalOpen, setShiftModalOpen] = useState(false);
   const [openingCash, setOpeningCash] = useState('200000');
   const [actualCash, setActualCash] = useState('');
@@ -548,6 +551,18 @@ export const POSView: React.FC<{
       setVoidTx(null);
       setVoidReason('');
       setVoidPin('');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTx || !onDeleteTransaction) return;
+    setBusy(true);
+    try {
+      const cust = customers.find((c) => c.id === deleteTx.customerId) || null;
+      await onDeleteTransaction(deleteTx, cust);
+      setDeleteTx(null);
     } finally {
       setBusy(false);
     }
@@ -1100,6 +1115,16 @@ export const POSView: React.FC<{
                           Void
                         </button>
                       )}
+                      {activeRole === 'owner' && onDeleteTransaction && (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTx(tx)}
+                          className="min-h-[44px] px-3 rounded-xl text-rose-700 text-xs font-medium inline-flex items-center gap-2 hover:bg-rose-50"
+                        >
+                          <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                          Hapus Permanen
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1530,6 +1555,41 @@ export const POSView: React.FC<{
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Permanent Delete Transaction Modal (Owner only) */}
+      <Modal
+        open={!!deleteTx}
+        onClose={() => !busy && setDeleteTx(null)}
+        title={`Hapus Permanen — ${deleteTx?.docNumber || ''}`}
+        subtitle="Tindakan ini tidak dapat dibatalkan."
+        maxWidth="max-w-sm"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-[#3c524f] leading-relaxed">
+            {deleteTx?.voided
+              ? 'Transaksi yang sudah di-void ini akan dihapus permanen dari riwayat dan laporan.'
+              : 'Transaksi akan dihapus permanen. Stok barang, sisa piutang pelanggan, dan kas shift aktif terkait akan dikembalikan otomatis.'}
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setDeleteTx(null)}
+              className={secondaryBtnCls}
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleConfirmDelete}
+              className={dangerBtnCls}
+            >
+              {busy ? 'Menghapus...' : 'Hapus Permanen'}
+            </button>
+          </div>
+        </div>
       </Modal>
 
       {/* Shift & Kas Kasir Modal */}

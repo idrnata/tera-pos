@@ -1009,6 +1009,104 @@ export async function voidTransactionAtomic(params: {
   }
 }
 
+export async function deleteTransactionAtomic(params: {
+  businessId: string;
+  tx: Transaction;
+  catalogItems: CatalogItem[];
+  customer?: Customer | null;
+  activeShift?: Shift | null;
+}): Promise<void> {
+  const { businessId, tx, catalogItems, customer, activeShift } = params;
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'businesses', businessId, 'transactions', tx.id));
+
+  // Reverse stock, receivable, and open shift totals only if not already voided
+  if (!tx.voided) {
+    const restoreAgg = new Map<
+      string,
+      { item: CatalogItem; totalQty: number; variantQty: Map<string, number> }
+    >();
+    for (const line of tx.lines) {
+      if (!line.itemId || line.isPassThrough) continue;
+      const item = catalogItems.find((i) => i.id === line.itemId);
+      if (!item || item.mode !== 'direct') continue;
+      const entry =
+        restoreAgg.get(item.id) || {
+          item,
+          totalQty: 0,
+          variantQty: new Map<string, number>(),
+        };
+      const matchedVar =
+        line.variantId && Array.isArray(item.variants)
+          ? item.variants.find((v) => v.id === line.variantId)
+          : undefined;
+      if (matchedVar && typeof matchedVar.stock === 'number') {
+        entry.variantQty.set(
+          matchedVar.id,
+          roundQty((entry.variantQty.get(matchedVar.id) ?? 0) + line.effectiveQty)
+        );
+      } else {
+        entry.totalQty = roundQty(entry.totalQty + line.effectiveQty);
+      }
+      restoreAgg.set(item.id, entry);
+    }
+
+    restoreAgg.forEach(({ item, totalQty, variantQty }) => {
+      if (variantQty.size > 0 && Array.isArray(item.variants)) {
+        const nextVariants = item.variants.map((v) => {
+          const ret = variantQty.get(v.id) ?? 0;
+          if (ret <= 0) return v;
+          return { ...v, stock: roundQty((v.stock ?? 0) + ret) };
+        });
+        const sumStock = roundQty(
+          nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0)
+        );
+        const nextItemStock = totalQty > 0 ? roundQty(sumStock + totalQty) : sumStock;
+        batch.update(
+          doc(db, 'businesses', businessId, 'items', item.id),
+          clean({ variants: nextVariants, stock: nextItemStock, updatedAt: serverTimestamp() })
+        );
+      } else if (totalQty > 0) {
+        const restored = roundQty((item.stock ?? 0) + totalQty);
+        batch.update(doc(db, 'businesses', businessId, 'items', item.id), {
+          stock: restored,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+
+    if (customer && tx.balanceDue > 0) {
+      batch.update(doc(db, 'businesses', businessId, 'customers', customer.id), {
+        receivableBalance: Math.max(0, Math.round((customer.receivableBalance || 0) - tx.balanceDue)),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (activeShift && activeShift.status === 'open' && tx.shiftId === activeShift.id) {
+      const cashPaid = (tx.payments || [])
+        .filter((p) => p.method.toLowerCase().includes('tunai') || p.method.toLowerCase().includes('cash'))
+        .reduce((s, p) => s + p.amount, 0);
+      const nextCashSales = Math.max(0, Math.round((activeShift.cashSales ?? 0) - cashPaid));
+      const nextRounding = Math.round((activeShift.roundingDiff ?? 0) - (tx.summary.roundingDiff ?? 0));
+      const expected = Math.round(
+        activeShift.openingCash + nextCashSales + (activeShift.cashIn ?? 0) - (activeShift.cashOut ?? 0)
+      );
+      batch.update(doc(db, 'businesses', businessId, 'shifts', activeShift.id), {
+        cashSales: nextCashSales,
+        roundingDiff: nextRounding,
+        expectedCash: expected,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `businesses/${businessId}/transactions/${tx.id}`);
+  }
+}
+
 // ---- Expenses (OpEx) ----
 export async function saveExpense(
   uid: string,

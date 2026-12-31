@@ -40,6 +40,7 @@ import {
   deleteQuotation,
   deleteStaffMember,
   deleteSupplier,
+  deleteTransactionAtomic,
   ensureUserProfile,
   fetchBusinessBundle,
   fetchBusinesses,
@@ -655,50 +656,52 @@ function MainApp() {
 
       {/* Main content area */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Compact Top Bar for Mobile / Tablet Portrait */}
-        <header className="lg:hidden sticky top-0 z-30 px-4 sm:px-6 pt-safe no-print">
-          <div className="glass-bar rounded-2xl mt-2 pl-3 pr-1 py-1 min-h-[52px] compact-landscape-py flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0 flex-1">
-              <img src="/icon.svg" alt={APP_BRAND} className="w-8 h-8 rounded-lg shrink-0" />
-              {businesses.length > 1 ? (
-                <div className="relative inline-flex items-center gap-1 min-w-0 max-w-full group">
+        {/* Compact Glossy Liquid Glass Header for Mobile / Tablet Portrait */}
+        <header className="lg:hidden sticky top-0 z-30 px-4 sm:px-6 pt-safe pointer-events-none no-print">
+          <div className="pt-2 compact-landscape-py flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1 flex items-center">
+              <div className="liquid-glass-pill rounded-full h-[44px] p-1 pr-3 inline-flex items-center gap-2 min-w-0 max-w-full pointer-events-auto">
+                <img src="/icon.svg" alt={APP_BRAND} className="w-[36px] h-[36px] rounded-full shrink-0" />
+                {businesses.length > 1 ? (
+                  <div className="relative inline-flex items-center gap-1 min-w-0 max-w-full group">
+                    <span className="text-sm font-bold tracking-tight text-[#102120] truncate">
+                      {activeBusiness?.name || APP_BRAND}
+                    </span>
+                    <ChevronDown
+                      className="w-4 h-4 text-[#556b68] group-hover:text-[#0F766E] shrink-0 transition-colors"
+                      strokeWidth={2}
+                    />
+                    <select
+                      value={activeBusinessId}
+                      onChange={(e) => handleSwitchBusiness(e.target.value)}
+                      aria-label="Pilih usaha aktif"
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer border-0 bg-transparent"
+                    >
+                      {businesses.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
                   <span className="text-sm font-bold tracking-tight text-[#102120] truncate">
                     {activeBusiness?.name || APP_BRAND}
                   </span>
-                  <ChevronDown
-                    className="w-4 h-4 text-[#556b68] group-hover:text-[#0F766E] shrink-0 transition-colors"
-                    strokeWidth={2}
-                  />
-                  <select
-                    value={activeBusinessId}
-                    onChange={(e) => handleSwitchBusiness(e.target.value)}
-                    aria-label="Pilih usaha aktif"
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer border-0 bg-transparent"
-                  >
-                    {businesses.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ) : (
-                <span className="text-sm font-bold tracking-tight text-[#102120] truncate">
-                  {activeBusiness?.name || APP_BRAND}
-                </span>
-              )}
+                )}
+              </div>
             </div>
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-2 shrink-0 pointer-events-auto">
               {isAdmin && (
                 <button
                   type="button"
                   onClick={() => setTab('admin')}
                   aria-label="Halaman Admin"
                   title="Halaman Admin"
-                  className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center transition-colors ${
+                  className={`min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center transition-colors ${
                     tab === 'admin'
-                      ? 'bg-[#0F766E] text-white shadow-xs'
-                      : 'text-[#556b68] hover:bg-[#102120]/6 hover:text-[#102120]'
+                      ? 'bg-[#0F766E] text-white shadow-md'
+                      : 'liquid-glass-btn text-[#102120] hover:text-[#0F766E]'
                   }`}
                 >
                   <ShieldCheck className="w-5 h-5" strokeWidth={1.75} />
@@ -709,10 +712,10 @@ function MainApp() {
                 onClick={() => setTab('settings')}
                 aria-label="Pengaturan"
                 title="Pengaturan"
-                className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center transition-colors ${
+                className={`min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center transition-colors ${
                   tab === 'settings'
-                    ? 'bg-[#0F766E] text-white shadow-xs'
-                    : 'text-[#556b68] hover:bg-[#102120]/6 hover:text-[#102120]'
+                    ? 'bg-[#0F766E] text-white shadow-md'
+                    : 'liquid-glass-btn text-[#102120] hover:text-[#0F766E]'
                 }`}
               >
                 <Settings className="w-5 h-5" strokeWidth={1.75} />
@@ -1069,6 +1072,64 @@ function MainApp() {
                 await reloadBundle(effectiveUid, activeBusiness.id);
                 showToast('Transaksi di-void & stok dikembalikan.', 'info');
               }}
+              onDeleteTransaction={async (tx, customer) => {
+                if (isTesterMode) {
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    transactions: prev.transactions.filter((t) => t.id !== tx.id),
+                    items: tx.voided
+                      ? prev.items
+                      : prev.items.map((it) => {
+                          if (it.mode !== 'direct') return it;
+                          const rel = tx.lines.filter((l) => l.itemId === it.id && !l.isPassThrough);
+                          if (rel.length === 0) return it;
+                          if (Array.isArray(it.variants) && it.variants.some((v) => typeof v.stock === 'number')) {
+                            const nextVariants = it.variants.map((v) => {
+                              if (typeof v.stock !== 'number') return v;
+                              const retV = rel.filter((l) => l.variantId === v.id).reduce((s, l) => s + l.effectiveQty, 0);
+                              return retV > 0 ? { ...v, stock: roundQty(v.stock + retV) } : v;
+                            });
+                            const sumStock = roundQty(nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0));
+                            return { ...it, variants: nextVariants, stock: sumStock };
+                          }
+                          const ret = rel.reduce((s, l) => s + l.effectiveQty, 0);
+                          return ret > 0 ? { ...it, stock: roundQty((it.stock ?? 0) + ret) } : it;
+                        }),
+                    customers:
+                      !tx.voided && customer && tx.balanceDue > 0
+                        ? prev.customers.map((c) =>
+                            c.id === customer.id ? { ...c, receivableBalance: Math.max(0, c.receivableBalance - tx.balanceDue) } : c
+                          )
+                        : prev.customers,
+                    shifts:
+                      !tx.voided && activeShift && activeShift.status === 'open' && tx.shiftId === activeShift.id
+                        ? prev.shifts.map((s) => {
+                            if (s.id !== activeShift.id) return s;
+                            const cashPaid = (tx.payments || [])
+                              .filter((p) => p.method.toLowerCase().includes('tunai') || p.method.toLowerCase().includes('cash'))
+                              .reduce((sum, p) => sum + p.amount, 0);
+                            const nextCashSales = Math.max(0, Math.round((s.cashSales ?? 0) - cashPaid));
+                            const nextRounding = Math.round((s.roundingDiff ?? 0) - (tx.summary.roundingDiff ?? 0));
+                            const expectedCash = Math.round(
+                              s.openingCash + nextCashSales + (s.cashIn ?? 0) - (s.cashOut ?? 0)
+                            );
+                            return { ...s, cashSales: nextCashSales, roundingDiff: nextRounding, expectedCash };
+                          })
+                        : prev.shifts,
+                  }));
+                  showToast('Transaksi dihapus permanen.', 'info');
+                  return;
+                }
+                await deleteTransactionAtomic({
+                  businessId: activeBusiness.id,
+                  tx,
+                  catalogItems: items,
+                  customer,
+                  activeShift,
+                });
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast('Transaksi dihapus permanen.', 'info');
+              }}
               onOpenShift={async (openingCash) => {
                 if (isTesterMode) {
                   const now = new Date().toISOString();
@@ -1379,9 +1440,9 @@ function MainApp() {
         </main>
       </div>
 
-      {/* Mobile / Tablet Portrait Floating Liquid Glass Bottom Tab Bar */}
+      {/* Mobile / Tablet Portrait Compact Glossy Liquid Glass Bottom Capsule */}
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 px-4 sm:px-6 pb-safe pointer-events-none no-print">
-        <div className="glass-bar rounded-2xl mb-2 p-1 grid grid-cols-5 gap-1 items-center pointer-events-auto">
+        <div className="liquid-glass-pill rounded-full mb-2 p-1 max-w-md mx-auto grid grid-cols-5 gap-1 items-center pointer-events-auto">
           {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
             const active = tab === id;
             return (
@@ -1389,14 +1450,14 @@ function MainApp() {
                 key={id}
                 type="button"
                 onClick={() => setTab(id)}
-                className={`min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-xl transition-colors ${
+                className={`min-h-[48px] flex flex-col items-center justify-center rounded-full transition-colors ${
                   active
-                    ? 'bg-white/80 text-[#0F766E] shadow-xs'
+                    ? 'liquid-glass-active text-[#0F766E]'
                     : 'text-[#556b68] hover:text-[#102120]'
                 }`}
               >
                 <Icon className="w-5 h-5" strokeWidth={active ? 2.1 : 1.75} />
-                <span className={`text-[10px] tracking-tight ${active ? 'font-semibold' : 'font-medium'}`}>
+                <span className={`text-[10px] leading-tight tracking-tight ${active ? 'font-semibold' : 'font-medium'}`}>
                   {label}
                 </span>
               </button>
