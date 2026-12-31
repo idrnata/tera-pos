@@ -17,6 +17,7 @@ import {
   calcRecipeHpp,
   calculateBilling,
   defaultBillingSettingsFromBusiness,
+  resolveEffectiveUnitHpp,
   resolveEffectiveUnitPrice,
 } from './calculator';
 import { buildSampleStaticQRIS } from './qris';
@@ -62,7 +63,7 @@ function makeLine(
     opts?.tier || 'retail',
     variant
   );
-  const unitHpp = Math.max(0, item.hpp + (variant?.hppDelta ?? 0));
+  const unitHpp = resolveEffectiveUnitHpp(item, variant);
   return {
     id,
     itemId: item.id,

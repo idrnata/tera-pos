@@ -71,6 +71,10 @@ export interface ItemVariant {
   name: string;
   priceDelta: number;
   hppDelta: number;
+  price?: number;
+  hpp?: number;
+  stock?: number;
+  minStock?: number;
   stockItemId?: string;
   stockQtyDelta?: number;
 }

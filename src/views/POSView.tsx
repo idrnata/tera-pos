@@ -4,6 +4,8 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  LayoutGrid,
+  List,
   Minus,
   PauseCircle,
   Plus,
@@ -21,6 +23,9 @@ import {
   formatDateTimeID,
   formatQty,
   formatRupiah,
+  getItemPriceRange,
+  getItemTotalStock,
+  isItemLowStock,
   resolveEffectiveUnitHpp,
   resolveEffectiveUnitPrice,
 } from '../lib/calculator';
@@ -105,6 +110,21 @@ export const POSView: React.FC<{
     activeRole === 'staff' ? 'history' : 'register'
   );
   const [search, setSearch] = useState('');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => {
+    try {
+      return localStorage.getItem('tera_pos_view_mode') === 'list' ? 'list' : 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
+  const handleChangeViewMode = (next: 'grid' | 'list') => {
+    setViewMode(next);
+    try {
+      localStorage.setItem('tera_pos_view_mode', next);
+    } catch {
+      // ignore storage errors
+    }
+  };
   const [channel, setChannel] = useState<Channel>('takeaway');
   const [customerId, setCustomerId] = useState('');
   const [lines, setLines] = useState<BillingLine[]>([]);
@@ -685,16 +705,48 @@ export const POSView: React.FC<{
         <div className="grid md:grid-cols-12 gap-4 items-start">
           {/* Left catalog grid */}
           <div className="md:col-span-7 lg:col-span-8 space-y-4">
-            <div className="relative">
-              <Search className="w-4 h-4 text-[#556b68] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                onKeyDown={handleBarcodeEnter}
-                placeholder="Cari nama item atau scan barcode lalu Enter..."
-                className={`${inputCls} pl-10`}
-              />
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-4 h-4 text-[#556b68] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={handleBarcodeEnter}
+                  placeholder="Cari nama item atau scan barcode lalu Enter..."
+                  className={`${inputCls} pl-10`}
+                />
+              </div>
+              <div
+                className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 shrink-0"
+                role="group"
+                aria-label="Mode tampilan kasir"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleChangeViewMode('grid')}
+                  aria-label="Tampilan grid"
+                  aria-pressed={viewMode === 'grid'}
+                  title="Grid"
+                  className={`min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center transition-colors ${
+                    viewMode === 'grid' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
+                  }`}
+                >
+                  <LayoutGrid className="w-4 h-4" strokeWidth={1.75} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleChangeViewMode('list')}
+                  aria-label="Tampilan list"
+                  aria-pressed={viewMode === 'list'}
+                  title="List"
+                  className={`min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center transition-colors ${
+                    viewMode === 'list' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
+                  }`}
+                >
+                  <List className="w-4 h-4" strokeWidth={1.75} />
+                </button>
+              </div>
             </div>
 
             {activeItems.length === 0 ? (
@@ -703,34 +755,85 @@ export const POSView: React.FC<{
                 title="Tidak ada item"
                 description="Tambahkan barang atau jasa di tab Katalog terlebih dahulu."
               />
+            ) : viewMode === 'list' ? (
+              <div className="solid-card rounded-2xl divide-y divide-[#102120]/7 overflow-hidden mb-20 md:mb-0">
+                {activeItems.map((it) => {
+                  const range = getItemPriceRange(it, channel, selectedCustomer?.tier || 'retail');
+                  const totalStock = getItemTotalStock(it);
+                  const low = isItemLowStock(it);
+                  return (
+                    <button
+                      key={it.id}
+                      type="button"
+                      onClick={() => handleItemClick(it)}
+                      className="w-full min-h-[48px] p-4 text-left hover:bg-[#f4f8f7] active:bg-[#e6f4f2] transition-colors flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-[#102120] truncate">
+                          {it.name}
+                        </div>
+                        <div className="text-xs text-[#556b68] truncate tabular-nums">
+                          {it.category || it.unit}
+                          {it.isPassThrough ? ' · Titipan' : ''}
+                          {it.variants && it.variants.length > 0 ? ` · ${it.variants.length} varian` : ''}
+                          {it.mode === 'direct' && (
+                            <span className={low ? 'text-rose-700 font-medium' : ''}>
+                              {` · Stok ${formatQty(totalStock, !!it.allowDecimal)} ${it.unit}`}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0 tabular-nums">
+                        <div className="text-sm font-bold text-[#0F766E]">
+                          {range.isRange
+                            ? `${formatRupiah(range.min)} – ${formatRupiah(range.max)}`
+                            : formatRupiah(range.min)}
+                        </div>
+                        <div className="text-xs text-[#556b68]">/{it.unit}</div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             ) : (
               <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 pb-20 md:pb-0">
-                {activeItems.map((it) => (
-                  <button
-                    key={it.id}
-                    type="button"
-                    onClick={() => handleItemClick(it)}
-                    className="solid-card rounded-2xl p-4 text-left hover:border-[#0F766E]/40 active:scale-[0.98] transition-all flex flex-col justify-between min-h-[112px]"
-                  >
-                    <div>
-                      <div className="text-[11px] text-[#556b68] truncate">
-                        {it.category || it.unit}
-                        {it.isPassThrough ? ' · Titipan' : ''}
-                      </div>
-                      <div className="text-sm font-semibold text-[#102120] mt-1 line-clamp-2">
-                        {it.name}
-                      </div>
-                    </div>
-                    <div className="mt-3 flex items-baseline justify-between gap-2 tabular-nums">
-                      <span className="text-sm font-bold text-[#0F766E]">
-                        {formatRupiah(
-                          resolveEffectiveUnitPrice(it, it.minOrder ?? 1, channel, selectedCustomer?.tier || 'retail', null)
+                {activeItems.map((it) => {
+                  const range = getItemPriceRange(it, channel, selectedCustomer?.tier || 'retail');
+                  const totalStock = getItemTotalStock(it);
+                  const low = isItemLowStock(it);
+                  return (
+                    <button
+                      key={it.id}
+                      type="button"
+                      onClick={() => handleItemClick(it)}
+                      className="solid-card rounded-2xl p-4 text-left hover:border-[#0F766E]/40 active:scale-[0.98] transition-all flex flex-col justify-between min-h-[112px]"
+                    >
+                      <div>
+                        <div className="text-xs text-[#556b68] truncate">
+                          {it.category || it.unit}
+                          {it.isPassThrough ? ' · Titipan' : ''}
+                          {it.variants && it.variants.length > 0 ? ` · ${it.variants.length} var` : ''}
+                        </div>
+                        <div className="text-sm font-semibold text-[#102120] mt-1 line-clamp-2">
+                          {it.name}
+                        </div>
+                        {it.mode === 'direct' && (
+                          <div className={`text-xs mt-1 tabular-nums ${low ? 'text-rose-700 font-medium' : 'text-[#556b68]'}`}>
+                            Stok {formatQty(totalStock, !!it.allowDecimal)} {it.unit}
+                          </div>
                         )}
-                      </span>
-                      <span className="text-[11px] text-[#556b68]">/{it.unit}</span>
-                    </div>
-                  </button>
-                ))}
+                      </div>
+                      <div className="mt-3 flex items-baseline justify-between gap-2 tabular-nums">
+                        <span className="text-sm font-bold text-[#0F766E] truncate">
+                          {range.isRange
+                            ? `${formatRupiah(range.min)}+`
+                            : formatRupiah(range.min)}
+                        </span>
+                        <span className="text-xs text-[#556b68] shrink-0">/{it.unit}</span>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -931,22 +1034,44 @@ export const POSView: React.FC<{
         maxWidth="max-w-sm"
       >
         <div className="space-y-2">
-          {(variantModalItem?.variants ?? []).map((v) => (
-            <button
-              key={v.id}
-              type="button"
-              onClick={() => {
-                if (variantModalItem) pushItemToCart(variantModalItem, v);
-                setVariantModalItem(null);
-              }}
-              className="w-full min-h-[48px] px-4 rounded-xl bg-white border border-[#102120]/10 hover:border-[#0F766E] flex items-center justify-between gap-3 transition-colors"
-            >
-              <span className="text-sm font-medium text-[#102120]">{v.name}</span>
-              <span className="text-sm font-semibold text-[#0F766E] tabular-nums">
-                {v.priceDelta >= 0 ? `+${formatRupiah(v.priceDelta)}` : formatRupiah(v.priceDelta)}
-              </span>
-            </button>
-          ))}
+          {(variantModalItem?.variants ?? []).map((v) => {
+            const vPrice = variantModalItem
+              ? resolveEffectiveUnitPrice(
+                  variantModalItem,
+                  variantModalItem.minOrder ?? 1,
+                  channel,
+                  selectedCustomer?.tier || 'retail',
+                  v
+                )
+              : 0;
+            const tracksStock =
+              variantModalItem?.mode === 'direct' && typeof v.stock === 'number';
+            const vLow =
+              tracksStock && (v.minStock ?? 0) > 0 && (v.stock ?? 0) <= (v.minStock ?? 0);
+            return (
+              <button
+                key={v.id}
+                type="button"
+                onClick={() => {
+                  if (variantModalItem) pushItemToCart(variantModalItem, v);
+                  setVariantModalItem(null);
+                }}
+                className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-white border border-[#102120]/10 hover:border-[#0F766E] flex items-center justify-between gap-3 transition-colors text-left"
+              >
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-[#102120] truncate">{v.name}</div>
+                  {tracksStock && (
+                    <div className={`text-xs tabular-nums ${vLow ? 'text-rose-700 font-medium' : 'text-[#556b68]'}`}>
+                      Stok {formatQty(v.stock ?? 0, !!variantModalItem?.allowDecimal)} {variantModalItem?.unit}
+                    </div>
+                  )}
+                </div>
+                <span className="text-sm font-semibold text-[#0F766E] tabular-nums shrink-0">
+                  {formatRupiah(vPrice)}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </Modal>
 

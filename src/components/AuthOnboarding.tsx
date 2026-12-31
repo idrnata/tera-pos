@@ -13,7 +13,7 @@ export const SignInScreen: React.FC<{
   error?: string;
 }> = ({ onSignIn, onSignInRedirect, onEnterTester, showTester = false, loading, error }) => {
   return (
-    <div className="min-h-dvh flex flex-col justify-between px-4 sm:px-6 lg:px-8 py-6 pt-safe pb-safe">
+    <div className="min-h-dvh flex flex-col justify-between px-4 sm:px-6 lg:px-8 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
       <header className="max-w-6xl w-full mx-auto flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 whitespace-nowrap shrink-0">
           <img src="/icon.svg" alt={APP_BRAND} className="w-8 h-8 rounded-lg shadow-xs" />

@@ -478,6 +478,7 @@ export async function recordInventoryAdjustment(params: {
   uid: string;
   businessId: string;
   item: CatalogItem;
+  variantId?: string;
   type: 'restock' | 'opname' | 'waste';
   qtyInput: number; // for restock: positive added; for waste: positive removed; for opname: target actual stock
   unitCost?: number;
@@ -486,9 +487,18 @@ export async function recordInventoryAdjustment(params: {
   notes?: string;
   createdBy: string;
 }): Promise<{ newStock: number; newAvgHpp: number }> {
-  const { uid, businessId, item, type, qtyInput, unitCost, supplierId, supplierName, notes, createdBy } = params;
-  const currentStock = Number(item.stock ?? 0);
-  const currentHpp = Number(item.hpp ?? 0);
+  const { uid, businessId, item, variantId, type, qtyInput, unitCost, supplierId, supplierName, notes, createdBy } = params;
+  const targetVariant =
+    variantId && Array.isArray(item.variants)
+      ? item.variants.find((v) => v.id === variantId) || null
+      : null;
+
+  const currentStock = targetVariant
+    ? Number(targetVariant.stock ?? 0)
+    : Number(item.stock ?? 0);
+  const currentHpp = targetVariant
+    ? Number(typeof targetVariant.hpp === 'number' ? targetVariant.hpp : item.hpp + (targetVariant.hppDelta || 0))
+    : Number(item.hpp ?? 0);
 
   let qtyDelta = 0;
   let newStock = currentStock;
@@ -517,14 +527,38 @@ export async function recordInventoryAdjustment(params: {
 
   const batch = writeBatch(db);
   const itemRef = doc(db, 'businesses', businessId, 'items', item.id);
-  batch.update(
-    itemRef,
-    clean({
-      stock: newStock,
-      hpp: newAvgHpp,
-      updatedAt: serverTimestamp(),
-    })
-  );
+  if (targetVariant && Array.isArray(item.variants)) {
+    const nextVariants = item.variants.map((v) =>
+      v.id === targetVariant.id
+        ? {
+            ...v,
+            stock: newStock,
+            hpp: newAvgHpp,
+            hppDelta: Math.round(newAvgHpp - (item.hpp || 0)),
+          }
+        : v
+    );
+    const totalStock = roundQty(
+      nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0)
+    );
+    batch.update(
+      itemRef,
+      clean({
+        variants: nextVariants,
+        stock: totalStock,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } else {
+    batch.update(
+      itemRef,
+      clean({
+        stock: newStock,
+        hpp: newAvgHpp,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  }
 
   const movId = makeId('mov');
   batch.set(
@@ -533,7 +567,7 @@ export async function recordInventoryAdjustment(params: {
       businessId,
       ownerId: uid,
       itemId: item.id,
-      itemName: item.name,
+      itemName: targetVariant ? `${item.name} (${targetVariant.name})` : item.name,
       type,
       qtyDelta,
       unit: item.unit,
@@ -660,43 +694,103 @@ export async function createTransactionAtomic(params: {
     updatedAt: serverTimestamp(),
   });
 
-  // Deduct stock for direct items and create audit movement
-  const stockDeltas = new Map<string, { item: CatalogItem; qty: number }>();
+  // Deduct stock for direct items (per-variant when variant tracks its own stock) and create audit movement
+  const stockAgg = new Map<
+    string,
+    { item: CatalogItem; totalQty: number; variantQty: Map<string, number>; variantHpp: Map<string, number> }
+  >();
   for (const line of payload.lines) {
     if (!line.itemId || line.isPassThrough) continue;
     const item = catalogItems.find((i) => i.id === line.itemId);
-    if (!item) continue;
-    if (item.mode === 'direct') {
-      const prev = stockDeltas.get(item.id);
-      stockDeltas.set(item.id, { item, qty: roundQty((prev?.qty ?? 0) + line.effectiveQty) });
+    if (!item || item.mode !== 'direct') continue;
+    const entry =
+      stockAgg.get(item.id) || {
+        item,
+        totalQty: 0,
+        variantQty: new Map<string, number>(),
+        variantHpp: new Map<string, number>(),
+      };
+    const matchedVar =
+      line.variantId && Array.isArray(item.variants)
+        ? item.variants.find((v) => v.id === line.variantId)
+        : undefined;
+    if (matchedVar && typeof matchedVar.stock === 'number') {
+      entry.variantQty.set(
+        matchedVar.id,
+        roundQty((entry.variantQty.get(matchedVar.id) ?? 0) + line.effectiveQty)
+      );
+      entry.variantHpp.set(matchedVar.id, line.unitHpp);
+    } else {
+      entry.totalQty = roundQty(entry.totalQty + line.effectiveQty);
     }
+    stockAgg.set(item.id, entry);
   }
-  stockDeltas.forEach(({ item, qty }) => {
-    const newStock = Math.max(0, roundQty((item.stock ?? 0) - qty));
-    batch.update(doc(db, 'businesses', business.id, 'items', item.id), {
-      stock: newStock,
-      updatedAt: serverTimestamp(),
-    });
-    const movId = makeId('mov');
-    batch.set(
-      doc(db, 'businesses', business.id, 'inventoryMovements', movId),
-      clean({
-        businessId: business.id,
-        ownerId: uid,
-        itemId: item.id,
-        itemName: item.name,
-        type: 'sale',
-        qtyDelta: -qty,
-        unit: item.unit,
-        unitCost: item.hpp,
-        totalCost: Math.round(qty * item.hpp),
-        newAvgHpp: item.hpp,
-        newStock,
-        referenceDoc: payload.docNumber,
-        createdBy: payload.cashierName || 'Owner',
-        createdAt: serverTimestamp(),
-      })
-    );
+  stockAgg.forEach(({ item, totalQty, variantQty, variantHpp }) => {
+    if (variantQty.size > 0 && Array.isArray(item.variants)) {
+      const nextVariants = item.variants.map((v) => {
+        const used = variantQty.get(v.id) ?? 0;
+        if (used <= 0) return v;
+        return { ...v, stock: Math.max(0, roundQty((v.stock ?? 0) - used)) };
+      });
+      const sumStock = roundQty(
+        nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0)
+      );
+      const nextItemStock = totalQty > 0 ? Math.max(0, roundQty(sumStock - totalQty)) : sumStock;
+      batch.update(
+        doc(db, 'businesses', business.id, 'items', item.id),
+        clean({ variants: nextVariants, stock: nextItemStock, updatedAt: serverTimestamp() })
+      );
+      variantQty.forEach((used, vId) => {
+        const vObj = nextVariants.find((v) => v.id === vId);
+        const unitCost = variantHpp.get(vId) ?? item.hpp;
+        const movId = makeId('mov');
+        batch.set(
+          doc(db, 'businesses', business.id, 'inventoryMovements', movId),
+          clean({
+            businessId: business.id,
+            ownerId: uid,
+            itemId: item.id,
+            itemName: vObj ? `${item.name} (${vObj.name})` : item.name,
+            type: 'sale',
+            qtyDelta: -used,
+            unit: item.unit,
+            unitCost,
+            totalCost: Math.round(used * unitCost),
+            newAvgHpp: unitCost,
+            newStock: vObj?.stock ?? nextItemStock,
+            referenceDoc: payload.docNumber,
+            createdBy: payload.cashierName || 'Owner',
+            createdAt: serverTimestamp(),
+          })
+        );
+      });
+    } else if (totalQty > 0) {
+      const newStock = Math.max(0, roundQty((item.stock ?? 0) - totalQty));
+      batch.update(doc(db, 'businesses', business.id, 'items', item.id), {
+        stock: newStock,
+        updatedAt: serverTimestamp(),
+      });
+      const movId = makeId('mov');
+      batch.set(
+        doc(db, 'businesses', business.id, 'inventoryMovements', movId),
+        clean({
+          businessId: business.id,
+          ownerId: uid,
+          itemId: item.id,
+          itemName: item.name,
+          type: 'sale',
+          qtyDelta: -totalQty,
+          unit: item.unit,
+          unitCost: item.hpp,
+          totalCost: Math.round(totalQty * item.hpp),
+          newAvgHpp: item.hpp,
+          newStock,
+          referenceDoc: payload.docNumber,
+          createdBy: payload.cashierName || 'Owner',
+          createdAt: serverTimestamp(),
+        })
+      );
+    }
   });
 
   // Update customer receivable balance if unpaid / partial
@@ -799,38 +893,106 @@ export async function voidTransactionAtomic(params: {
     updatedAt: serverTimestamp(),
   });
 
-  // Restore direct item stock
+  // Restore direct item stock (per-variant when variant tracks its own stock)
+  const restoreAgg = new Map<
+    string,
+    { item: CatalogItem; totalQty: number; variantQty: Map<string, number>; variantHpp: Map<string, number> }
+  >();
   for (const line of tx.lines) {
     if (!line.itemId || line.isPassThrough) continue;
     const item = catalogItems.find((i) => i.id === line.itemId);
     if (!item || item.mode !== 'direct') continue;
-    const restored = roundQty((item.stock ?? 0) + line.effectiveQty);
-    batch.update(doc(db, 'businesses', businessId, 'items', item.id), {
-      stock: restored,
-      updatedAt: serverTimestamp(),
-    });
-    const movId = makeId('mov');
-    batch.set(
-      doc(db, 'businesses', businessId, 'inventoryMovements', movId),
-      clean({
-        businessId,
-        ownerId: uid,
-        itemId: item.id,
-        itemName: item.name,
-        type: 'void_return',
-        qtyDelta: line.effectiveQty,
-        unit: item.unit,
-        unitCost: line.unitHpp,
-        totalCost: Math.round(line.effectiveQty * line.unitHpp),
-        newAvgHpp: item.hpp,
-        newStock: restored,
-        referenceDoc: tx.docNumber,
-        notes: `Void: ${reason}`,
-        createdBy: voidedBy,
-        createdAt: serverTimestamp(),
-      })
-    );
+    const entry =
+      restoreAgg.get(item.id) || {
+        item,
+        totalQty: 0,
+        variantQty: new Map<string, number>(),
+        variantHpp: new Map<string, number>(),
+      };
+    const matchedVar =
+      line.variantId && Array.isArray(item.variants)
+        ? item.variants.find((v) => v.id === line.variantId)
+        : undefined;
+    if (matchedVar && typeof matchedVar.stock === 'number') {
+      entry.variantQty.set(
+        matchedVar.id,
+        roundQty((entry.variantQty.get(matchedVar.id) ?? 0) + line.effectiveQty)
+      );
+      entry.variantHpp.set(matchedVar.id, line.unitHpp);
+    } else {
+      entry.totalQty = roundQty(entry.totalQty + line.effectiveQty);
+    }
+    restoreAgg.set(item.id, entry);
   }
+  restoreAgg.forEach(({ item, totalQty, variantQty, variantHpp }) => {
+    if (variantQty.size > 0 && Array.isArray(item.variants)) {
+      const nextVariants = item.variants.map((v) => {
+        const ret = variantQty.get(v.id) ?? 0;
+        if (ret <= 0) return v;
+        return { ...v, stock: roundQty((v.stock ?? 0) + ret) };
+      });
+      const sumStock = roundQty(
+        nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0)
+      );
+      const nextItemStock = totalQty > 0 ? roundQty(sumStock + totalQty) : sumStock;
+      batch.update(
+        doc(db, 'businesses', businessId, 'items', item.id),
+        clean({ variants: nextVariants, stock: nextItemStock, updatedAt: serverTimestamp() })
+      );
+      variantQty.forEach((ret, vId) => {
+        const vObj = nextVariants.find((v) => v.id === vId);
+        const unitCost = variantHpp.get(vId) ?? item.hpp;
+        const movId = makeId('mov');
+        batch.set(
+          doc(db, 'businesses', businessId, 'inventoryMovements', movId),
+          clean({
+            businessId,
+            ownerId: uid,
+            itemId: item.id,
+            itemName: vObj ? `${item.name} (${vObj.name})` : item.name,
+            type: 'void_return',
+            qtyDelta: ret,
+            unit: item.unit,
+            unitCost,
+            totalCost: Math.round(ret * unitCost),
+            newAvgHpp: unitCost,
+            newStock: vObj?.stock ?? nextItemStock,
+            referenceDoc: tx.docNumber,
+            notes: `Void: ${reason}`,
+            createdBy: voidedBy,
+            createdAt: serverTimestamp(),
+          })
+        );
+      });
+    } else if (totalQty > 0) {
+      const restored = roundQty((item.stock ?? 0) + totalQty);
+      batch.update(doc(db, 'businesses', businessId, 'items', item.id), {
+        stock: restored,
+        updatedAt: serverTimestamp(),
+      });
+      const movId = makeId('mov');
+      batch.set(
+        doc(db, 'businesses', businessId, 'inventoryMovements', movId),
+        clean({
+          businessId,
+          ownerId: uid,
+          itemId: item.id,
+          itemName: item.name,
+          type: 'void_return',
+          qtyDelta: totalQty,
+          unit: item.unit,
+          unitCost: item.hpp,
+          totalCost: Math.round(totalQty * item.hpp),
+          newAvgHpp: item.hpp,
+          newStock: restored,
+          referenceDoc: tx.docNumber,
+          notes: `Void: ${reason}`,
+          createdBy: voidedBy,
+          createdAt: serverTimestamp(),
+        })
+      );
+    }
+  });
 
   // Reverse remaining receivable on customer
   if (customer && tx.balanceDue > 0) {

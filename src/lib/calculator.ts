@@ -153,14 +153,65 @@ export function resolveEffectiveUnitPrice(
     if (matched) base = matched.price;
   }
 
+  if (variant && typeof variant.price === 'number' && Number.isFinite(variant.price)) {
+    return Math.max(0, roundMoney(variant.price));
+  }
   const delta = variant ? Number(variant.priceDelta) || 0 : 0;
   return Math.max(0, roundMoney(base + delta));
 }
 
 export function resolveEffectiveUnitHpp(item: CatalogItem, variant?: ItemVariant | null): number {
+  if (variant && typeof variant.hpp === 'number' && Number.isFinite(variant.hpp)) {
+    return Math.max(0, roundMoney(variant.hpp));
+  }
   const baseHpp = Math.max(0, Number(item.hpp) || 0);
   const delta = variant ? Number(variant.hppDelta) || 0 : 0;
   return Math.max(0, roundMoney(baseHpp + delta));
+}
+
+export function hasVariantStock(item: CatalogItem): boolean {
+  return (
+    item.mode === 'direct' &&
+    Array.isArray(item.variants) &&
+    item.variants.length > 0 &&
+    item.variants.some((v) => typeof v.stock === 'number' && Number.isFinite(v.stock))
+  );
+}
+
+export function getItemTotalStock(item: CatalogItem): number {
+  if (hasVariantStock(item)) {
+    return roundQty(
+      (item.variants ?? []).reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0)
+    );
+  }
+  return Math.max(0, Number(item.stock) || 0);
+}
+
+export function isItemLowStock(item: CatalogItem): boolean {
+  if (item.mode !== 'direct') return false;
+  if (hasVariantStock(item)) {
+    return (item.variants ?? []).some(
+      (v) => (v.minStock ?? 0) > 0 && (v.stock ?? 0) <= (v.minStock ?? 0)
+    );
+  }
+  return (item.minStock ?? 0) > 0 && (item.stock ?? 0) <= (item.minStock ?? 0);
+}
+
+export function getItemPriceRange(
+  item: CatalogItem,
+  channel: Channel = 'takeaway',
+  customerTier: CustomerTier = 'retail'
+): { min: number; max: number; isRange: boolean } {
+  if (item.variants && item.variants.length > 0) {
+    const prices = item.variants.map((v) =>
+      resolveEffectiveUnitPrice(item, item.minOrder ?? 1, channel, customerTier, v)
+    );
+    const min = Math.min(...prices);
+    const max = Math.max(...prices);
+    return { min, max, isRange: min !== max };
+  }
+  const single = resolveEffectiveUnitPrice(item, item.minOrder ?? 1, channel, customerTier, null);
+  return { min: single, max: single, isRange: false };
 }
 
 /**

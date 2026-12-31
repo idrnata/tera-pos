@@ -116,7 +116,7 @@ export function Modal({
             <X className="w-5 h-5" strokeWidth={1.75} />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 pb-safe">{children}</div>
+        <div className="flex-1 overflow-y-auto px-4 pt-4 sm:px-6 sm:pt-6 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-[max(1.5rem,env(safe-area-inset-bottom))]">{children}</div>
       </div>
     </div>
   );

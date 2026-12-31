@@ -3,13 +3,22 @@ import {
   ArrowDownToLine,
   Boxes,
   Edit3,
+  LayoutGrid,
+  List,
   Package,
   Plus,
   Search,
   Trash2,
   Wrench,
 } from 'lucide-react';
-import { calcRecipeHpp, formatQty, formatRupiah } from '../lib/calculator';
+import {
+  calcRecipeHpp,
+  formatQty,
+  formatRupiah,
+  getItemPriceRange,
+  getItemTotalStock,
+  isItemLowStock,
+} from '../lib/calculator';
 import { makeId } from '../lib/crypto';
 import type {
   CatalogItem,
@@ -32,9 +41,9 @@ import {
 } from '../components/UI';
 
 const MODE_LABEL: Record<ItemMode, string> = {
-  direct: 'Barang Jadi',
+  direct: 'Barang',
   recipe: 'Komponen',
-  service: 'Jasa Murni',
+  service: 'Jasa',
 };
 
 export const CatalogView: React.FC<{
@@ -48,6 +57,7 @@ export const CatalogView: React.FC<{
   onDeleteItem: (itemId: string) => Promise<void>;
   onAdjustStock: (params: {
     item: CatalogItem;
+    variantId?: string;
     type: 'restock' | 'opname' | 'waste';
     qtyInput: number;
     unitCost?: number;
@@ -58,6 +68,21 @@ export const CatalogView: React.FC<{
 }> = ({ items, suppliers, canViewHpp, onSaveItem, onDeleteItem, onAdjustStock }) => {
   const [search, setSearch] = useState('');
   const [modeFilter, setModeFilter] = useState<'all' | ItemMode>('all');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => {
+    try {
+      return localStorage.getItem('tera_catalog_view_mode') === 'list' ? 'list' : 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
+  const handleChangeViewMode = (next: 'grid' | 'list') => {
+    setViewMode(next);
+    try {
+      localStorage.setItem('tera_catalog_view_mode', next);
+    } catch {
+      // ignore storage errors
+    }
+  };
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<CatalogItem | null>(null);
   const [stockItem, setStockItem] = useState<CatalogItem | null>(null);
@@ -93,6 +118,7 @@ export const CatalogView: React.FC<{
   const [memberPrice, setMemberPrice] = useState('');
 
   // Stock modal states
+  const [adjVariantId, setAdjVariantId] = useState('');
   const [adjType, setAdjType] = useState<'restock' | 'opname' | 'waste'>('restock');
   const [adjQty, setAdjQty] = useState('');
   const [adjCost, setAdjCost] = useState('');
@@ -173,7 +199,15 @@ export const CatalogView: React.FC<{
     setPphApplicable(!!item.pphApplicable);
     setIsPassThrough(!!item.isPassThrough);
     setActive(item.active);
-    setVariants(item.variants ?? []);
+    setVariants(
+      (item.variants ?? []).map((v) => ({
+        ...v,
+        price: typeof v.price === 'number' ? v.price : Math.max(0, (item.price || 0) + (v.priceDelta || 0)),
+        hpp: typeof v.hpp === 'number' ? v.hpp : Math.max(0, (item.hpp || 0) + (v.hppDelta || 0)),
+        stock: item.mode === 'direct' ? (typeof v.stock === 'number' ? v.stock : 0) : undefined,
+        minStock: item.mode === 'direct' ? (typeof v.minStock === 'number' ? v.minStock : 0) : undefined,
+      }))
+    );
     setPriceTiers(item.priceTiers ?? []);
     setRecipe(item.recipe ?? []);
     setOnlinePrice(item.channelPrices?.online ? String(item.channelPrices.online) : '');
@@ -186,10 +220,47 @@ export const CatalogView: React.FC<{
     if (!name.trim() || !unit.trim()) return;
     setSaving(true);
     try {
-      const finalHpp =
+      const basePrice = Math.max(0, Number(price) || 0);
+      const baseHpp =
         mode === 'recipe' && recipe.length > 0 && !manualHpp
           ? computedRecipeHpp
           : Math.max(0, Number(hpp) || 0);
+      const cleanedVariants = variants
+        .filter((v) => v.name.trim())
+        .map((v) => {
+          const vPrice = typeof v.price === 'number' ? Math.max(0, v.price) : Math.max(0, basePrice + (v.priceDelta || 0));
+          const vHpp = typeof v.hpp === 'number' ? Math.max(0, v.hpp) : Math.max(0, baseHpp + (v.hppDelta || 0));
+          return {
+            ...v,
+            name: v.name.trim(),
+            price: vPrice,
+            hpp: vHpp,
+            priceDelta: Math.round(vPrice - basePrice),
+            hppDelta: Math.round(vHpp - baseHpp),
+            stock: mode === 'direct' ? Math.max(0, Number(v.stock) || 0) : undefined,
+            minStock: mode === 'direct' ? Math.max(0, Number(v.minStock) || 0) : undefined,
+          };
+        });
+      const finalStock =
+        mode === 'direct'
+          ? cleanedVariants.length > 0
+            ? Math.round(cleanedVariants.reduce((s, v) => s + (v.stock ?? 0), 0) * 1000) / 1000
+            : Math.max(0, Number(stock) || 0)
+          : 0;
+      const finalMinStock =
+        mode === 'direct'
+          ? cleanedVariants.length > 0
+            ? Math.max(0, ...cleanedVariants.map((v) => v.minStock ?? 0))
+            : Math.max(0, Number(minStock) || 0)
+          : 0;
+      const effectiveBasePrice = cleanedVariants.length > 0 ? Math.min(...cleanedVariants.map((v) => v.price)) : basePrice;
+      const effectiveBaseHpp = cleanedVariants.length > 0 ? Math.min(...cleanedVariants.map((v) => v.hpp)) : baseHpp;
+      const syncedVariants = cleanedVariants.map((v) => ({
+        ...v,
+        priceDelta: Math.round(v.price - effectiveBasePrice),
+        hppDelta: Math.round(v.hpp - effectiveBaseHpp),
+      }));
+
       await onSaveItem(
         {
           name: name.trim(),
@@ -201,11 +272,11 @@ export const CatalogView: React.FC<{
           buyUnit: buyUnit.trim(),
           buyToBaseFactor: Math.max(1, Number(buyToBaseFactor) || 1),
           barcode: barcode.trim(),
-          price: Math.max(0, Number(price) || 0),
-          hpp: finalHpp,
+          price: effectiveBasePrice,
+          hpp: effectiveBaseHpp,
           manualHpp,
-          stock: mode === 'direct' ? Math.max(0, Number(stock) || 0) : 0,
-          minStock: mode === 'direct' ? Math.max(0, Number(minStock) || 0) : 0,
+          stock: finalStock,
+          minStock: finalMinStock,
           yieldPercent: Math.min(100, Math.max(1, Number(yieldPercent) || 100)),
           directCost: Math.max(0, Number(directCost) || 0),
           taxable: isPassThrough ? false : taxable,
@@ -213,7 +284,7 @@ export const CatalogView: React.FC<{
           pphApplicable: isPassThrough ? false : pphApplicable,
           isPassThrough,
           active,
-          variants: variants.filter((v) => v.name.trim()),
+          variants: syncedVariants,
           priceTiers: priceTiers.filter((t) => t.minQty > 0 && t.price >= 0),
           channelPrices: {
             online: Number(onlinePrice) > 0 ? Number(onlinePrice) : undefined,
@@ -239,6 +310,7 @@ export const CatalogView: React.FC<{
       const sup = suppliers.find((s) => s.id === adjSupplierId);
       await onAdjustStock({
         item: stockItem,
+        variantId: adjVariantId || undefined,
         type: adjType,
         qtyInput: val,
         unitCost: adjType === 'restock' ? Number(adjCost) || stockItem.hpp : undefined,
@@ -260,7 +332,7 @@ export const CatalogView: React.FC<{
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Katalog Universal</h1>
           <p className="text-xs text-[#556b68] mt-1">
-            Barang jadi, produk berbasis komponen, maupun jasa murni dengan aturan satuan fleksibel.
+            Barang, komponen, maupun jasa dengan aturan satuan dan varian fleksibel.
           </p>
         </div>
         <button type="button" onClick={openCreate} className={primaryBtnCls}>
@@ -281,19 +353,51 @@ export const CatalogView: React.FC<{
             className={`${inputCls} pl-10`}
           />
         </div>
-        <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 overflow-x-auto no-scrollbar shrink-0">
-          {(['all', 'direct', 'recipe', 'service'] as const).map((m) => (
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 overflow-x-auto no-scrollbar min-w-0 flex-1 sm:flex-initial">
+            {(['all', 'direct', 'recipe', 'service'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setModeFilter(m)}
+                className={`min-h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+                  modeFilter === m ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
+                }`}
+              >
+                {m === 'all' ? 'Semua' : MODE_LABEL[m]}
+              </button>
+            ))}
+          </div>
+          <div
+            className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 shrink-0"
+            role="group"
+            aria-label="Mode tampilan katalog"
+          >
             <button
-              key={m}
               type="button"
-              onClick={() => setModeFilter(m)}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
-                modeFilter === m ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
+              onClick={() => handleChangeViewMode('grid')}
+              aria-label="Tampilan grid"
+              aria-pressed={viewMode === 'grid'}
+              title="Grid"
+              className={`min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center transition-colors ${
+                viewMode === 'grid' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
               }`}
             >
-              {m === 'all' ? 'Semua' : MODE_LABEL[m]}
+              <LayoutGrid className="w-4 h-4" strokeWidth={1.75} />
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={() => handleChangeViewMode('list')}
+              aria-label="Tampilan list"
+              aria-pressed={viewMode === 'list'}
+              title="List"
+              className={`min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center transition-colors ${
+                viewMode === 'list' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
+              }`}
+            >
+              <List className="w-4 h-4" strokeWidth={1.75} />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -309,17 +413,129 @@ export const CatalogView: React.FC<{
             </button>
           }
         />
-      ) : (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      ) : viewMode === 'list' ? (
+        <div className="solid-card rounded-2xl divide-y divide-[#102120]/7 overflow-hidden">
           {filtered.map((item) => {
+            const range = getItemPriceRange(item);
+            const totalStock = getItemTotalStock(item);
+            const low = isItemLowStock(item);
             const margin =
               item.price > 0 && !item.isPassThrough
                 ? Math.round(((item.price - item.hpp) / item.price) * 1000) / 10
                 : 0;
-            const low =
-              item.mode === 'direct' &&
-              (item.minStock ?? 0) > 0 &&
-              (item.stock ?? 0) <= (item.minStock ?? 0);
+            const hasVars = (item.variants?.length ?? 0) > 0;
+            return (
+              <div
+                key={item.id}
+                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#f4f8f7]/60 transition-colors"
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {item.mode === 'direct' ? (
+                      <Boxes className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
+                    ) : (
+                      <Wrench className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
+                    )}
+                    <h3 className="text-sm font-semibold text-[#102120] truncate">{item.name}</h3>
+                    {item.isPassThrough && (
+                      <span className="text-xs font-medium text-amber-700 shrink-0">Titipan</span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#556b68] tabular-nums pl-6">
+                    <span>{MODE_LABEL[item.mode]}</span>
+                    {item.category && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{item.category}</span>
+                      </>
+                    )}
+                    {hasVars && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{item.variants?.length} varian</span>
+                      </>
+                    )}
+                    {canViewHpp && !item.isPassThrough && !range.isRange && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>HPP {formatRupiah(item.hpp)}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-[#0F766E] font-medium">Margin {margin}%</span>
+                      </>
+                    )}
+                    {item.mode === 'direct' ? (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className={low ? 'text-rose-700 font-medium' : ''}>
+                          Stok {formatQty(totalStock, !!item.allowDecimal)} {item.unit}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{item.mode === 'recipe' ? `${item.recipe?.length ?? 0} komponen` : 'Non-stok'}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between sm:justify-end gap-3 pl-6 sm:pl-0 shrink-0">
+                  <div className="text-left sm:text-right tabular-nums">
+                    <span className="text-sm font-bold text-[#102120]">
+                      {range.isRange
+                        ? `${formatRupiah(range.min)} – ${formatRupiah(range.max)}`
+                        : formatRupiah(range.min)}
+                    </span>
+                    <span className="text-xs text-[#556b68]"> / {item.unit}</span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {item.mode === 'direct' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const firstVar = item.variants?.[0];
+                          setStockItem(item);
+                          setAdjVariantId(firstVar ? firstVar.id : '');
+                          setAdjType('restock');
+                          setAdjQty('');
+                          setAdjCost(String(firstVar?.hpp ?? item.hpp ?? 0));
+                          setAdjSupplierId('');
+                          setAdjNotes('');
+                        }}
+                        aria-label={`Stok / Opname ${item.name}`}
+                        title="Stok / Opname"
+                        className="min-h-[44px] min-w-[44px] rounded-xl bg-white border border-[#102120]/12 text-[#102120] flex items-center justify-center hover:bg-[#f4f8f7] transition-colors"
+                      >
+                        <ArrowDownToLine className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openEdit(item)}
+                      aria-label={`Ubah ${item.name}`}
+                      title="Ubah"
+                      className="min-h-[44px] px-3 rounded-xl text-xs font-medium text-[#3c524f] hover:bg-[#102120]/5 inline-flex items-center gap-2 transition-colors"
+                    >
+                      <Edit3 className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
+                      <span className="hidden sm:inline">Ubah</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {filtered.map((item) => {
+            const range = getItemPriceRange(item);
+            const totalStock = getItemTotalStock(item);
+            const low = isItemLowStock(item);
+            const margin =
+              item.price > 0 && !item.isPassThrough
+                ? Math.round(((item.price - item.hpp) / item.price) * 1000) / 10
+                : 0;
+            const hasVars = (item.variants?.length ?? 0) > 0;
             return (
               <div key={item.id} className="solid-card rounded-2xl p-4 flex flex-col justify-between gap-3">
                 <div>
@@ -353,10 +569,14 @@ export const CatalogView: React.FC<{
 
                   <div className="mt-3 flex items-baseline justify-between gap-2 tabular-nums">
                     <div>
-                      <span className="text-lg font-bold text-[#102120]">{formatRupiah(item.price)}</span>
+                      <span className={range.isRange ? 'text-base font-bold text-[#102120]' : 'text-lg font-bold text-[#102120]'}>
+                        {range.isRange
+                          ? `${formatRupiah(range.min)} – ${formatRupiah(range.max)}`
+                          : formatRupiah(range.min)}
+                      </span>
                       <span className="text-xs text-[#556b68]"> / {item.unit}</span>
                     </div>
-                    {canViewHpp && !item.isPassThrough && (
+                    {canViewHpp && !item.isPassThrough && !range.isRange && (
                       <span className="text-xs font-medium text-[#0F766E]">
                         Margin {margin}%
                       </span>
@@ -364,14 +584,14 @@ export const CatalogView: React.FC<{
                   </div>
 
                   <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#556b68] tabular-nums">
-                    {canViewHpp && !item.isPassThrough && (
+                    {canViewHpp && !item.isPassThrough && !range.isRange && (
                       <span>HPP {formatRupiah(item.hpp)}</span>
                     )}
                     {item.mode === 'direct' && (
                       <>
-                        {canViewHpp && <span aria-hidden="true">·</span>}
+                        {canViewHpp && !range.isRange && <span aria-hidden="true">·</span>}
                         <span className={low ? 'text-rose-700 font-medium' : ''}>
-                          Stok {formatQty(item.stock ?? 0, !!item.allowDecimal)} {item.unit}
+                          Stok {formatQty(totalStock, !!item.allowDecimal)} {item.unit}
                         </span>
                       </>
                     )}
@@ -387,7 +607,7 @@ export const CatalogView: React.FC<{
                         <span>Min {item.minOrder} {item.unit}</span>
                       </>
                     )}
-                    {(item.variants?.length ?? 0) > 0 && (
+                    {hasVars && (
                       <>
                         <span aria-hidden="true">·</span>
                         <span>{item.variants?.length} varian</span>
@@ -401,10 +621,12 @@ export const CatalogView: React.FC<{
                     <button
                       type="button"
                       onClick={() => {
+                        const firstVar = item.variants?.[0];
                         setStockItem(item);
+                        setAdjVariantId(firstVar ? firstVar.id : '');
                         setAdjType('restock');
                         setAdjQty('');
-                        setAdjCost(String(item.hpp || 0));
+                        setAdjCost(String(firstVar?.hpp ?? item.hpp ?? 0));
                         setAdjSupplierId('');
                         setAdjNotes('');
                       }}
@@ -476,23 +698,23 @@ export const CatalogView: React.FC<{
                 className={inputCls}
               />
             </Field>
-            <Field label="Harga Jual (Rp) *">
+            <Field label={variants.length > 0 ? 'Harga Jual Dasar (Rp)' : 'Harga Jual (Rp) *'} hint={variants.length > 0 ? 'Diatur per varian di bawah.' : undefined}>
               <input
                 type="number"
                 inputMode="numeric"
                 min={0}
-                required
+                required={variants.length === 0}
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
                 placeholder="0"
                 className={`${inputCls} tabular-nums`}
               />
             </Field>
-            <Field label="Mode Item">
+            <Field label="Kelompok Jenis">
               <select value={mode} onChange={(e) => setMode(e.target.value as ItemMode)} className={selectCls}>
-                <option value="direct">Barang Jadi (Stok)</option>
+                <option value="direct">Barang</option>
                 <option value="recipe">Komponen</option>
-                <option value="service">Jasa Murni</option>
+                <option value="service">Jasa</option>
               </select>
             </Field>
           </div>
@@ -568,6 +790,23 @@ export const CatalogView: React.FC<{
               {/* HPP & Stock */}
               <div className="inset-surface rounded-xl p-4 space-y-3">
                 <h4 className="text-xs font-semibold text-[#102120]">HPP &amp; Stok</h4>
+                {variants.length > 0 ? (
+                  <div className="space-y-2 text-xs text-[#556b68] leading-relaxed">
+                    <p>
+                      Item ini memakai varian, jadi <span className="font-semibold text-[#102120]">Harga Jual, HPP / Modal, dan Stok</span> diatur masing-masing di bagian <span className="font-semibold text-[#102120]">Varian</span> di bawah.
+                    </p>
+                    {mode === 'direct' && (
+                      <p className="tabular-nums text-[#102120] font-medium">
+                        Total stok dari {variants.filter((v) => v.name.trim()).length || variants.length} varian:{' '}
+                        {formatQty(
+                          variants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0),
+                          allowDecimal
+                        )}{' '}
+                        {unit}
+                      </p>
+                    )}
+                  </div>
+                ) : (
                 <div className="grid sm:grid-cols-3 gap-3">
                   <Field label={mode === 'recipe' && recipe.length > 0 && !manualHpp ? 'HPP Otomatis (Komponen)' : 'HPP / Modal per Unit (Rp)'}>
                     <input
@@ -632,6 +871,7 @@ export const CatalogView: React.FC<{
                     </>
                   )}
                 </div>
+                )}
 
                 {mode === 'recipe' && (
                   <div className="space-y-3 pt-2 border-t border-[#102120]/7">
@@ -724,65 +964,141 @@ export const CatalogView: React.FC<{
 
               {/* Variants */}
               <div className="inset-surface rounded-xl p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-semibold text-[#102120]">Varian / Modifier</h4>
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-semibold text-[#102120]">Varian</h4>
+                    <p className="text-xs text-[#556b68] mt-1">
+                      Atur harga jual, modal (HPP), dan stok berbeda untuk tiap varian.
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    onClick={() =>
-                      setVariants((v) => [...v, { id: makeId('var'), name: '', priceDelta: 0, hppDelta: 0 }])
-                    }
-                    className="text-xs font-medium text-[#0F766E] hover:underline"
+                    onClick={() => {
+                      const baseP = Math.max(0, Number(price) || 0);
+                      const baseH = Math.max(0, Number(hpp) || 0);
+                      setVariants((v) => [
+                        ...v,
+                        {
+                          id: makeId('var'),
+                          name: '',
+                          priceDelta: 0,
+                          hppDelta: 0,
+                          price: baseP,
+                          hpp: baseH,
+                          stock: mode === 'direct' ? 0 : undefined,
+                          minStock: mode === 'direct' ? 0 : undefined,
+                        },
+                      ]);
+                    }}
+                    className="text-xs font-semibold text-[#0F766E] hover:underline whitespace-nowrap shrink-0"
                   >
                     + Tambah Varian
                   </button>
                 </div>
                 {variants.length === 0 ? (
-                  <p className="text-xs text-[#697f7c]">Contoh: Large, Extra Shot, Ukuran XL.</p>
+                  <p className="text-xs text-[#697f7c]">Contoh: Gas 3 Kg, 5.5 Kg, 12 Kg atau Regular, Large.</p>
                 ) : (
-                  variants.map((v, idx) => (
-                    <div key={v.id} className="grid grid-cols-12 gap-2 items-center">
-                      <input
-                        type="text"
-                        value={v.name}
-                        onChange={(e) =>
-                          setVariants((arr) => arr.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x)))
-                        }
-                        placeholder="Nama varian"
-                        className={`${inputCls} col-span-5`}
-                      />
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        value={v.priceDelta}
-                        onChange={(e) =>
-                          setVariants((arr) =>
-                            arr.map((x, i) => (i === idx ? { ...x, priceDelta: Number(e.target.value) || 0 } : x))
-                          )
-                        }
-                        placeholder="+Harga"
-                        className={`${inputCls} col-span-3 tabular-nums`}
-                      />
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        value={v.hppDelta}
-                        onChange={(e) =>
-                          setVariants((arr) =>
-                            arr.map((x, i) => (i === idx ? { ...x, hppDelta: Number(e.target.value) || 0 } : x))
-                          )
-                        }
-                        placeholder="+HPP"
-                        className={`${inputCls} col-span-3 tabular-nums`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setVariants((arr) => arr.filter((_, i) => i !== idx))}
-                        className="col-span-1 min-h-[44px] flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-xl"
-                      >
-                        <Trash2 className="w-4 h-4" strokeWidth={1.75} />
-                      </button>
-                    </div>
-                  ))
+                  <div className="space-y-3">
+                    {variants.map((v, idx) => (
+                      <div key={v.id} className="bg-white border border-[#102120]/10 rounded-xl p-3 space-y-3">
+                        <div className="flex items-end gap-2">
+                          <div className="flex-1 min-w-0">
+                            <Field label={`Nama Varian ${idx + 1}`}>
+                              <input
+                                type="text"
+                                required
+                                value={v.name}
+                                onChange={(e) =>
+                                  setVariants((arr) =>
+                                    arr.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x))
+                                  )
+                                }
+                                placeholder="Misal: 3 Kg / 12 Kg"
+                                className={inputCls}
+                              />
+                            </Field>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setVariants((arr) => arr.filter((_, i) => i !== idx))}
+                            aria-label="Hapus varian"
+                            className="min-h-[44px] min-w-[44px] flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-xl shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                          </button>
+                        </div>
+
+                        <div className={`grid gap-3 ${mode === 'direct' ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2'}`}>
+                          <Field label="Harga Jual (Rp)">
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              min={0}
+                              value={v.price ?? 0}
+                              onChange={(e) => {
+                                const val = Math.max(0, Number(e.target.value) || 0);
+                                setVariants((arr) =>
+                                  arr.map((x, i) => (i === idx ? { ...x, price: val } : x))
+                                );
+                              }}
+                              className={`${inputCls} tabular-nums`}
+                            />
+                          </Field>
+                          <Field label="HPP / Modal (Rp)">
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              min={0}
+                              value={v.hpp ?? 0}
+                              onChange={(e) => {
+                                const val = Math.max(0, Number(e.target.value) || 0);
+                                setVariants((arr) =>
+                                  arr.map((x, i) => (i === idx ? { ...x, hpp: val } : x))
+                                );
+                              }}
+                              className={`${inputCls} tabular-nums`}
+                            />
+                          </Field>
+                          {mode === 'direct' && (
+                            <>
+                              <Field label="Stok">
+                                <input
+                                  type="number"
+                                  inputMode="decimal"
+                                  min={0}
+                                  step="0.01"
+                                  value={v.stock ?? 0}
+                                  onChange={(e) => {
+                                    const val = Math.max(0, Number(e.target.value) || 0);
+                                    setVariants((arr) =>
+                                      arr.map((x, i) => (i === idx ? { ...x, stock: val } : x))
+                                    );
+                                  }}
+                                  className={`${inputCls} tabular-nums`}
+                                />
+                              </Field>
+                              <Field label="Batas Stok">
+                                <input
+                                  type="number"
+                                  inputMode="decimal"
+                                  min={0}
+                                  step="0.01"
+                                  value={v.minStock ?? 0}
+                                  onChange={(e) => {
+                                    const val = Math.max(0, Number(e.target.value) || 0);
+                                    setVariants((arr) =>
+                                      arr.map((x, i) => (i === idx ? { ...x, minStock: val } : x))
+                                    );
+                                  }}
+                                  className={`${inputCls} tabular-nums`}
+                                />
+                              </Field>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
 
@@ -914,14 +1230,56 @@ export const CatalogView: React.FC<{
       </Modal>
 
       {/* Stock Adjustment Modal (Restock Moving Average, Opname, Waste) */}
+      {(() => {
+        const activeVar =
+          stockItem?.variants && adjVariantId
+            ? stockItem.variants.find((v) => v.id === adjVariantId) || null
+            : null;
+        const shownStock = activeVar
+          ? activeVar.stock ?? 0
+          : stockItem
+          ? getItemTotalStock(stockItem)
+          : 0;
+        const shownHpp = activeVar
+          ? typeof activeVar.hpp === 'number'
+            ? activeVar.hpp
+            : (stockItem?.hpp ?? 0) + (activeVar.hppDelta || 0)
+          : stockItem?.hpp ?? 0;
+        return (
       <Modal
         open={!!stockItem}
         onClose={() => setStockItem(null)}
         title={`Kelola Stok — ${stockItem?.name || ''}`}
-        subtitle={`Stok saat ini: ${formatQty(stockItem?.stock ?? 0, !!stockItem?.allowDecimal)} ${stockItem?.unit || ''} · HPP: ${formatRupiah(stockItem?.hpp ?? 0)}`}
+        subtitle={`${activeVar ? `${activeVar.name} · ` : ''}Stok saat ini: ${formatQty(shownStock, !!stockItem?.allowDecimal)} ${stockItem?.unit || ''} · HPP: ${formatRupiah(shownHpp)}`}
         maxWidth="max-w-md"
       >
         <form onSubmit={handleStockSubmit} className="space-y-4">
+          {stockItem?.variants && stockItem.variants.length > 0 && (
+            <Field label="Pilih Varian">
+              <select
+                value={adjVariantId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setAdjVariantId(nextId);
+                  const matched = stockItem.variants?.find((v) => v.id === nextId);
+                  if (matched) {
+                    const mHpp =
+                      typeof matched.hpp === 'number'
+                        ? matched.hpp
+                        : (stockItem.hpp ?? 0) + (matched.hppDelta || 0);
+                    setAdjCost(String(mHpp));
+                  }
+                }}
+                className={selectCls}
+              >
+                {stockItem.variants.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name} (Stok {formatQty(v.stock ?? 0, !!stockItem.allowDecimal)})
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
           <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#102120]/6">
             {(['restock', 'opname', 'waste'] as const).map((t) => (
               <button
@@ -1007,6 +1365,8 @@ export const CatalogView: React.FC<{
           </div>
         </form>
       </Modal>
+        );
+      })()}
     </div>
   );
 };

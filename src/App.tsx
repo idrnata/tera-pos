@@ -660,7 +660,7 @@ function MainApp() {
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 pb-28 lg:pb-8 px-safe">
+        <main className="flex-1 w-full max-w-7xl mx-auto pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))] lg:px-8 py-4 sm:py-6 pb-28 lg:pb-8">
           {isTesterMode && (
             <div className="mb-4 px-4 py-3 rounded-xl inset-surface flex flex-wrap items-center justify-between gap-2 text-xs text-[#3c524f]">
               <span>
@@ -730,8 +730,16 @@ function MainApp() {
               }}
               onAdjustStock={async (params) => {
                 if (isTesterMode) {
-                  const currentStock = Number(params.item.stock ?? 0);
-                  const currentHpp = Number(params.item.hpp ?? 0);
+                  const targetVar =
+                    params.variantId && Array.isArray(params.item.variants)
+                      ? params.item.variants.find((v) => v.id === params.variantId) || null
+                      : null;
+                  const currentStock = targetVar
+                    ? Number(targetVar.stock ?? 0)
+                    : Number(params.item.stock ?? 0);
+                  const currentHpp = targetVar
+                    ? Number(typeof targetVar.hpp === 'number' ? targetVar.hpp : params.item.hpp + (targetVar.hppDelta || 0))
+                    : Number(params.item.hpp ?? 0);
                   let qtyDelta = 0;
                   let newStock = currentStock;
                   let newAvgHpp = currentHpp;
@@ -749,14 +757,28 @@ function MainApp() {
                   const now = new Date().toISOString();
                   updateTesterBundle(activeBusiness.id, (prev) => ({
                     ...prev,
-                    items: prev.items.map((x) => (x.id === params.item.id ? { ...x, stock: newStock, hpp: newAvgHpp, updatedAt: now } : x)),
+                    items: prev.items.map((x) => {
+                      if (x.id !== params.item.id) return x;
+                      if (targetVar && Array.isArray(x.variants)) {
+                        const nextVariants = x.variants.map((v) =>
+                          v.id === targetVar.id
+                            ? { ...v, stock: newStock, hpp: newAvgHpp, hppDelta: Math.round(newAvgHpp - (x.hpp || 0)) }
+                            : v
+                        );
+                        const sumStock = roundQty(
+                          nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0)
+                        );
+                        return { ...x, variants: nextVariants, stock: sumStock, updatedAt: now };
+                      }
+                      return { ...x, stock: newStock, hpp: newAvgHpp, updatedAt: now };
+                    }),
                     movements: [
                       {
                         id: makeId('mov'),
                         businessId: activeBusiness.id,
                         ownerId: effectiveUid,
                         itemId: params.item.id,
-                        itemName: params.item.name,
+                        itemName: targetVar ? `${params.item.name} (${targetVar.name})` : params.item.name,
                         type: params.type,
                         qtyDelta,
                         unit: params.item.unit,
@@ -926,9 +948,18 @@ function MainApp() {
                   updateTesterBundle(activeBusiness.id, (prev) => {
                     const nextItems = prev.items.map((it) => {
                       if (it.mode !== 'direct') return it;
-                      const used = payload.lines
-                        .filter((l) => l.itemId === it.id && !l.isPassThrough)
-                        .reduce((s, l) => s + l.effectiveQty, 0);
+                      const rel = payload.lines.filter((l) => l.itemId === it.id && !l.isPassThrough);
+                      if (rel.length === 0) return it;
+                      if (Array.isArray(it.variants) && it.variants.some((v) => typeof v.stock === 'number')) {
+                        const nextVariants = it.variants.map((v) => {
+                          if (typeof v.stock !== 'number') return v;
+                          const usedV = rel.filter((l) => l.variantId === v.id).reduce((s, l) => s + l.effectiveQty, 0);
+                          return usedV > 0 ? { ...v, stock: Math.max(0, roundQty(v.stock - usedV)) } : v;
+                        });
+                        const sumStock = roundQty(nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0));
+                        return { ...it, variants: nextVariants, stock: sumStock };
+                      }
+                      const used = rel.reduce((s, l) => s + l.effectiveQty, 0);
                       return used > 0 ? { ...it, stock: Math.max(0, roundQty((it.stock ?? 0) - used)) } : it;
                     });
                     const nextCustomers = customer && payload.balanceDue > 0
@@ -1017,7 +1048,18 @@ function MainApp() {
                     ),
                     items: prev.items.map((it) => {
                       if (it.mode !== 'direct') return it;
-                      const ret = tx.lines.filter((l) => l.itemId === it.id && !l.isPassThrough).reduce((s, l) => s + l.effectiveQty, 0);
+                      const rel = tx.lines.filter((l) => l.itemId === it.id && !l.isPassThrough);
+                      if (rel.length === 0) return it;
+                      if (Array.isArray(it.variants) && it.variants.some((v) => typeof v.stock === 'number')) {
+                        const nextVariants = it.variants.map((v) => {
+                          if (typeof v.stock !== 'number') return v;
+                          const retV = rel.filter((l) => l.variantId === v.id).reduce((s, l) => s + l.effectiveQty, 0);
+                          return retV > 0 ? { ...v, stock: roundQty(v.stock + retV) } : v;
+                        });
+                        const sumStock = roundQty(nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0));
+                        return { ...it, variants: nextVariants, stock: sumStock };
+                      }
+                      const ret = rel.reduce((s, l) => s + l.effectiveQty, 0);
                       return ret > 0 ? { ...it, stock: roundQty((it.stock ?? 0) + ret) } : it;
                     }),
                     customers: customer && tx.balanceDue > 0
