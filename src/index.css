@@ -40,12 +40,11 @@
     -moz-osx-font-smoothing: grayscale;
   }
 
-  /* Critical iOS Safari anti-auto-zoom: keep all form controls >= 16px on touch devices */
+  /* Uniform form control typography */
   input,
   select,
   textarea {
     box-sizing: border-box;
-    font-size: 16px !important;
     font-family: var(--font-sans) !important;
     font-weight: 400;
     font-style: normal;
@@ -62,15 +61,6 @@
     font-weight: 400;
     letter-spacing: normal;
     color: #7c908d;
-  }
-
-  /* Match regular body text size (14px) on non-touch desktop without affecting mobile Safari zoom */
-  @media (hover: hover) and (pointer: fine) {
-    input,
-    select,
-    textarea {
-      font-size: 14px !important;
-    }
   }
 
   select,
@@ -101,6 +91,25 @@
   a,
   [role="button"] {
     touch-action: manipulation;
+  }
+}
+
+/* Unlayered so no Tailwind utility class (e.g. text-xs) can lower computed font-size below 16px on mobile Safari */
+input,
+select,
+textarea,
+input::placeholder,
+textarea::placeholder {
+  font-size: 16px !important;
+}
+
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) and (any-pointer: fine) {
+  input,
+  select,
+  textarea,
+  input::placeholder,
+  textarea::placeholder {
+    font-size: 14px !important;
   }
 }
 

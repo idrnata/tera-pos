@@ -409,17 +409,11 @@ export const CatalogView: React.FC<{
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Katalog Universal</h1>
-          <p className="text-xs text-[#556b68] mt-1">
-            Barang, komponen, maupun jasa dengan aturan satuan dan varian fleksibel.
-          </p>
-        </div>
-        <button type="button" onClick={openCreate} className={primaryBtnCls}>
-          <Plus className="w-4 h-4" strokeWidth={1.75} />
-          <span>Tambah Item</span>
-        </button>
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Katalog Universal</h1>
+        <p className="text-xs text-[#556b68] mt-1">
+          Barang, komponen, maupun jasa dengan aturan satuan dan varian fleksibel.
+        </p>
       </div>
 
       {/* Filter Toolbar */}
@@ -479,6 +473,15 @@ export const CatalogView: React.FC<{
               <List className="w-4 h-4" strokeWidth={1.75} />
             </button>
           </div>
+          <button
+            type="button"
+            onClick={openCreate}
+            aria-label="Tambah Item"
+            title="Tambah Item"
+            className="h-[44px] w-11 rounded-xl bg-[#0F766E] text-white hover:bg-[#0D625C] active:scale-[0.99] flex items-center justify-center shrink-0 transition-all"
+          >
+            <Plus className="w-5 h-5" strokeWidth={1.75} />
+          </button>
         </div>
       </div>
 
