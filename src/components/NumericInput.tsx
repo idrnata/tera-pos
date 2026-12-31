@@ -205,7 +205,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
 
   return (
     <div className={`min-w-0 ${wrapperClassName}`}>
-      <div className="relative flex items-center">
+      <div className="relative flex items-center min-w-0">
         <input
           ref={inputRef}
           id={id}
@@ -227,7 +227,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
           }}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
-          className={`${compact ? compactInputCls : inputCls} tabular-nums ${padRight} ${className}`}
+          className={`${compact ? compactInputCls : inputCls} min-w-0 tabular-nums ${padRight} ${className}`}
         />
         {!hideCalcButton && (
           <button

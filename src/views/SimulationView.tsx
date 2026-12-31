@@ -481,13 +481,13 @@ export const SimulationView: React.FC<{
               {/* Tax / Service / PPh / Discount / Rounding toggles */}
               <div className="pt-3 border-t border-[#102120]/7 grid sm:grid-cols-2 gap-3">
                 <Field label="Diskon Nota">
-                  <div className="flex gap-2">
+                  <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-2 items-start">
                     <select
                       value={settings.notaDiscountType}
                       onChange={(e) =>
                         setSettings((s) => ({ ...s, notaDiscountType: e.target.value as 'percent' | 'fixed' }))
                       }
-                      className={`${selectCls} w-24 shrink-0`}
+                      className={selectCls}
                     >
                       <option value="percent">%</option>
                       <option value="fixed">Rp</option>
@@ -500,7 +500,6 @@ export const SimulationView: React.FC<{
                       onValueChange={(num) =>
                         setSettings((s) => ({ ...s, notaDiscountValue: num }))
                       }
-                      wrapperClassName="flex-1"
                       calcTitle={settings.notaDiscountType === 'percent' ? 'Diskon Nota (%)' : 'Diskon Nota (Rp)'}
                     />
                   </div>

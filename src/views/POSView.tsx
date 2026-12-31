@@ -39,6 +39,7 @@ import type {
   Channel,
   ChargeItem,
   Customer,
+  CustomerTier,
   DocType,
   ItemVariant,
   PaymentEntry,
@@ -67,7 +68,7 @@ interface HeldCart {
   customerId: string;
 }
 
-const PAYMENT_METHODS = ['Tunai', 'QRIS', 'Transfer Bank', 'Debit/Kredit', 'E-Wallet'];
+const PAYMENT_METHODS = ['Tunai', 'QRIS', 'Transfer', 'Debit/Kredit'];
 
 export const POSView: React.FC<{
   business: Business;
@@ -77,6 +78,9 @@ export const POSView: React.FC<{
   activeShift: Shift | null;
   activeRole: StaffRole;
   maxDiscountPct: number;
+  onSaveCustomer?: (
+    payload: Omit<Customer, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>
+  ) => Promise<string>;
   onCreateTransaction: (params: {
     payload: Omit<Transaction, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>;
     customer?: Customer | null;
@@ -97,6 +101,7 @@ export const POSView: React.FC<{
   activeShift,
   activeRole,
   maxDiscountPct,
+  onSaveCustomer,
   onCreateTransaction,
   onUpdateOrderStatus,
   onAddPayment,
@@ -149,6 +154,13 @@ export const POSView: React.FC<{
   ]);
   const [pinInput, setPinInput] = useState('');
   const [busy, setBusy] = useState(false);
+
+  // Quick-add Customer modal state
+  const [quickCustOpen, setQuickCustOpen] = useState(false);
+  const [quickCustName, setQuickCustName] = useState('');
+  const [quickCustPhone, setQuickCustPhone] = useState('');
+  const [quickCustTier, setQuickCustTier] = useState<CustomerTier>('retail');
+  const [savingQuickCust, setSavingQuickCust] = useState(false);
 
   // History / Order / Void / Shift modals
   const [historyFilter, setHistoryFilter] = useState<'all' | 'active_order' | 'unpaid' | 'voided'>('all');
@@ -535,37 +547,50 @@ export const POSView: React.FC<{
 
       {/* Customer & channel selectors */}
       <div className="grid grid-cols-2 gap-2 py-3 border-b border-[#102120]/8">
-        <select
-          value={customerId}
-          onChange={(e) => {
-            const nextId = e.target.value;
-            setCustomerId(nextId);
-            repriceCartLines(channel, nextId);
-          }}
-          className={selectCls}
-          aria-label="Pilih pelanggan"
-        >
-          <option value="">Umum</option>
-          {customers.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-        <select
-          value={channel}
-          onChange={(e) => {
-            const nextChannel = e.target.value as Channel;
-            setChannel(nextChannel);
-            repriceCartLines(nextChannel, customerId);
-          }}
-          className={selectCls}
-          aria-label="Kanal jual"
-        >
-          <option value="takeaway">Reguler / Takeaway</option>
-          <option value="dine_in">Dine-in</option>
-          <option value="online">Online / Ojol</option>
-        </select>
+        <Field label="Pelanggan">
+          <select
+            value={customerId}
+            onChange={(e) => {
+              const nextId = e.target.value;
+              if (nextId === '__new__') {
+                setQuickCustName('');
+                setQuickCustPhone('');
+                setQuickCustTier('retail');
+                setQuickCustOpen(true);
+                return;
+              }
+              setCustomerId(nextId);
+              repriceCartLines(channel, nextId);
+            }}
+            className={selectCls}
+            aria-label="Pilih pelanggan"
+          >
+            <option value="">Umum</option>
+            {customers.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+                {c.tier !== 'retail' ? ` (${c.tier === 'member' ? 'Member' : 'Grosir'})` : ''}
+              </option>
+            ))}
+            {onSaveCustomer && <option value="__new__">+ Pelanggan Baru</option>}
+          </select>
+        </Field>
+        <Field label="Kanal Jual">
+          <select
+            value={channel}
+            onChange={(e) => {
+              const nextChannel = e.target.value as Channel;
+              setChannel(nextChannel);
+              repriceCartLines(nextChannel, customerId);
+            }}
+            className={selectCls}
+            aria-label="Kanal jual"
+          >
+            <option value="takeaway">Reguler / Takeaway</option>
+            <option value="dine_in">Dine-in</option>
+            <option value="online">Online / Ojol</option>
+          </select>
+        </Field>
       </div>
 
       {/* Line items */}
@@ -1026,7 +1051,7 @@ export const POSView: React.FC<{
                           onClick={() => {
                             setPayTx(tx);
                             setPayAmount(String(tx.balanceDue));
-                            setPayMethod('Transfer Bank');
+                            setPayMethod('Transfer');
                           }}
                           className="min-h-[44px] px-3 rounded-xl bg-white border border-[#102120]/12 text-[#0F766E] text-xs font-medium inline-flex items-center gap-2 hover:bg-[#f4f8f7]"
                         >
@@ -1129,7 +1154,7 @@ export const POSView: React.FC<{
         maxWidth="max-w-lg"
       >
         <form onSubmit={submitCheckout} className="space-y-4">
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#102120]/6 h-[44px]">
+          <div className="grid grid-flow-col auto-cols-fr gap-1 p-1 rounded-xl bg-[#102120]/6 h-[44px]">
             <button
               type="button"
               onClick={() => setDocType('sale')}
@@ -1159,13 +1184,13 @@ export const POSView: React.FC<{
 
           <div className="grid sm:grid-cols-2 gap-3">
             <Field label="Diskon Nota">
-              <div className="flex gap-2">
+              <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-2 items-start">
                 <select
                   value={settings.notaDiscountType}
                   onChange={(e) =>
                     setSettings((s) => ({ ...s, notaDiscountType: e.target.value as 'percent' | 'fixed' }))
                   }
-                  className={`${selectCls} w-24 shrink-0`}
+                  className={selectCls}
                 >
                   <option value="percent">%</option>
                   <option value="fixed">Rp</option>
@@ -1178,7 +1203,6 @@ export const POSView: React.FC<{
                   onValueChange={(num) =>
                     setSettings((s) => ({ ...s, notaDiscountValue: num }))
                   }
-                  wrapperClassName="flex-1"
                   calcTitle={settings.notaDiscountType === 'percent' ? 'Diskon Nota (%)' : 'Diskon Nota (Rp)'}
                 />
               </div>
@@ -1250,13 +1274,19 @@ export const POSView: React.FC<{
               const showQrisBtn = p.method === 'QRIS' && rowAmount > 0 && !!business.qrisStaticPayload;
               return (
                 <div key={p.id} className="space-y-2">
-                  <div className="grid grid-cols-12 gap-2 items-center">
+                  <div
+                    className={
+                      payments.length > 1
+                        ? 'grid grid-cols-[minmax(0,5fr)_minmax(0,6fr)_44px] gap-2 items-center'
+                        : 'grid grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-2 items-center'
+                    }
+                  >
                     <select
                       value={p.method}
                       onChange={(e) =>
                         setPayments((arr) => arr.map((x, i) => (i === idx ? { ...x, method: e.target.value } : x)))
                       }
-                      className={`${selectCls} col-span-5`}
+                      className={selectCls}
                     >
                       {PAYMENT_METHODS.map((m) => (
                         <option key={m} value={m}>
@@ -1271,14 +1301,14 @@ export const POSView: React.FC<{
                         setPayments((arr) => arr.map((x, i) => (i === idx ? { ...x, amount: raw } : x)))
                       }
                       placeholder="Nominal Rp"
-                      wrapperClassName="col-span-6"
                       calcTitle={`Nominal ${p.method} (Rp)`}
                     />
                     {payments.length > 1 && (
                       <button
                         type="button"
                         onClick={() => setPayments((arr) => arr.filter((_, i) => i !== idx))}
-                        className="col-span-1 min-h-[44px] flex items-center justify-center text-rose-600"
+                        aria-label="Hapus metode bayar"
+                        className="min-h-[44px] min-w-[44px] flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-xl"
                       >
                         <Trash2 className="w-4 h-4" strokeWidth={1.75} />
                       </button>
@@ -1593,6 +1623,99 @@ export const POSView: React.FC<{
           setQrisTarget(null);
         }}
       />
+
+      {/* Quick-add Customer Modal */}
+      <Modal
+        open={quickCustOpen}
+        onClose={() => setQuickCustOpen(false)}
+        title="Tambah Pelanggan Baru"
+        subtitle="Dipakai untuk harga member/grosir dan pencatatan piutang/invoice."
+        maxWidth="max-w-sm"
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!onSaveCustomer || !quickCustName.trim()) return;
+            setSavingQuickCust(true);
+            try {
+              const newId = await onSaveCustomer({
+                name: quickCustName.trim(),
+                phone: quickCustPhone.trim(),
+                tier: quickCustTier,
+                receivableBalance: 0,
+              });
+              setCustomerId(newId);
+              // Reprice cart lines with the newly selected tier immediately
+              const nextTier = quickCustTier;
+              setLines((prev) =>
+                prev.map((line) => {
+                  const catalogItem = items.find((i) => i.id === line.itemId);
+                  if (!catalogItem) return line;
+                  const variantObj = line.variantId
+                    ? catalogItem.variants?.find((v) => v.id === line.variantId)
+                    : undefined;
+                  const nextUnitPrice = resolveEffectiveUnitPrice(
+                    catalogItem,
+                    line.effectiveQty,
+                    channel,
+                    nextTier,
+                    variantObj
+                  );
+                  return { ...line, unitPrice: nextUnitPrice };
+                })
+              );
+              setQuickCustOpen(false);
+            } finally {
+              setSavingQuickCust(false);
+            }
+          }}
+          className="space-y-4"
+        >
+          <Field label="Nama Pelanggan *">
+            <input
+              type="text"
+              required
+              autoFocus
+              value={quickCustName}
+              onChange={(e) => setQuickCustName(e.target.value)}
+              placeholder="Misal: Budi Santoso / Warung Maju"
+              className={inputCls}
+            />
+          </Field>
+          <Field label="No. HP / WhatsApp (Opsional)">
+            <input
+              type="text"
+              value={quickCustPhone}
+              onChange={(e) => setQuickCustPhone(e.target.value)}
+              placeholder="0812-xxxx-xxxx"
+              className={inputCls}
+            />
+          </Field>
+          <Field label="Kategori Harga">
+            <select
+              value={quickCustTier}
+              onChange={(e) => setQuickCustTier(e.target.value as CustomerTier)}
+              className={selectCls}
+            >
+              <option value="retail">Reguler</option>
+              <option value="member">Member (Harga Khusus)</option>
+              <option value="wholesale">Grosir / Agen</option>
+            </select>
+          </Field>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setQuickCustOpen(false)}
+              className={secondaryBtnCls}
+            >
+              Batal
+            </button>
+            <button type="submit" disabled={savingQuickCust} className={primaryBtnCls}>
+              {savingQuickCust ? 'Menyimpan...' : 'Simpan Pelanggan'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };

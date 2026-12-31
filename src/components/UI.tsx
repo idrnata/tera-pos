@@ -36,7 +36,7 @@ export function Field({
   children: React.ReactNode;
 }) {
   return (
-    <label className="block space-y-1">
+    <label className="block space-y-1 min-w-0">
       <span className="block text-xs font-medium text-[#3c524f]">{label}</span>
       {children}
       {hint && <span className="block text-xs text-[#697f7c] pt-1">{hint}</span>}
@@ -63,7 +63,7 @@ export function SwitchRow({
       role="switch"
       aria-checked={checked}
     >
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <div className="text-sm font-medium text-[#102120]">{label}</div>
         {description && <div className="text-xs text-[#617774] mt-1">{description}</div>}
       </div>
@@ -122,7 +122,7 @@ export function Modal({
             <X className="w-5 h-5" strokeWidth={1.75} />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto px-4 pt-4 sm:px-6 sm:pt-6 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-[max(1.5rem,env(safe-area-inset-bottom))]">{children}</div>
+        <div className="flex-1 overflow-y-auto overflow-x-hidden px-4 pt-4 sm:px-6 sm:pt-6 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-[max(1.5rem,env(safe-area-inset-bottom))]">{children}</div>
       </div>
     </div>
   );

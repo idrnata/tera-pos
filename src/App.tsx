@@ -954,6 +954,22 @@ function MainApp() {
               activeShift={activeShift}
               activeRole={activeRole}
               maxDiscountPct={maxDiscountPct}
+              onSaveCustomer={async (payload) => {
+                if (isTesterMode) {
+                  const id = makeId('cst');
+                  const now = new Date().toISOString();
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    customers: [{ ...payload, id, businessId: activeBusiness.id, ownerId: effectiveUid, createdAt: now, updatedAt: now }, ...prev.customers],
+                  }));
+                  showToast('Pelanggan disimpan.');
+                  return id;
+                }
+                const id = await saveCustomer(effectiveUid, activeBusiness.id, payload);
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast('Pelanggan disimpan.');
+                return id;
+              }}
               onCreateTransaction={async ({ payload, customer }) => {
                 if (isTesterMode) {
                   const id = makeId('trx');
