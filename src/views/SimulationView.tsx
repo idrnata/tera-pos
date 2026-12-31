@@ -203,10 +203,10 @@ export const SimulationView: React.FC<{
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
+        <div className="hidden md:block">
           <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Simulasi &amp; Kalkulator</h1>
           <p className="text-xs text-[#556b68] mt-1">
-            Hitung estimasi tagihan klien atau simulasi margin HPP tanpa mengubah stok maupun omzet.
+            Hitung estimasi tagihan atau margin HPP tanpa ubah stok &amp; omzet.
           </p>
         </div>
         <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1">
@@ -667,7 +667,7 @@ export const SimulationView: React.FC<{
 
             {canViewHpp && (
               <div className="p-4 rounded-xl inset-surface space-y-2 text-xs tabular-nums">
-                <div className="font-semibold text-[#102120]">Panel Internal Owner (Disembunyikan dari Klien)</div>
+                <div className="font-semibold text-[#102120]">Panel Owner (Khusus Internal)</div>
                 <div className="flex justify-between text-[#3c524f]">
                   <span>Estimasi HPP</span>
                   <span className="font-medium">{formatRupiah(summary.hppTotal)}</span>

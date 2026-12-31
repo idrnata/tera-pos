@@ -80,8 +80,8 @@ export const AdminView: React.FC<{
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
+      <div className="flex flex-wrap items-end justify-end md:justify-between gap-4">
+        <div className="hidden md:block">
           <div className="flex items-center gap-2 text-[#0F766E]">
             <ShieldCheck className="w-5 h-5" strokeWidth={1.9} />
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#102120]">
@@ -89,7 +89,7 @@ export const AdminView: React.FC<{
             </h1>
           </div>
           <p className="text-sm text-[#59706d] mt-1">
-            Pantau pengguna dan usaha yang terdaftar. Masuk sebagai {adminEmail}.
+            Pantau akun dan usaha terdaftar ({adminEmail}).
           </p>
         </div>
         <button
@@ -182,7 +182,7 @@ export const AdminView: React.FC<{
           <EmptyState
             icon={<Store className="w-5 h-5" strokeWidth={1.75} />}
             title="Belum ada usaha ditemukan"
-            description="Coba ubah kata kunci pencarian atau tunggu pemilik usaha membuat profil baru."
+            description="Ubah kata kunci pencarian atau tunggu usaha baru dibuat."
           />
         ) : (
           <div className="solid-card rounded-2xl overflow-hidden">
@@ -231,7 +231,7 @@ export const AdminView: React.FC<{
         <EmptyState
           icon={<Users className="w-5 h-5" strokeWidth={1.75} />}
           title="Belum ada pengguna ditemukan"
-          description="Akun yang masuk menggunakan Google akan otomatis tercatat di sini."
+          description="Akun yang login Google akan muncul di sini."
         />
       ) : (
         <div className="solid-card rounded-2xl overflow-hidden">

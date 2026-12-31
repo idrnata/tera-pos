@@ -818,7 +818,7 @@ export const POSView: React.FC<{
               <EmptyState
                 icon={<ShoppingCart className="w-6 h-6" strokeWidth={1.75} />}
                 title="Tidak ada item"
-                description="Tambahkan barang atau jasa di tab Katalog terlebih dahulu."
+                description="Tambahkan item di tab Katalog dahulu."
               />
             ) : viewMode === 'list' ? (
               <div className="solid-card rounded-2xl divide-y divide-[#102120]/7 overflow-hidden mb-20 md:mb-0">
@@ -953,8 +953,8 @@ export const POSView: React.FC<{
           {filteredHistory.length === 0 ? (
             <EmptyState
               icon={<Clock className="w-6 h-6" strokeWidth={1.75} />}
-              title="Belum ada transaksi di filter ini"
-              description="Transaksi baru, order berstatus, atau invoice akan muncul di sini."
+              title="Belum ada transaksi"
+              description="Transaksi, order, dan invoice akan tampil di sini."
             />
           ) : (
             <div className="space-y-3">
@@ -1459,7 +1459,7 @@ export const POSView: React.FC<{
         open={!!voidTx}
         onClose={() => setVoidTx(null)}
         title={`Void Transaksi — ${voidTx?.docNumber || ''}`}
-        subtitle="Stok barang akan dikembalikan otomatis dan alasan tercatat di log."
+        subtitle="Stok barang otomatis kembali ke katalog."
         maxWidth="max-w-sm"
       >
         <form onSubmit={handleConfirmVoid} className="space-y-4">
@@ -1629,7 +1629,7 @@ export const POSView: React.FC<{
         open={quickCustOpen}
         onClose={() => setQuickCustOpen(false)}
         title="Tambah Pelanggan Baru"
-        subtitle="Dipakai untuk harga member/grosir dan pencatatan piutang/invoice."
+        subtitle="Untuk harga member/grosir dan piutang."
         maxWidth="max-w-sm"
       >
         <form
@@ -1675,7 +1675,6 @@ export const POSView: React.FC<{
             <input
               type="text"
               required
-              autoFocus
               value={quickCustName}
               onChange={(e) => setQuickCustName(e.target.value)}
               placeholder="Misal: Budi Santoso / Warung Maju"

@@ -105,8 +105,8 @@ export const HomeView: React.FC<{
   return (
     <div className="space-y-6">
       {/* Header Row */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
+      <div className="flex flex-wrap items-end justify-end md:justify-between gap-4">
+        <div className="hidden md:block">
           <p className="text-xs font-medium text-[#59706d]">
             {business.category || 'Usaha Universal'} · {business.taxEnabled ? `${business.taxLabel} ${business.taxRate}%` : 'Tanpa Pajak'}
           </p>

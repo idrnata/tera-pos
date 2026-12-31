@@ -664,7 +664,7 @@ function MainApp() {
           {isTesterMode && (
             <div className="mb-4 px-4 py-3 rounded-xl inset-surface flex flex-wrap items-center justify-between gap-2 text-xs text-[#3c524f]">
               <span>
-                Mode Tester aktif — 4 usaha contoh &amp; transaksi uji tersimpan sementara di browser.
+                Mode Tester — data uji tersimpan lokal di browser.
               </span>
               <button
                 type="button"

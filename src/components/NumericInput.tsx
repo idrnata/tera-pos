@@ -9,7 +9,13 @@ import {
   hasMathOperator,
   roundToMaxDecimals,
 } from '../lib/numberInput';
-import { compactInputCls, inputCls, primaryBtnCls, secondaryBtnCls } from './UI';
+import {
+  compactInputCls,
+  inputCls,
+  primaryBtnCls,
+  secondaryBtnCls,
+  useModalScrollLock,
+} from './UI';
 
 export interface NumericInputProps {
   value: number | string | undefined;
@@ -64,6 +70,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
   const [calcOpen, setCalcOpen] = useState(false);
   const [calcExpr, setCalcExpr] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
+  useModalScrollLock(calcOpen);
 
   const formattedExternal = useMemo(
     () => formatIdNumber(value, effectiveMaxDec),
@@ -147,6 +154,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
 
   const openCalculator = () => {
     if (disabled) return;
+    inputRef.current?.blur();
     const base = activeText.trim() || '';
     const normalized = base.replace(/\s+/g, '');
     setCalcExpr(normalized);
@@ -258,11 +266,11 @@ export const NumericInput: React.FC<NumericInputProps> = ({
 
       {calcOpen && (
         <div
-          className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-[#0b1b1a]/40 backdrop-blur-xs p-0 sm:p-4 no-print"
+          className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-[#0b1b1a]/45 p-0 sm:p-4 no-print"
           onClick={() => setCalcOpen(false)}
         >
           <div
-            className="w-full max-w-xs bg-[#f7faf9] sm:rounded-3xl rounded-t-3xl border border-white/90 shadow-2xl overflow-hidden"
+            className="w-full max-w-xs max-h-[90svh] bg-[#f7faf9] sm:rounded-3xl rounded-t-3xl border border-white/90 shadow-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-[#102120]/8 bg-white/90">

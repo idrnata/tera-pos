@@ -34,7 +34,6 @@
       radial-gradient(circle at 88% 10%, rgba(94, 234, 212, 0.12), transparent 40%),
       radial-gradient(circle at 50% 96%, rgba(15, 118, 110, 0.06), transparent 48%),
       var(--color-canvas);
-    background-attachment: fixed;
     color: var(--color-ink);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;

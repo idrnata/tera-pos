@@ -409,10 +409,10 @@ export const CatalogView: React.FC<{
 
   return (
     <div className="space-y-6">
-      <div>
+      <div className="hidden md:block">
         <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Katalog Universal</h1>
         <p className="text-xs text-[#556b68] mt-1">
-          Barang, komponen, maupun jasa dengan aturan satuan dan varian fleksibel.
+          Barang, komponen, dan jasa dengan aturan satuan dan varian.
         </p>
       </div>
 
@@ -489,7 +489,7 @@ export const CatalogView: React.FC<{
         <EmptyState
           icon={<Package className="w-6 h-6" strokeWidth={1.75} />}
           title="Belum ada item di katalog"
-          description="Cukup isi Nama, Satuan Jual, dan Harga Jual untuk mulai. Fitur komponen, varian, desimal, dan pajak dapat dinyalakan kapan saja."
+          description="Isi Nama, Satuan Jual, dan Harga Jual untuk mulai."
           action={
             <button type="button" onClick={openCreate} className={primaryBtnCls}>
               <Plus className="w-4 h-4" strokeWidth={1.75} />
@@ -756,7 +756,7 @@ export const CatalogView: React.FC<{
         open={editorOpen}
         onClose={() => setEditorOpen(false)}
         title={editing ? `Ubah Item — ${editing.name}` : 'Tambah Item Baru'}
-        subtitle="Isi 3 kolom wajib untuk mulai cepat, aktifkan opsi lanjutan sesuai kebutuhan."
+        subtitle="Isi 3 kolom wajib untuk mulai cepat."
         maxWidth="max-w-2xl"
       >
         <form onSubmit={handleSave} className="space-y-4">
@@ -833,7 +833,7 @@ export const CatalogView: React.FC<{
           <div className="pt-2 border-t border-[#102120]/8">
             <SwitchRow
               label="Tampilkan Opsi Lanjutan"
-              description="Satuan desimal, minimum order, konversi, HPP/komponen, varian, multi-harga, barcode & pajak"
+              description="Satuan, HPP, komponen, varian, multi-harga & pajak"
               checked={showAdvanced}
               onChange={setShowAdvanced}
             />
@@ -904,7 +904,7 @@ export const CatalogView: React.FC<{
                 {variants.length > 0 ? (
                   <div className="space-y-2 text-xs text-[#556b68] leading-relaxed">
                     <p>
-                      Item ini memakai varian, jadi <span className="font-semibold text-[#102120]">Harga Jual, HPP, Stok{mode === 'direct' ? ', dan Supplier' : ''}</span> diatur masing-masing di bagian <span className="font-semibold text-[#102120]">Varian</span> di bawah.
+                      <span className="font-semibold text-[#102120]">Harga Jual, HPP, Stok{mode === 'direct' ? ', dan Supplier' : ''}</span> diatur per varian di bawah.
                     </p>
                     {mode === 'direct' && (
                       <p className="tabular-nums text-[#102120] font-medium">
@@ -1009,7 +1009,7 @@ export const CatalogView: React.FC<{
                       ))}
                     </select>
                     <p className="text-xs text-[#697f7c]">
-                      Otomatis terpilih saat mencatat stok masuk untuk barang ini.
+                      Otomatis dipilih saat Stok Masuk.
                     </p>
                   </div>
                 )}
@@ -1124,7 +1124,7 @@ export const CatalogView: React.FC<{
                   <div>
                     <h4 className="text-xs font-semibold text-[#102120]">Varian</h4>
                     <p className="text-xs text-[#556b68] mt-1">
-                      Atur barcode, harga jual, HPP, stok, multi-harga, dan harga grosir berbeda untuk tiap varian.
+                      Atur barcode, harga, HPP, stok, dan grosir per varian.
                     </p>
                   </div>
                   <button
@@ -1160,7 +1160,7 @@ export const CatalogView: React.FC<{
                   </button>
                 </div>
                 {variants.length === 0 ? (
-                  <p className="text-xs text-[#697f7c]">Contoh: Gas 3 Kg, 5.5 Kg, 12 Kg atau Regular, Large.</p>
+                  <p className="text-xs text-[#697f7c]">Contoh: 3 Kg, 12 Kg atau Regular, Large.</p>
                 ) : (
                   <div className="space-y-3">
                     {variants.map((v, idx) => (
@@ -1476,7 +1476,7 @@ export const CatalogView: React.FC<{
                 {variants.length > 0 ? (
                   <div className="space-y-2 text-xs text-[#556b68] leading-relaxed">
                     <p>
-                      Item ini memakai varian, jadi <span className="font-semibold text-[#102120]">Harga Online / Ojol, Harga Member, dan Harga Grosir</span> diatur masing-masing di bagian <span className="font-semibold text-[#102120]">Varian</span> di atas.
+                      <span className="font-semibold text-[#102120]">Harga Online, Member &amp; Grosir</span> diatur per varian di atas.
                     </p>
                     <p className="tabular-nums text-[#102120] font-medium">
                       {
@@ -1488,7 +1488,7 @@ export const CatalogView: React.FC<{
                             (v.priceTiers?.length ?? 0) > 0
                         ).length
                       }{' '}
-                      dari {variants.length} varian memiliki aturan multi-harga atau harga grosir.
+                      dari {variants.length} varian punya harga khusus.
                     </p>
                   </div>
                 ) : (
@@ -1579,7 +1579,7 @@ export const CatalogView: React.FC<{
               <div className="inset-surface rounded-xl p-4 divide-y divide-[#102120]/7">
                 <SwitchRow
                   label="Biaya Titipan / Non-Omzet"
-                  description="Contoh: materai, PNBP, titipan ongkir (bebas diskon, pajak & PPh)"
+                  description="Contoh: materai, ongkir (bebas diskon & pajak)"
                   checked={isPassThrough}
                   onChange={setIsPassThrough}
                 />
@@ -1589,7 +1589,7 @@ export const CatalogView: React.FC<{
                     <SwitchRow label="Boleh Kena Diskon Nota" checked={discountable} onChange={setDiscountable} />
                     <SwitchRow
                       label="Objek Potongan PPh"
-                      description="Untuk honorarium jasa profesional / transaksi B2B"
+                      description="Untuk jasa profesional / transaksi B2B"
                       checked={pphApplicable}
                       onChange={setPphApplicable}
                     />
@@ -1716,7 +1716,7 @@ export const CatalogView: React.FC<{
 
           {adjType === 'restock' && (
             <>
-              <Field label={`Harga Beli per ${stockItem?.unit} (Rp)`} hint="Otomatis menghitung ulang HPP rata-rata (Moving Average).">
+              <Field label={`Harga Beli per ${stockItem?.unit} (Rp)`} hint="Otomatis hitung ulang HPP rata-rata.">
                 <NumericInput
                   min={0}
                   value={adjCost}
@@ -1786,7 +1786,7 @@ export const CatalogView: React.FC<{
         open={quickSupTarget !== null}
         onClose={() => setQuickSupTarget(null)}
         title="Tambah Supplier Baru"
-        subtitle="Langsung tersimpan ke daftar supplier dan dipilih otomatis."
+        subtitle="Tersimpan ke daftar supplier dan langsung dipilih."
         maxWidth="max-w-sm"
       >
         <form onSubmit={handleQuickSaveSupplier} className="space-y-4">
@@ -1794,7 +1794,6 @@ export const CatalogView: React.FC<{
             <input
               type="text"
               required
-              autoFocus
               value={quickSupName}
               onChange={(e) => setQuickSupName(e.target.value)}
               placeholder="Misal: PT Sumber Jaya / Agen Gas"

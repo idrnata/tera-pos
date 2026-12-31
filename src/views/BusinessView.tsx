@@ -357,11 +357,11 @@ export const BusinessView: React.FC<{
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
+      <div className="flex flex-wrap items-end justify-end md:justify-between gap-4">
+        <div className="hidden md:block">
           <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Manajemen Bisnis</h1>
           <p className="text-xs text-[#556b68] mt-1">
-            Laporan laba bersih, pajak, pelanggan, supplier, beban operasional, shift, dan pengaturan usaha.
+            Laporan laba, kontak, pengeluaran, shift, dan pengaturan usaha.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -609,7 +609,7 @@ export const BusinessView: React.FC<{
             <EmptyState
               icon={<Wallet className="w-6 h-6" strokeWidth={1.75} />}
               title="Belum ada pengeluaran"
-              description="Catat sewa, listrik, gaji, atau promosi untuk menghitung Laba Bersih otomatis."
+              description="Catat sewa, listrik, gaji, atau biaya operasional lain."
             />
           ) : (
             <div className="divide-y divide-[#102120]/7">
@@ -694,7 +694,7 @@ export const BusinessView: React.FC<{
                 ))}
               </select>
             </Field>
-            <Field label="Simulasi Tampilan Role" hint="Uji tampilan Kasir (tanpa HPP) atau Staf (hanya antrean order).">
+            <Field label="Simulasi Tampilan Role" hint="Uji tampilan Kasir (tanpa HPP) atau Staf.">
               <select value={activeRole} onChange={(e) => onChangeActiveRole(e.target.value as StaffRole)} className={selectCls}>
                 {(Object.keys(ROLE_LABELS) as StaffRole[]).map((r) => (
                   <option key={r} value={r}>{ROLE_LABELS[r]}</option>
@@ -732,7 +732,7 @@ export const BusinessView: React.FC<{
                     <span>QRIS Statis (Pembayaran Utama)</span>
                   </h4>
                   <p className="text-xs text-[#556b68] mt-1">
-                    Tempel string EMVCo atau unggah gambar standee QRIS statis. Nominal belanja otomatis terisi saat pelanggan scan.
+                    Tempel payload atau unggah gambar QRIS statis.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -758,7 +758,7 @@ export const BusinessView: React.FC<{
 
               <Field
                 label="String Payload QRIS Statis"
-                hint="Diproses langsung di perangkat tanpa server luar. Tidak termasuk verifikasi otomatis — cek dana masuk tetap manual dari aplikasi atau soundbox merchant."
+                hint="Diproses di perangkat. Cek dana masuk tetap manual di aplikasi merchant."
               >
                 <textarea
                   rows={2}
@@ -791,7 +791,7 @@ export const BusinessView: React.FC<{
               )}
 
               <SwitchRow
-                label="Tambahkan Biaya Layanan QRIS (Opsional, Default Nonaktif)"
+                label="Biaya Layanan QRIS (Opsional)"
                 checked={!!cfg.qrisFeeEnabled}
                 onChange={(v) => setCfg({ ...cfg, qrisFeeEnabled: v })}
               />
@@ -972,7 +972,7 @@ export const BusinessView: React.FC<{
             <div className="space-y-1">
               <h3 className="text-sm font-semibold text-[#102120]">Hapus Usaha</h3>
               <p className="text-xs text-[#556b68] max-w-xl leading-relaxed">
-                Hapus usaha <span className="font-semibold text-[#102120]">{business.name}</span> beserta daftar item, kontak, pengeluaran, dan timnya dari daftar usahamu. Tindakan ini tidak bisa dibatalkan.
+                Hapus usaha <span className="font-semibold text-[#102120]">{business.name}</span> dan seluruh datanya secara permanen.
               </p>
             </div>
             <button type="button" onClick={() => setDeleteBizOpen(true)} className={dangerBtnCls}>
@@ -993,7 +993,7 @@ export const BusinessView: React.FC<{
       >
         <div className="space-y-4">
           <div className="rounded-xl p-4 bg-rose-50 border border-rose-200 text-xs text-rose-800 leading-relaxed">
-            Usaha <span className="font-semibold">{business.name}</span> akan dihapus dari daftar usahamu. Katalog item, pelanggan, supplier, pengeluaran, draft penawaran, dan daftar tim di usaha ini juga akan ikut terhapus secara permanen.
+            Seluruh item, kontak, pengeluaran, draft, dan tim di usaha <span className="font-semibold">{business.name}</span> akan dihapus permanen.
           </div>
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" disabled={deletingBiz} onClick={() => setDeleteBizOpen(false)} className={secondaryBtnCls}>
