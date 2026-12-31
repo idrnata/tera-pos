@@ -16,6 +16,7 @@ import {
   Trash2,
   Wallet,
 } from 'lucide-react';
+import { NumericInput } from '../components/NumericInput';
 import { QRISModal } from '../components/QRISModal';
 import {
   calculateBilling,
@@ -183,7 +184,8 @@ export const POSView: React.FC<{
       return (
         it.name.toLowerCase().includes(q) ||
         (it.barcode || '').toLowerCase().includes(q) ||
-        (it.category || '').toLowerCase().includes(q)
+        (it.category || '').toLowerCase().includes(q) ||
+        (it.variants ?? []).some((v) => (v.barcode || '').toLowerCase().includes(q))
       );
     });
   }, [items, search]);
@@ -315,7 +317,19 @@ export const POSView: React.FC<{
     if (e.key !== 'Enter') return;
     const code = search.trim();
     if (!code) return;
-    const exact = items.find((i) => i.active && i.barcode === code);
+    // Match exact variant barcode first so scanning adds the exact variant directly
+    for (const it of items) {
+      if (!it.active) continue;
+      const matchedVar = it.variants?.find((v) => (v.barcode || '').trim() === code);
+      if (matchedVar) {
+        e.preventDefault();
+        pushItemToCart(it, matchedVar);
+        setSearch('');
+        onToast(`${it.name} (${matchedVar.name}) ditambahkan.`);
+        return;
+      }
+    }
+    const exact = items.find((i) => i.active && (i.barcode || '').trim() === code);
     if (exact) {
       e.preventDefault();
       handleItemClick(exact);
@@ -586,22 +600,25 @@ export const POSView: React.FC<{
                     <button
                       type="button"
                       onClick={() => updateLineQty(l.id, l.qty - 1)}
-                      className="min-h-[36px] min-w-[36px] rounded-lg bg-white border border-[#102120]/10 flex items-center justify-center text-[#102120]"
+                      className="h-[36px] w-9 rounded-lg bg-white border border-[#102120]/10 flex items-center justify-center text-[#102120]"
                     >
                       <Minus className="w-4 h-4" strokeWidth={1.75} />
                     </button>
-                    <input
-                      type="number"
-                      inputMode="decimal"
-                      step="0.01"
+                    <NumericInput
+                      allowDecimal
+                      compact
+                      min={0}
                       value={l.qty}
-                      onChange={(e) => updateLineQty(l.id, Number(e.target.value) || 0)}
-                      className="w-16 min-h-[36px] text-center rounded-lg border border-[#102120]/10 bg-white tabular-nums"
+                      onValueChange={(qty) => updateLineQty(l.id, qty)}
+                      hideCalcButton
+                      wrapperClassName="w-16"
+                      className="px-1 text-center"
+                      ariaLabel={`Qty ${l.name}`}
                     />
                     <button
                       type="button"
                       onClick={() => updateLineQty(l.id, l.qty + 1)}
-                      className="min-h-[36px] min-w-[36px] rounded-lg bg-white border border-[#102120]/10 flex items-center justify-center text-[#102120]"
+                      className="h-[36px] w-9 rounded-lg bg-white border border-[#102120]/10 flex items-center justify-center text-[#102120]"
                     >
                       <Plus className="w-4 h-4" strokeWidth={1.75} />
                     </button>
@@ -609,7 +626,7 @@ export const POSView: React.FC<{
                   <button
                     type="button"
                     onClick={() => setLines((arr) => arr.filter((x) => x.id !== l.id))}
-                    className="min-h-[36px] w-9 rounded-lg flex items-center justify-center text-rose-600 hover:bg-rose-50"
+                    className="h-[36px] w-9 rounded-lg flex items-center justify-center text-rose-600 hover:bg-rose-50"
                   >
                     <Trash2 className="w-4 h-4" strokeWidth={1.75} />
                   </button>
@@ -741,7 +758,7 @@ export const POSView: React.FC<{
                 />
               </div>
               <div
-                className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 shrink-0"
+                className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 shrink-0 h-[44px]"
                 role="group"
                 aria-label="Mode tampilan kasir"
               >
@@ -751,7 +768,7 @@ export const POSView: React.FC<{
                   aria-label="Tampilan grid"
                   aria-pressed={viewMode === 'grid'}
                   title="Grid"
-                  className={`min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center transition-colors ${
+                  className={`h-[36px] min-w-[36px] rounded-lg flex items-center justify-center transition-colors ${
                     viewMode === 'grid' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
                   }`}
                 >
@@ -763,7 +780,7 @@ export const POSView: React.FC<{
                   aria-label="Tampilan list"
                   aria-pressed={viewMode === 'list'}
                   title="List"
-                  className={`min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center transition-colors ${
+                  className={`h-[36px] min-w-[36px] rounded-lg flex items-center justify-center transition-colors ${
                     viewMode === 'list' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
                   }`}
                 >
@@ -1112,11 +1129,11 @@ export const POSView: React.FC<{
         maxWidth="max-w-lg"
       >
         <form onSubmit={submitCheckout} className="space-y-4">
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#102120]/6">
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#102120]/6 h-[44px]">
             <button
               type="button"
               onClick={() => setDocType('sale')}
-              className={`min-h-[36px] rounded-lg text-xs font-medium ${docType === 'sale' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'}`}
+              className={`h-[36px] rounded-lg text-xs font-medium ${docType === 'sale' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'}`}
             >
               Kasir Cepat
             </button>
@@ -1124,7 +1141,7 @@ export const POSView: React.FC<{
               <button
                 type="button"
                 onClick={() => setDocType('order')}
-                className={`min-h-[36px] rounded-lg text-xs font-medium ${docType === 'order' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'}`}
+                className={`h-[36px] rounded-lg text-xs font-medium ${docType === 'order' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'}`}
               >
                 Order Status
               </button>
@@ -1133,7 +1150,7 @@ export const POSView: React.FC<{
               <button
                 type="button"
                 onClick={() => setDocType('invoice')}
-                className={`min-h-[36px] rounded-lg text-xs font-medium ${docType === 'invoice' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'}`}
+                className={`h-[36px] rounded-lg text-xs font-medium ${docType === 'invoice' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'}`}
               >
                 Invoice
               </button>
@@ -1148,20 +1165,21 @@ export const POSView: React.FC<{
                   onChange={(e) =>
                     setSettings((s) => ({ ...s, notaDiscountType: e.target.value as 'percent' | 'fixed' }))
                   }
-                  className={`${selectCls} w-20 shrink-0`}
+                  className={`${selectCls} w-24 shrink-0`}
                 >
                   <option value="percent">%</option>
                   <option value="fixed">Rp</option>
                 </select>
-                <input
-                  type="number"
-                  inputMode="decimal"
+                <NumericInput
+                  allowDecimal={settings.notaDiscountType === 'percent'}
+                  maxDecimals={2}
                   min={0}
                   value={settings.notaDiscountValue}
-                  onChange={(e) =>
-                    setSettings((s) => ({ ...s, notaDiscountValue: Number(e.target.value) || 0 }))
+                  onValueChange={(num) =>
+                    setSettings((s) => ({ ...s, notaDiscountValue: num }))
                   }
-                  className={`${inputCls} tabular-nums`}
+                  wrapperClassName="flex-1"
+                  calcTitle={settings.notaDiscountType === 'percent' ? 'Diskon Nota (%)' : 'Diskon Nota (Rp)'}
                 />
               </div>
             </Field>
@@ -1246,16 +1264,15 @@ export const POSView: React.FC<{
                         </option>
                       ))}
                     </select>
-                    <input
-                      type="number"
-                      inputMode="numeric"
+                    <NumericInput
                       min={0}
                       value={p.amount}
-                      onChange={(e) =>
-                        setPayments((arr) => arr.map((x, i) => (i === idx ? { ...x, amount: e.target.value } : x)))
+                      onValueChange={(_, raw) =>
+                        setPayments((arr) => arr.map((x, i) => (i === idx ? { ...x, amount: raw } : x)))
                       }
                       placeholder="Nominal Rp"
-                      className={`${inputCls} col-span-6 tabular-nums`}
+                      wrapperClassName="col-span-6"
+                      calcTitle={`Nominal ${p.method} (Rp)`}
                     />
                     {payments.length > 1 && (
                       <button
@@ -1378,14 +1395,12 @@ export const POSView: React.FC<{
             </select>
           </Field>
           <Field label="Nominal Pembayaran (Rp)">
-            <input
-              type="number"
-              inputMode="numeric"
+            <NumericInput
               min={1}
               required
               value={payAmount}
-              onChange={(e) => setPayAmount(e.target.value)}
-              className={`${inputCls} tabular-nums`}
+              onValueChange={(_, raw) => setPayAmount(raw)}
+              calcTitle="Nominal Pembayaran (Rp)"
             />
           </Field>
           {payMethod === 'QRIS' && (Number(payAmount) || 0) > 0 && business.qrisStaticPayload && (
@@ -1414,7 +1429,7 @@ export const POSView: React.FC<{
         open={!!voidTx}
         onClose={() => setVoidTx(null)}
         title={`Void Transaksi — ${voidTx?.docNumber || ''}`}
-        subtitle="Stok barang jadi akan dikembalikan otomatis dan alasan tercatat di log."
+        subtitle="Stok barang akan dikembalikan otomatis dan alasan tercatat di log."
         maxWidth="max-w-sm"
       >
         <form onSubmit={handleConfirmVoid} className="space-y-4">
@@ -1468,13 +1483,11 @@ export const POSView: React.FC<{
             className="space-y-4"
           >
             <Field label="Modal Awal Kas (Rp)">
-              <input
-                type="number"
-                inputMode="numeric"
+              <NumericInput
                 min={0}
                 value={openingCash}
-                onChange={(e) => setOpeningCash(e.target.value)}
-                className={`${inputCls} tabular-nums`}
+                onValueChange={(_, raw) => setOpeningCash(raw)}
+                calcTitle="Modal Awal Kas (Rp)"
               />
             </Field>
             <button type="submit" className={`${primaryBtnCls} w-full`}>
@@ -1520,13 +1533,14 @@ export const POSView: React.FC<{
                   <option value="out">Keluar</option>
                   <option value="in">Masuk</option>
                 </select>
-                <input
-                  type="number"
-                  inputMode="numeric"
+                <NumericInput
+                  min={0}
+                  allowEmpty
                   placeholder="Rp"
                   value={cashLogAmount}
-                  onChange={(e) => setCashLogAmount(e.target.value)}
-                  className={`${inputCls} col-span-2 tabular-nums`}
+                  onValueChange={(_, raw) => setCashLogAmount(raw)}
+                  wrapperClassName="col-span-2"
+                  calcTitle={cashLogType === 'in' ? 'Kas Masuk (Rp)' : 'Kas Keluar (Rp)'}
                 />
               </div>
               <input
@@ -1551,14 +1565,12 @@ export const POSView: React.FC<{
               className="space-y-3 pt-3 border-t border-[#102120]/10"
             >
               <Field label="Uang Fisik di Laci saat Tutup Shift (Rp)">
-                <input
-                  type="number"
-                  inputMode="numeric"
+                <NumericInput
                   min={0}
                   required
                   value={actualCash}
-                  onChange={(e) => setActualCash(e.target.value)}
-                  className={`${inputCls} tabular-nums`}
+                  onValueChange={(_, raw) => setActualCash(raw)}
+                  calcTitle="Uang Fisik di Laci (Rp)"
                 />
               </Field>
               <button type="submit" className={`${dangerBtnCls} w-full`}>

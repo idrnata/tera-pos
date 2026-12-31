@@ -699,6 +699,22 @@ function MainApp() {
               items={items}
               suppliers={suppliers}
               canViewHpp={canViewHpp}
+              onSaveSupplier={async (payload) => {
+                if (isTesterMode) {
+                  const id = makeId('sup');
+                  const now = new Date().toISOString();
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    suppliers: [{ ...payload, id, businessId: activeBusiness.id, ownerId: effectiveUid, createdAt: now, updatedAt: now }, ...prev.suppliers],
+                  }));
+                  showToast('Supplier disimpan.');
+                  return id;
+                }
+                const id = await saveSupplier(effectiveUid, activeBusiness.id, payload);
+                await reloadBundle(effectiveUid, activeBusiness.id);
+                showToast('Supplier disimpan.');
+                return id;
+              }}
               onSaveItem={async (payload, existingId) => {
                 if (isTesterMode) {
                   const now = new Date().toISOString();

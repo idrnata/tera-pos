@@ -12,6 +12,7 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
+import { NumericInput } from '../components/NumericInput';
 import { QRISModal } from '../components/QRISModal';
 import {
   downloadCsv,
@@ -45,6 +46,7 @@ import {
   secondaryBtnCls,
   selectCls,
   SwitchRow,
+  textareaCls,
 } from '../components/UI';
 
 const ROLE_LABELS: Record<StaffRole, string> = {
@@ -589,7 +591,13 @@ export const BusinessView: React.FC<{
               </select>
             </Field>
             <Field label="Nominal (Rp)">
-              <input type="number" inputMode="numeric" required min={0} value={eAmt} onChange={(e) => setEAmt(e.target.value)} className={`${inputCls} tabular-nums`} />
+              <NumericInput
+                required
+                min={0}
+                value={eAmt}
+                onValueChange={(_, raw) => setEAmt(raw)}
+                calcTitle="Nominal Pengeluaran (Rp)"
+              />
             </Field>
             <Field label="Tanggal">
               <input type="date" value={eDate} onChange={(e) => setEDate(e.target.value)} className={inputCls} />
@@ -757,7 +765,7 @@ export const BusinessView: React.FC<{
                   value={cfg.qrisStaticPayload || ''}
                   onChange={(e) => setCfg({ ...cfg, qrisStaticPayload: e.target.value })}
                   placeholder="00020101021126..."
-                  className={`${inputCls} py-3 text-xs break-all`}
+                  className={`${textareaCls} text-xs break-all`}
                 />
               </Field>
 
@@ -800,14 +808,13 @@ export const BusinessView: React.FC<{
                     </select>
                   </Field>
                   <Field label={cfg.qrisFeeType === 'percentage' ? 'Nilai Persen (%)' : 'Nilai Nominal (Rp)'}>
-                    <input
-                      type="number"
-                      inputMode="decimal"
+                    <NumericInput
+                      allowDecimal={cfg.qrisFeeType === 'percentage'}
+                      maxDecimals={2}
                       min={0}
-                      step="any"
                       value={cfg.qrisFeeValue ?? 0}
-                      onChange={(e) => setCfg({ ...cfg, qrisFeeValue: Number(e.target.value) })}
-                      className={`${inputCls} tabular-nums`}
+                      onValueChange={(num) => setCfg({ ...cfg, qrisFeeValue: num })}
+                      calcTitle={cfg.qrisFeeType === 'percentage' ? 'Biaya QRIS (%)' : 'Biaya QRIS (Rp)'}
                     />
                   </Field>
                 </div>
@@ -816,7 +823,17 @@ export const BusinessView: React.FC<{
 
             <div className="pt-4 border-t border-[#102120]/8 grid sm:grid-cols-3 gap-4">
               <Field label="Label Pajak"><input type="text" value={cfg.taxLabel} onChange={(e) => setCfg({ ...cfg, taxLabel: e.target.value })} className={inputCls} /></Field>
-              <Field label="Tarif Pajak (%)"><input type="number" inputMode="decimal" min={0} max={100} step="any" value={cfg.taxRate} onChange={(e) => setCfg({ ...cfg, taxRate: Number(e.target.value) })} className={`${inputCls} tabular-nums`} /></Field>
+              <Field label="Tarif Pajak (%)">
+                <NumericInput
+                  allowDecimal
+                  maxDecimals={2}
+                  min={0}
+                  max={100}
+                  value={cfg.taxRate}
+                  onValueChange={(num) => setCfg({ ...cfg, taxRate: num })}
+                  calcTitle="Tarif Pajak (%)"
+                />
+              </Field>
               <Field label="Mode Pajak">
                 <select value={cfg.taxMode} onChange={(e) => setCfg({ ...cfg, taxMode: e.target.value as 'exclusive' | 'inclusive' })} className={selectCls}>
                   <option value="exclusive">Eksklusif</option>
@@ -824,8 +841,28 @@ export const BusinessView: React.FC<{
                 </select>
               </Field>
               <Field label="Label Biaya Layanan"><input type="text" value={cfg.serviceLabel || ''} onChange={(e) => setCfg({ ...cfg, serviceLabel: e.target.value })} className={inputCls} /></Field>
-              <Field label="Tarif Layanan (%)"><input type="number" inputMode="decimal" min={0} max={100} step="any" value={cfg.serviceRate ?? 0} onChange={(e) => setCfg({ ...cfg, serviceRate: Number(e.target.value) })} className={`${inputCls} tabular-nums`} /></Field>
-              <Field label="Tarif PPh (%)"><input type="number" inputMode="decimal" min={0} max={100} step="any" value={cfg.pphRate ?? 2} onChange={(e) => setCfg({ ...cfg, pphRate: Number(e.target.value) })} className={`${inputCls} tabular-nums`} /></Field>
+              <Field label="Tarif Layanan (%)">
+                <NumericInput
+                  allowDecimal
+                  maxDecimals={2}
+                  min={0}
+                  max={100}
+                  value={cfg.serviceRate ?? 0}
+                  onValueChange={(num) => setCfg({ ...cfg, serviceRate: num })}
+                  calcTitle="Tarif Layanan (%)"
+                />
+              </Field>
+              <Field label="Tarif PPh (%)">
+                <NumericInput
+                  allowDecimal
+                  maxDecimals={2}
+                  min={0}
+                  max={100}
+                  value={cfg.pphRate ?? 2}
+                  onValueChange={(num) => setCfg({ ...cfg, pphRate: num })}
+                  calcTitle="Tarif PPh (%)"
+                />
+              </Field>
             </div>
 
             <div className="pt-4 border-t border-[#102120]/8 divide-y divide-[#102120]/7">
@@ -903,7 +940,17 @@ export const BusinessView: React.FC<{
                   ))}
                 </select>
               </Field>
-              <Field label="Batas Diskon (%)"><input type="number" inputMode="decimal" min={0} max={100} step="any" value={stMaxDisc} onChange={(e) => setStMaxDisc(e.target.value)} className={inputCls} /></Field>
+              <Field label="Batas Diskon (%)">
+                <NumericInput
+                  allowDecimal
+                  maxDecimals={2}
+                  min={0}
+                  max={100}
+                  value={stMaxDisc}
+                  onValueChange={(_, raw) => setStMaxDisc(raw)}
+                  calcTitle="Batas Diskon (%)"
+                />
+              </Field>
               <button type="submit" className={primaryBtnCls}>Tambah Staf</button>
             </form>
             <div className="divide-y divide-[#102120]/7">

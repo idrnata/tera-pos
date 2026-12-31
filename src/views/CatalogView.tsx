@@ -28,6 +28,8 @@ import type {
   RecipeComponent,
   Supplier,
 } from '../types/models';
+import { NumericInput } from '../components/NumericInput';
+import { PriceMarkupInput } from '../components/PriceMarkupInput';
 import {
   dangerBtnCls,
   EmptyState,
@@ -50,6 +52,9 @@ export const CatalogView: React.FC<{
   items: CatalogItem[];
   suppliers: Supplier[];
   canViewHpp: boolean;
+  onSaveSupplier?: (
+    payload: Omit<Supplier, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>
+  ) => Promise<string>;
   onSaveItem: (
     payload: Omit<CatalogItem, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>,
     existingId?: string
@@ -65,7 +70,7 @@ export const CatalogView: React.FC<{
     supplierName?: string;
     notes?: string;
   }) => Promise<void>;
-}> = ({ items, suppliers, canViewHpp, onSaveItem, onDeleteItem, onAdjustStock }) => {
+}> = ({ items, suppliers, canViewHpp, onSaveSupplier, onSaveItem, onDeleteItem, onAdjustStock }) => {
   const [search, setSearch] = useState('');
   const [modeFilter, setModeFilter] = useState<'all' | ItemMode>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => {
@@ -116,6 +121,13 @@ export const CatalogView: React.FC<{
   const [recipe, setRecipe] = useState<RecipeComponent[]>([]);
   const [onlinePrice, setOnlinePrice] = useState('');
   const [memberPrice, setMemberPrice] = useState('');
+  const [supplierId, setSupplierId] = useState('');
+
+  // Quick-add supplier modal state
+  const [quickSupTarget, setQuickSupTarget] = useState<'item' | 'stock' | { variantIdx: number } | null>(null);
+  const [quickSupName, setQuickSupName] = useState('');
+  const [quickSupPhone, setQuickSupPhone] = useState('');
+  const [savingQuickSup, setSavingQuickSup] = useState(false);
 
   // Stock modal states
   const [adjVariantId, setAdjVariantId] = useState('');
@@ -133,7 +145,8 @@ export const CatalogView: React.FC<{
       return (
         item.name.toLowerCase().includes(q) ||
         (item.category || '').toLowerCase().includes(q) ||
-        (item.barcode || '').toLowerCase().includes(q)
+        (item.barcode || '').toLowerCase().includes(q) ||
+        (item.variants ?? []).some((v) => (v.barcode || '').toLowerCase().includes(q))
       );
     });
   }, [items, search, modeFilter]);
@@ -142,6 +155,11 @@ export const CatalogView: React.FC<{
     () => calcRecipeHpp(recipe, Number(directCost) || 0, Number(yieldPercent) || 100),
     [recipe, directCost, yieldPercent]
   );
+
+  const activeBaseHpp =
+    mode === 'recipe' && recipe.length > 0 && !manualHpp
+      ? computedRecipeHpp
+      : Math.max(0, Number(hpp) || 0);
 
   const openCreate = () => {
     setEditing(null);
@@ -172,6 +190,7 @@ export const CatalogView: React.FC<{
     setRecipe([]);
     setOnlinePrice('');
     setMemberPrice('');
+    setSupplierId('');
     setEditorOpen(true);
   };
 
@@ -202,6 +221,7 @@ export const CatalogView: React.FC<{
     setVariants(
       (item.variants ?? []).map((v) => ({
         ...v,
+        barcode: v.barcode || '',
         price: typeof v.price === 'number' ? v.price : Math.max(0, (item.price || 0) + (v.priceDelta || 0)),
         hpp: typeof v.hpp === 'number' ? v.hpp : Math.max(0, (item.hpp || 0) + (v.hppDelta || 0)),
         stock: item.mode === 'direct' ? (typeof v.stock === 'number' ? v.stock : 0) : undefined,
@@ -214,6 +234,7 @@ export const CatalogView: React.FC<{
     setRecipe(item.recipe ?? []);
     setOnlinePrice(item.channelPrices?.online ? String(item.channelPrices.online) : '');
     setMemberPrice(item.channelPrices?.member ? String(item.channelPrices.member) : '');
+    setSupplierId(item.mode === 'direct' ? item.supplierId || '' : '');
     setEditorOpen(true);
   };
 
@@ -246,15 +267,19 @@ export const CatalogView: React.FC<{
             !!cleanedCp &&
             Object.values(cleanedCp).some((val) => typeof val === 'number' && val > 0);
           const cleanedTiers = (v.priceTiers ?? []).filter((t) => t.minQty > 0 && t.price >= 0);
+          const vSup = mode === 'direct' && v.supplierId ? suppliers.find((s) => s.id === v.supplierId) : undefined;
           return {
             ...v,
             name: v.name.trim(),
+            barcode: v.barcode?.trim() || undefined,
             price: vPrice,
             hpp: vHpp,
             priceDelta: Math.round(vPrice - basePrice),
             hppDelta: Math.round(vHpp - baseHpp),
             stock: mode === 'direct' ? Math.max(0, Number(v.stock) || 0) : undefined,
             minStock: mode === 'direct' ? Math.max(0, Number(v.minStock) || 0) : undefined,
+            supplierId: vSup?.id || (mode === 'direct' ? v.supplierId || undefined : undefined),
+            supplierName: vSup?.name || (mode === 'direct' ? v.supplierName || undefined : undefined),
             channelPrices: hasAnyCp ? cleanedCp : undefined,
             priceTiers: cleanedTiers.length > 0 ? cleanedTiers : undefined,
           };
@@ -309,6 +334,14 @@ export const CatalogView: React.FC<{
             member: Number(memberPrice) > 0 ? Number(memberPrice) : undefined,
           },
           recipe: recipe.filter((r) => r.name.trim()),
+          supplierId:
+            mode === 'direct' && cleanedVariants.length === 0 && supplierId
+              ? supplierId
+              : undefined,
+          supplierName:
+            mode === 'direct' && cleanedVariants.length === 0 && supplierId
+              ? suppliers.find((s) => s.id === supplierId)?.name || undefined
+              : undefined,
         },
         editing?.id
       );
@@ -344,6 +377,36 @@ export const CatalogView: React.FC<{
     }
   };
 
+  const handleQuickSaveSupplier = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveSupplier || !quickSupName.trim()) return;
+    setSavingQuickSup(true);
+    try {
+      const newId = await onSaveSupplier({
+        name: quickSupName.trim(),
+        phone: quickSupPhone.trim(),
+      });
+      const newName = quickSupName.trim();
+      if (quickSupTarget === 'item') {
+        setSupplierId(newId);
+      } else if (quickSupTarget === 'stock') {
+        setAdjSupplierId(newId);
+      } else if (quickSupTarget && typeof quickSupTarget === 'object') {
+        const targetIdx = quickSupTarget.variantIdx;
+        setVariants((arr) =>
+          arr.map((x, i) =>
+            i === targetIdx ? { ...x, supplierId: newId, supplierName: newName } : x
+          )
+        );
+      }
+      setQuickSupTarget(null);
+      setQuickSupName('');
+      setQuickSupPhone('');
+    } finally {
+      setSavingQuickSup(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -372,13 +435,13 @@ export const CatalogView: React.FC<{
           />
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 overflow-x-auto no-scrollbar min-w-0 flex-1 sm:flex-initial">
+          <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 overflow-x-auto no-scrollbar min-w-0 flex-1 sm:flex-initial h-[44px]">
             {(['all', 'direct', 'recipe', 'service'] as const).map((m) => (
               <button
                 key={m}
                 type="button"
                 onClick={() => setModeFilter(m)}
-                className={`min-h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+                className={`h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
                   modeFilter === m ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
                 }`}
               >
@@ -387,7 +450,7 @@ export const CatalogView: React.FC<{
             ))}
           </div>
           <div
-            className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 shrink-0"
+            className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 shrink-0 h-[44px]"
             role="group"
             aria-label="Mode tampilan katalog"
           >
@@ -397,7 +460,7 @@ export const CatalogView: React.FC<{
               aria-label="Tampilan grid"
               aria-pressed={viewMode === 'grid'}
               title="Grid"
-              className={`min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center transition-colors ${
+              className={`h-[36px] min-w-[36px] rounded-lg flex items-center justify-center transition-colors ${
                 viewMode === 'grid' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
               }`}
             >
@@ -409,7 +472,7 @@ export const CatalogView: React.FC<{
               aria-label="Tampilan list"
               aria-pressed={viewMode === 'list'}
               title="List"
-              className={`min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center transition-colors ${
+              className={`h-[36px] min-w-[36px] rounded-lg flex items-center justify-center transition-colors ${
                 viewMode === 'list' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
               }`}
             >
@@ -487,6 +550,12 @@ export const CatalogView: React.FC<{
                         <span className={low ? 'text-rose-700 font-medium' : ''}>
                           Stok {formatQty(totalStock, !!item.allowDecimal)} {item.unit}
                         </span>
+                        {!hasVars && item.supplierName && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{item.supplierName}</span>
+                          </>
+                        )}
                       </>
                     ) : (
                       <>
@@ -517,7 +586,7 @@ export const CatalogView: React.FC<{
                           setAdjType('restock');
                           setAdjQty('');
                           setAdjCost(String(firstVar?.hpp ?? item.hpp ?? 0));
-                          setAdjSupplierId('');
+                          setAdjSupplierId(firstVar?.supplierId || item.supplierId || '');
                           setAdjNotes('');
                         }}
                         aria-label={`Stok / Opname ${item.name}`}
@@ -631,6 +700,12 @@ export const CatalogView: React.FC<{
                         <span>{item.variants?.length} varian</span>
                       </>
                     )}
+                    {item.mode === 'direct' && !hasVars && item.supplierName && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="truncate max-w-[160px]">{item.supplierName}</span>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -645,7 +720,7 @@ export const CatalogView: React.FC<{
                         setAdjType('restock');
                         setAdjQty('');
                         setAdjCost(String(firstVar?.hpp ?? item.hpp ?? 0));
-                        setAdjSupplierId('');
+                        setAdjSupplierId(firstVar?.supplierId || item.supplierId || '');
                         setAdjNotes('');
                       }}
                       className="min-h-[44px] px-3 rounded-xl bg-white border border-[#102120]/12 text-[#102120] text-xs font-medium inline-flex items-center gap-2 hover:bg-[#f4f8f7] transition-colors"
@@ -705,7 +780,7 @@ export const CatalogView: React.FC<{
             </Field>
           </div>
 
-          <div className="grid sm:grid-cols-3 gap-4">
+          <div className="grid sm:grid-cols-2 gap-4">
             <Field label="Satuan Jual *">
               <input
                 type="text"
@@ -716,18 +791,6 @@ export const CatalogView: React.FC<{
                 className={inputCls}
               />
             </Field>
-            <Field label={variants.length > 0 ? 'Harga Jual Dasar (Rp)' : 'Harga Jual (Rp) *'} hint={variants.length > 0 ? 'Diatur per varian di bawah.' : undefined}>
-              <input
-                type="number"
-                inputMode="numeric"
-                min={0}
-                required={variants.length === 0}
-                value={price}
-                onChange={(e) => setPrice(e.target.value)}
-                placeholder="0"
-                className={`${inputCls} tabular-nums`}
-              />
-            </Field>
             <Field label="Kelompok Jenis">
               <select value={mode} onChange={(e) => setMode(e.target.value as ItemMode)} className={selectCls}>
                 <option value="direct">Barang</option>
@@ -735,6 +798,33 @@ export const CatalogView: React.FC<{
                 <option value="service">Jasa</option>
               </select>
             </Field>
+            <div className="sm:col-span-2">
+              <Field
+                label={variants.length > 0 ? 'Harga Jual Dasar (Rp)' : 'Harga Jual (Rp / % Markup) *'}
+                hint={variants.length > 0 ? 'Diatur per varian di bawah.' : undefined}
+              >
+                {variants.length > 0 ? (
+                  <NumericInput
+                    min={0}
+                    allowEmpty
+                    value={price}
+                    onValueChange={(_, raw) => setPrice(raw)}
+                    placeholder="0"
+                    calcTitle="Harga Jual Dasar (Rp)"
+                  />
+                ) : (
+                  <PriceMarkupInput
+                    required
+                    value={price}
+                    costBasis={activeBaseHpp}
+                    onValueChange={(_, raw) => setPrice(raw)}
+                    placeholder="0"
+                    calcTitle="Harga Jual"
+                    showProfitHint={canViewHpp}
+                  />
+                )}
+              </Field>
+            </div>
           </div>
 
           <div className="pt-2 border-t border-[#102120]/8">
@@ -753,14 +843,12 @@ export const CatalogView: React.FC<{
                 <h4 className="text-xs font-semibold text-[#102120]">Satuan, Minimum Order &amp; Barcode</h4>
                 <div className="grid sm:grid-cols-3 gap-3">
                   <Field label="Min. Order">
-                    <input
-                      type="number"
-                      inputMode="decimal"
+                    <NumericInput
+                      allowDecimal
                       min={0}
-                      step="0.01"
                       value={minOrder}
-                      onChange={(e) => setMinOrder(e.target.value)}
-                      className={`${inputCls} tabular-nums`}
+                      onValueChange={(_, raw) => setMinOrder(raw)}
+                      calcTitle="Min. Order"
                     />
                   </Field>
                   <Field label="Satuan Beli (Opsional)" hint="Contoh: batang, dus, kg">
@@ -773,25 +861,27 @@ export const CatalogView: React.FC<{
                     />
                   </Field>
                   <Field label="Isi ke Satuan Jual" hint="Contoh: 1 batang = 4 m">
-                    <input
-                      type="number"
-                      inputMode="decimal"
+                    <NumericInput
+                      allowDecimal
                       min={1}
-                      step="0.01"
                       value={buyToBaseFactor}
-                      onChange={(e) => setBuyToBaseFactor(e.target.value)}
-                      className={`${inputCls} tabular-nums`}
+                      onValueChange={(_, raw) => setBuyToBaseFactor(raw)}
+                      calcTitle="Isi ke Satuan Jual"
                     />
                   </Field>
                 </div>
                 <div className="grid sm:grid-cols-2 gap-3 items-center">
-                  <Field label="Kode Barcode">
+                  <Field
+                    label="Kode Barcode"
+                    hint={variants.length > 0 ? 'Diatur per varian di bawah.' : undefined}
+                  >
                     <input
                       type="text"
                       value={barcode}
+                      disabled={variants.length > 0}
                       onChange={(e) => setBarcode(e.target.value)}
-                      placeholder="Opsional"
-                      className={`${inputCls} tabular-nums`}
+                      placeholder={variants.length > 0 ? 'Diatur per varian' : 'Opsional'}
+                      className={`${inputCls} tabular-nums disabled:bg-[#eef3f2] disabled:text-[#697f7c]`}
                     />
                   </Field>
                   <div className="pt-4">
@@ -811,7 +901,7 @@ export const CatalogView: React.FC<{
                 {variants.length > 0 ? (
                   <div className="space-y-2 text-xs text-[#556b68] leading-relaxed">
                     <p>
-                      Item ini memakai varian, jadi <span className="font-semibold text-[#102120]">Harga Jual, HPP / Modal, dan Stok</span> diatur masing-masing di bagian <span className="font-semibold text-[#102120]">Varian</span> di bawah.
+                      Item ini memakai varian, jadi <span className="font-semibold text-[#102120]">Harga Jual, HPP, Stok{mode === 'direct' ? ', dan Supplier' : ''}</span> diatur masing-masing di bagian <span className="font-semibold text-[#102120]">Varian</span> di bawah.
                     </p>
                     {mode === 'direct' && (
                       <p className="tabular-nums text-[#102120] font-medium">
@@ -827,38 +917,33 @@ export const CatalogView: React.FC<{
                 ) : (
                 <div className="grid sm:grid-cols-3 gap-3">
                   <Field label={mode === 'recipe' && recipe.length > 0 && !manualHpp ? 'HPP Otomatis (Komponen)' : 'HPP / Modal per Unit (Rp)'}>
-                    <input
-                      type="number"
-                      inputMode="numeric"
+                    <NumericInput
                       min={0}
                       disabled={mode === 'recipe' && recipe.length > 0 && !manualHpp}
-                      value={mode === 'recipe' && recipe.length > 0 && !manualHpp ? String(computedRecipeHpp) : hpp}
-                      onChange={(e) => setHpp(e.target.value)}
-                      className={`${inputCls} tabular-nums disabled:bg-[#eef3f2]`}
+                      value={mode === 'recipe' && recipe.length > 0 && !manualHpp ? computedRecipeHpp : hpp}
+                      onValueChange={(_, raw) => setHpp(raw)}
+                      className="disabled:bg-[#eef3f2]"
+                      calcTitle="HPP / Modal (Rp)"
                     />
                   </Field>
                   {mode === 'direct' && (
                     <>
                       <Field label="Stok Saat Ini">
-                        <input
-                          type="number"
-                          inputMode="decimal"
+                        <NumericInput
+                          allowDecimal
                           min={0}
-                          step="0.01"
                           value={stock}
-                          onChange={(e) => setStock(e.target.value)}
-                          className={`${inputCls} tabular-nums`}
+                          onValueChange={(_, raw) => setStock(raw)}
+                          calcTitle="Stok Saat Ini"
                         />
                       </Field>
                       <Field label="Batas Peringatan Stok">
-                        <input
-                          type="number"
-                          inputMode="decimal"
+                        <NumericInput
+                          allowDecimal
                           min={0}
-                          step="0.01"
                           value={minStock}
-                          onChange={(e) => setMinStock(e.target.value)}
-                          className={`${inputCls} tabular-nums`}
+                          onValueChange={(_, raw) => setMinStock(raw)}
+                          calcTitle="Batas Peringatan Stok"
                         />
                       </Field>
                     </>
@@ -866,29 +951,64 @@ export const CatalogView: React.FC<{
                   {mode === 'recipe' && (
                     <>
                       <Field label="Biaya Langsung / Overhead">
-                        <input
-                          type="number"
-                          inputMode="numeric"
+                        <NumericInput
                           min={0}
                           value={directCost}
-                          onChange={(e) => setDirectCost(e.target.value)}
-                          className={`${inputCls} tabular-nums`}
+                          onValueChange={(_, raw) => setDirectCost(raw)}
+                          calcTitle="Biaya Langsung (Rp)"
                         />
                       </Field>
                       <Field label="Yield Bersih (%)">
-                        <input
-                          type="number"
-                          inputMode="decimal"
+                        <NumericInput
+                          allowDecimal
+                          maxDecimals={2}
                           min={1}
                           max={100}
                           value={yieldPercent}
-                          onChange={(e) => setYieldPercent(e.target.value)}
-                          className={`${inputCls} tabular-nums`}
+                          onValueChange={(_, raw) => setYieldPercent(raw)}
+                          calcTitle="Yield Bersih (%)"
                         />
                       </Field>
                     </>
                   )}
                 </div>
+                )}
+
+                {mode === 'direct' && variants.length === 0 && (
+                  <div className="pt-2 border-t border-[#102120]/7 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-[#3c524f]">Supplier (Opsional)</span>
+                      {onSaveSupplier && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuickSupName('');
+                            setQuickSupPhone('');
+                            setQuickSupTarget('item');
+                          }}
+                          className="text-xs font-semibold text-[#0F766E] hover:underline whitespace-nowrap shrink-0"
+                        >
+                          + Supplier Baru
+                        </button>
+                      )}
+                    </div>
+                    <select
+                      value={supplierId}
+                      onChange={(e) => setSupplierId(e.target.value)}
+                      className={selectCls}
+                      aria-label="Supplier default barang"
+                    >
+                      <option value="">Tanpa supplier</option>
+                      {suppliers.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-xs text-[#697f7c]">
+                      Otomatis terpilih saat mencatat stok masuk untuk barang ini.
+                    </p>
+                  </div>
                 )}
 
                 {mode === 'recipe' && (
@@ -911,63 +1031,78 @@ export const CatalogView: React.FC<{
                       </button>
                     </div>
                     {recipe.map((comp, idx) => (
-                      <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                        <input
-                          type="text"
-                          value={comp.name}
-                          onChange={(e) =>
-                            setRecipe((r) =>
-                              r.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x))
-                            )
-                          }
-                          placeholder="Bahan / kemasan"
-                          className={`${inputCls} col-span-4`}
-                        />
-                        <input
-                          type="number"
-                          inputMode="decimal"
-                          value={comp.qty}
-                          onChange={(e) =>
-                            setRecipe((r) =>
-                              r.map((x, i) => (i === idx ? { ...x, qty: Number(e.target.value) || 0 } : x))
-                            )
-                          }
-                          placeholder="Qty"
-                          className={`${inputCls} col-span-2 tabular-nums`}
-                        />
-                        <input
-                          type="text"
-                          value={comp.unit}
-                          onChange={(e) =>
-                            setRecipe((r) =>
-                              r.map((x, i) => (i === idx ? { ...x, unit: e.target.value } : x))
-                            )
-                          }
-                          placeholder="unit"
-                          className={`${inputCls} col-span-2`}
-                        />
-                        <input
-                          type="number"
-                          inputMode="numeric"
-                          value={comp.unitCost}
-                          onChange={(e) =>
-                            setRecipe((r) =>
-                              r.map((x, i) =>
-                                i === idx ? { ...x, unitCost: Number(e.target.value) || 0 } : x
-                              )
-                            )
-                          }
-                          placeholder="Rp/unit"
-                          className={`${inputCls} col-span-3 tabular-nums`}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setRecipe((r) => r.filter((_, i) => i !== idx))}
-                          className="col-span-1 min-h-[44px] flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-xl"
-                          aria-label="Hapus komponen"
-                        >
-                          <Trash2 className="w-4 h-4" strokeWidth={1.75} />
-                        </button>
+                      <div key={idx} className="bg-white border border-[#102120]/10 rounded-xl p-3 space-y-3">
+                        <div className="flex items-end gap-2">
+                          <div className="flex-1 min-w-0">
+                            <Field label={`Bahan / Komponen ${idx + 1}`}>
+                              <input
+                                type="text"
+                                value={comp.name}
+                                onChange={(e) =>
+                                  setRecipe((r) =>
+                                    r.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x))
+                                  )
+                                }
+                                placeholder="Bahan / kemasan"
+                                className={inputCls}
+                              />
+                            </Field>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setRecipe((r) => r.filter((_, i) => i !== idx))}
+                            className="min-h-[44px] min-w-[44px] flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-xl shrink-0"
+                            aria-label="Hapus komponen"
+                          >
+                            <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                          <Field label="Qty">
+                            <NumericInput
+                              allowDecimal
+                              min={0}
+                              value={comp.qty}
+                              onValueChange={(num) =>
+                                setRecipe((r) =>
+                                  r.map((x, i) => (i === idx ? { ...x, qty: num } : x))
+                                )
+                              }
+                              placeholder="1"
+                              calcTitle="Qty Komponen"
+                            />
+                          </Field>
+                          <Field label="Satuan">
+                            <input
+                              type="text"
+                              value={comp.unit}
+                              onChange={(e) =>
+                                setRecipe((r) =>
+                                  r.map((x, i) => (i === idx ? { ...x, unit: e.target.value } : x))
+                                )
+                              }
+                              placeholder="gr / ml / pcs"
+                              className={inputCls}
+                            />
+                          </Field>
+                          <div className="col-span-2 sm:col-span-1">
+                            <Field label="Harga / Satuan (Rp)">
+                              <NumericInput
+                                min={0}
+                                value={comp.unitCost}
+                                onValueChange={(num) =>
+                                  setRecipe((r) =>
+                                    r.map((x, i) =>
+                                      i === idx ? { ...x, unitCost: num } : x
+                                    )
+                                  )
+                                }
+                                placeholder="0"
+                                calcTitle="Harga Komponen (Rp)"
+                              />
+                            </Field>
+                          </div>
+                        </div>
                       </div>
                     ))}
                     <SwitchRow
@@ -986,7 +1121,7 @@ export const CatalogView: React.FC<{
                   <div>
                     <h4 className="text-xs font-semibold text-[#102120]">Varian</h4>
                     <p className="text-xs text-[#556b68] mt-1">
-                      Atur harga jual, HPP, stok, multi-harga, dan harga grosir berbeda untuk tiap varian.
+                      Atur barcode, harga jual, HPP, stok, multi-harga, dan harga grosir berbeda untuk tiap varian.
                     </p>
                   </div>
                   <button
@@ -999,12 +1134,18 @@ export const CatalogView: React.FC<{
                         {
                           id: makeId('var'),
                           name: '',
+                          barcode: '',
                           priceDelta: 0,
                           hppDelta: 0,
                           price: baseP,
                           hpp: baseH,
                           stock: mode === 'direct' ? 0 : undefined,
                           minStock: mode === 'direct' ? 0 : undefined,
+                          supplierId: mode === 'direct' ? supplierId || undefined : undefined,
+                          supplierName:
+                            mode === 'direct' && supplierId
+                              ? suppliers.find((s) => s.id === supplierId)?.name || undefined
+                              : undefined,
                           channelPrices: undefined,
                           priceTiers: [],
                         },
@@ -1022,7 +1163,7 @@ export const CatalogView: React.FC<{
                     {variants.map((v, idx) => (
                       <div key={v.id} className="bg-white border border-[#102120]/10 rounded-xl p-3 space-y-3">
                         <div className="flex items-end gap-2">
-                          <div className="flex-1 min-w-0">
+                          <div className="grid sm:grid-cols-2 gap-3 flex-1 min-w-0">
                             <Field label={`Nama Varian ${idx + 1}`}>
                               <input
                                 type="text"
@@ -1037,6 +1178,19 @@ export const CatalogView: React.FC<{
                                 className={inputCls}
                               />
                             </Field>
+                            <Field label="Kode Barcode Varian">
+                              <input
+                                type="text"
+                                value={v.barcode ?? ''}
+                                onChange={(e) =>
+                                  setVariants((arr) =>
+                                    arr.map((x, i) => (i === idx ? { ...x, barcode: e.target.value } : x))
+                                  )
+                                }
+                                placeholder="Opsional"
+                                className={`${inputCls} tabular-nums`}
+                              />
+                            </Field>
                           </div>
                           <button
                             type="button"
@@ -1048,86 +1202,121 @@ export const CatalogView: React.FC<{
                           </button>
                         </div>
 
-                        <div className={`grid gap-3 ${mode === 'direct' ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2'}`}>
-                          <Field label="Harga Jual (Rp)">
-                            <input
-                              type="number"
-                              inputMode="numeric"
-                              min={0}
-                              value={v.price ?? 0}
-                              onChange={(e) => {
-                                const val = Math.max(0, Number(e.target.value) || 0);
-                                setVariants((arr) =>
-                                  arr.map((x, i) => (i === idx ? { ...x, price: val } : x))
-                                );
-                              }}
-                              className={`${inputCls} tabular-nums`}
-                            />
-                          </Field>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <Field label="HPP / Modal (Rp)">
-                            <input
-                              type="number"
-                              inputMode="numeric"
+                            <NumericInput
                               min={0}
                               value={v.hpp ?? 0}
-                              onChange={(e) => {
-                                const val = Math.max(0, Number(e.target.value) || 0);
+                              onValueChange={(val) => {
                                 setVariants((arr) =>
                                   arr.map((x, i) => (i === idx ? { ...x, hpp: val } : x))
                                 );
                               }}
-                              className={`${inputCls} tabular-nums`}
+                              calcTitle={`HPP ${v.name || `Varian ${idx + 1}`} (Rp)`}
                             />
                           </Field>
-                          {mode === 'direct' && (
-                            <>
+                          <Field label="Harga Jual (Rp / % Markup)">
+                            <PriceMarkupInput
+                              value={v.price ?? 0}
+                              costBasis={v.hpp ?? 0}
+                              onValueChange={(val) => {
+                                setVariants((arr) =>
+                                  arr.map((x, i) => (i === idx ? { ...x, price: val } : x))
+                                );
+                              }}
+                              calcTitle={`Harga Jual ${v.name || `Varian ${idx + 1}`}`}
+                              showProfitHint={canViewHpp}
+                            />
+                          </Field>
+                        </div>
+
+                        {mode === 'direct' && (
+                          <>
+                            <div className="grid grid-cols-2 gap-3">
                               <Field label="Stok">
-                                <input
-                                  type="number"
-                                  inputMode="decimal"
+                                <NumericInput
+                                  allowDecimal
                                   min={0}
-                                  step="0.01"
                                   value={v.stock ?? 0}
-                                  onChange={(e) => {
-                                    const val = Math.max(0, Number(e.target.value) || 0);
+                                  onValueChange={(val) => {
                                     setVariants((arr) =>
                                       arr.map((x, i) => (i === idx ? { ...x, stock: val } : x))
                                     );
                                   }}
-                                  className={`${inputCls} tabular-nums`}
+                                  calcTitle={`Stok ${v.name || `Varian ${idx + 1}`}`}
                                 />
                               </Field>
                               <Field label="Batas Stok">
-                                <input
-                                  type="number"
-                                  inputMode="decimal"
+                                <NumericInput
+                                  allowDecimal
                                   min={0}
-                                  step="0.01"
                                   value={v.minStock ?? 0}
-                                  onChange={(e) => {
-                                    const val = Math.max(0, Number(e.target.value) || 0);
+                                  onValueChange={(val) => {
                                     setVariants((arr) =>
                                       arr.map((x, i) => (i === idx ? { ...x, minStock: val } : x))
                                     );
                                   }}
-                                  className={`${inputCls} tabular-nums`}
+                                  calcTitle={`Batas Stok ${v.name || `Varian ${idx + 1}`}`}
                                 />
                               </Field>
-                            </>
-                          )}
-                        </div>
+                            </div>
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-medium text-[#3c524f]">Supplier (Opsional)</span>
+                                {onSaveSupplier && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setQuickSupName('');
+                                      setQuickSupPhone('');
+                                      setQuickSupTarget({ variantIdx: idx });
+                                    }}
+                                    className="text-xs font-semibold text-[#0F766E] hover:underline whitespace-nowrap shrink-0"
+                                  >
+                                    + Supplier Baru
+                                  </button>
+                                )}
+                              </div>
+                              <select
+                                value={v.supplierId ?? ''}
+                                onChange={(e) => {
+                                  const nextSupId = e.target.value;
+                                  const nextSupName = suppliers.find((s) => s.id === nextSupId)?.name;
+                                  setVariants((arr) =>
+                                    arr.map((x, i) =>
+                                      i === idx
+                                        ? {
+                                            ...x,
+                                            supplierId: nextSupId || undefined,
+                                            supplierName: nextSupName || undefined,
+                                          }
+                                        : x
+                                    )
+                                  );
+                                }}
+                                className={selectCls}
+                                aria-label={`Supplier ${v.name || `Varian ${idx + 1}`}`}
+                              >
+                                <option value="">Tanpa supplier</option>
+                                {suppliers.map((s) => (
+                                  <option key={s.id} value={s.id}>
+                                    {s.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </>
+                        )}
 
                         <div className="pt-3 border-t border-[#102120]/7 space-y-3">
                           <div className="text-xs font-medium text-[#3c524f]">Multi-Harga Varian (Opsional)</div>
                           <div className="grid sm:grid-cols-2 gap-3">
-                            <Field label="Harga Kanal Online / Ojol (Rp)">
-                              <input
-                                type="number"
-                                inputMode="numeric"
-                                min={0}
+                            <Field label="Harga Online / Ojol">
+                              <PriceMarkupInput
+                                allowEmpty
                                 value={v.channelPrices?.online ?? ''}
-                                onChange={(e) => {
-                                  const raw = e.target.value;
+                                costBasis={v.hpp ?? 0}
+                                onValueChange={(num, raw) => {
                                   setVariants((arr) =>
                                     arr.map((x, i) =>
                                       i === idx
@@ -1135,7 +1324,7 @@ export const CatalogView: React.FC<{
                                             ...x,
                                             channelPrices: {
                                               ...x.channelPrices,
-                                              online: raw === '' ? undefined : Math.max(0, Number(raw) || 0),
+                                              online: raw === '' ? undefined : num,
                                             },
                                           }
                                         : x
@@ -1143,17 +1332,16 @@ export const CatalogView: React.FC<{
                                   );
                                 }}
                                 placeholder="Kosongkan jika sama"
-                                className={`${inputCls} tabular-nums`}
+                                calcTitle={`Harga Online ${v.name || `Varian ${idx + 1}`}`}
+                                showProfitHint={canViewHpp}
                               />
                             </Field>
-                            <Field label="Harga Member (Rp)">
-                              <input
-                                type="number"
-                                inputMode="numeric"
-                                min={0}
+                            <Field label="Harga Member">
+                              <PriceMarkupInput
+                                allowEmpty
                                 value={v.channelPrices?.member ?? ''}
-                                onChange={(e) => {
-                                  const raw = e.target.value;
+                                costBasis={v.hpp ?? 0}
+                                onValueChange={(num, raw) => {
                                   setVariants((arr) =>
                                     arr.map((x, i) =>
                                       i === idx
@@ -1161,7 +1349,7 @@ export const CatalogView: React.FC<{
                                             ...x,
                                             channelPrices: {
                                               ...x.channelPrices,
-                                              member: raw === '' ? undefined : Math.max(0, Number(raw) || 0),
+                                              member: raw === '' ? undefined : num,
                                             },
                                           }
                                         : x
@@ -1169,7 +1357,8 @@ export const CatalogView: React.FC<{
                                   );
                                 }}
                                 placeholder="Kosongkan jika sama"
-                                className={`${inputCls} tabular-nums`}
+                                calcTitle={`Harga Member ${v.name || `Varian ${idx + 1}`}`}
+                                showProfitHint={canViewHpp}
                               />
                             </Field>
                           </div>
@@ -1199,79 +1388,76 @@ export const CatalogView: React.FC<{
                             </button>
                           </div>
                           {(v.priceTiers ?? []).map((t, tIdx) => (
-                            <div key={tIdx} className="flex items-end gap-2">
-                              <div className="grid grid-cols-2 gap-2 flex-1 min-w-0">
-                                <Field label="Min. Qty">
-                                  <input
-                                    type="number"
-                                    inputMode="decimal"
-                                    min={0}
-                                    step="0.01"
-                                    value={t.minQty}
-                                    onChange={(e) => {
-                                      const val = Math.max(0, Number(e.target.value) || 0);
-                                      setVariants((arr) =>
-                                        arr.map((x, i) =>
-                                          i === idx
-                                            ? {
-                                                ...x,
-                                                priceTiers: (x.priceTiers ?? []).map((pt, j) =>
-                                                  j === tIdx ? { ...pt, minQty: val } : pt
-                                                ),
-                                              }
-                                            : x
-                                        )
-                                      );
-                                    }}
-                                    placeholder="10"
-                                    className={`${inputCls} tabular-nums`}
-                                  />
-                                </Field>
-                                <Field label="Harga / Unit (Rp)">
-                                  <input
-                                    type="number"
-                                    inputMode="numeric"
-                                    min={0}
-                                    value={t.price}
-                                    onChange={(e) => {
-                                      const val = Math.max(0, Number(e.target.value) || 0);
-                                      setVariants((arr) =>
-                                        arr.map((x, i) =>
-                                          i === idx
-                                            ? {
-                                                ...x,
-                                                priceTiers: (x.priceTiers ?? []).map((pt, j) =>
-                                                  j === tIdx ? { ...pt, price: val } : pt
-                                                ),
-                                              }
-                                            : x
-                                        )
-                                      );
-                                    }}
-                                    placeholder="0"
-                                    className={`${inputCls} tabular-nums`}
-                                  />
-                                </Field>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setVariants((arr) =>
-                                    arr.map((x, i) =>
-                                      i === idx
-                                        ? {
-                                            ...x,
-                                            priceTiers: (x.priceTiers ?? []).filter((_, j) => j !== tIdx),
-                                          }
-                                        : x
+                            <div key={tIdx} className="inset-surface rounded-xl p-3 space-y-3">
+                              <div className="flex items-end gap-2">
+                                <div className="flex-1 min-w-0">
+                                  <Field label="Min. Qty">
+                                    <NumericInput
+                                      allowDecimal
+                                      min={0}
+                                      value={t.minQty}
+                                      onValueChange={(val) => {
+                                        setVariants((arr) =>
+                                          arr.map((x, i) =>
+                                            i === idx
+                                              ? {
+                                                  ...x,
+                                                  priceTiers: (x.priceTiers ?? []).map((pt, j) =>
+                                                    j === tIdx ? { ...pt, minQty: val } : pt
+                                                  ),
+                                                }
+                                              : x
+                                          )
+                                        );
+                                      }}
+                                      placeholder="10"
+                                      calcTitle="Min. Qty Grosir"
+                                    />
+                                  </Field>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setVariants((arr) =>
+                                      arr.map((x, i) =>
+                                        i === idx
+                                          ? {
+                                              ...x,
+                                              priceTiers: (x.priceTiers ?? []).filter((_, j) => j !== tIdx),
+                                            }
+                                          : x
+                                      )
                                     )
-                                  )
-                                }
-                                aria-label="Hapus tingkat grosir"
-                                className="min-h-[44px] min-w-[44px] flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-xl shrink-0"
-                              >
-                                <Trash2 className="w-4 h-4" strokeWidth={1.75} />
-                              </button>
+                                  }
+                                  aria-label="Hapus tingkat grosir"
+                                  className="min-h-[44px] min-w-[44px] flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-xl shrink-0"
+                                >
+                                  <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                                </button>
+                              </div>
+                              <Field label="Harga / Unit (Rp / %)">
+                                <PriceMarkupInput
+                                  value={t.price}
+                                  costBasis={v.hpp ?? 0}
+                                  onValueChange={(val) => {
+                                    setVariants((arr) =>
+                                      arr.map((x, i) =>
+                                        i === idx
+                                          ? {
+                                              ...x,
+                                              priceTiers: (x.priceTiers ?? []).map((pt, j) =>
+                                                j === tIdx ? { ...pt, price: val } : pt
+                                              ),
+                                            }
+                                          : x
+                                      )
+                                    );
+                                  }}
+                                  placeholder="0"
+                                  calcTitle="Harga Grosir / Unit"
+                                  showProfitHint={canViewHpp}
+                                />
+                              </Field>
                             </div>
                           ))}
                         </div>
@@ -1305,26 +1491,26 @@ export const CatalogView: React.FC<{
                 ) : (
                   <>
                     <div className="grid sm:grid-cols-2 gap-3">
-                      <Field label="Harga Kanal Online / Ojol (Rp)">
-                        <input
-                          type="number"
-                          inputMode="numeric"
-                          min={0}
+                      <Field label="Harga Online / Ojol">
+                        <PriceMarkupInput
+                          allowEmpty
                           value={onlinePrice}
-                          onChange={(e) => setOnlinePrice(e.target.value)}
+                          costBasis={activeBaseHpp}
+                          onValueChange={(_, raw) => setOnlinePrice(raw)}
                           placeholder="Kosongkan jika sama"
-                          className={`${inputCls} tabular-nums`}
+                          calcTitle="Harga Online / Ojol"
+                          showProfitHint={canViewHpp}
                         />
                       </Field>
-                      <Field label="Harga Member (Rp)">
-                        <input
-                          type="number"
-                          inputMode="numeric"
-                          min={0}
+                      <Field label="Harga Member">
+                        <PriceMarkupInput
+                          allowEmpty
                           value={memberPrice}
-                          onChange={(e) => setMemberPrice(e.target.value)}
+                          costBasis={activeBaseHpp}
+                          onValueChange={(_, raw) => setMemberPrice(raw)}
                           placeholder="Kosongkan jika sama"
-                          className={`${inputCls} tabular-nums`}
+                          calcTitle="Harga Member"
+                          showProfitHint={canViewHpp}
                         />
                       </Field>
                     </div>
@@ -1339,48 +1525,47 @@ export const CatalogView: React.FC<{
                       </button>
                     </div>
                     {priceTiers.map((t, idx) => (
-                      <div key={idx} className="flex items-end gap-2">
-                        <div className="grid grid-cols-2 gap-2 flex-1 min-w-0">
-                          <Field label="Min. Qty">
-                            <input
-                              type="number"
-                              inputMode="decimal"
-                              min={0}
-                              step="0.01"
-                              value={t.minQty}
-                              onChange={(e) =>
-                                setPriceTiers((arr) =>
-                                  arr.map((x, i) => (i === idx ? { ...x, minQty: Math.max(0, Number(e.target.value) || 0) } : x))
-                                )
-                              }
-                              placeholder="10"
-                              className={`${inputCls} tabular-nums`}
-                            />
-                          </Field>
-                          <Field label="Harga / Unit (Rp)">
-                            <input
-                              type="number"
-                              inputMode="numeric"
-                              min={0}
-                              value={t.price}
-                              onChange={(e) =>
-                                setPriceTiers((arr) =>
-                                  arr.map((x, i) => (i === idx ? { ...x, price: Math.max(0, Number(e.target.value) || 0) } : x))
-                                )
-                              }
-                              placeholder="0"
-                              className={`${inputCls} tabular-nums`}
-                            />
-                          </Field>
+                      <div key={idx} className="bg-white border border-[#102120]/10 rounded-xl p-3 space-y-3">
+                        <div className="flex items-end gap-2">
+                          <div className="flex-1 min-w-0">
+                            <Field label="Min. Qty">
+                              <NumericInput
+                                allowDecimal
+                                min={0}
+                                value={t.minQty}
+                                onValueChange={(val) =>
+                                  setPriceTiers((arr) =>
+                                    arr.map((x, i) => (i === idx ? { ...x, minQty: val } : x))
+                                  )
+                                }
+                                placeholder="10"
+                                calcTitle="Min. Qty Grosir"
+                              />
+                            </Field>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setPriceTiers((arr) => arr.filter((_, i) => i !== idx))}
+                            aria-label="Hapus tingkat grosir"
+                            className="min-h-[44px] min-w-[44px] flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-xl shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setPriceTiers((arr) => arr.filter((_, i) => i !== idx))}
-                          aria-label="Hapus tingkat grosir"
-                          className="min-h-[44px] min-w-[44px] flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-xl shrink-0"
-                        >
-                          <Trash2 className="w-4 h-4" strokeWidth={1.75} />
-                        </button>
+                        <Field label="Harga / Unit (Rp / %)">
+                          <PriceMarkupInput
+                            value={t.price}
+                            costBasis={activeBaseHpp}
+                            onValueChange={(val) =>
+                              setPriceTiers((arr) =>
+                                arr.map((x, i) => (i === idx ? { ...x, price: val } : x))
+                              )
+                            }
+                            placeholder="0"
+                            calcTitle="Harga Grosir / Unit"
+                            showProfitHint={canViewHpp}
+                          />
+                        </Field>
                       </div>
                     ))}
                   </>
@@ -1479,6 +1664,7 @@ export const CatalogView: React.FC<{
                         ? matched.hpp
                         : (stockItem.hpp ?? 0) + (matched.hppDelta || 0);
                     setAdjCost(String(mHpp));
+                    setAdjSupplierId(matched.supplierId || stockItem.supplierId || '');
                   }
                 }}
                 className={selectCls}
@@ -1491,13 +1677,13 @@ export const CatalogView: React.FC<{
               </select>
             </Field>
           )}
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#102120]/6">
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#102120]/6 h-[44px]">
             {(['restock', 'opname', 'waste'] as const).map((t) => (
               <button
                 key={t}
                 type="button"
                 onClick={() => setAdjType(t)}
-                className={`min-h-[36px] rounded-lg text-xs font-medium transition-colors ${
+                className={`h-[36px] rounded-lg text-xs font-medium transition-colors ${
                   adjType === t ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
                 }`}
               >
@@ -1515,35 +1701,48 @@ export const CatalogView: React.FC<{
                 : `Qty Rusak / Terbuang (${stockItem?.unit})`
             }
           >
-            <input
-              type="number"
-              inputMode="decimal"
+            <NumericInput
+              allowDecimal
               min={0}
-              step="0.01"
               required
               value={adjQty}
-              onChange={(e) => setAdjQty(e.target.value)}
-              className={`${inputCls} tabular-nums`}
+              onValueChange={(_, raw) => setAdjQty(raw)}
+              calcTitle="Qty Stok"
             />
           </Field>
 
           {adjType === 'restock' && (
             <>
               <Field label={`Harga Beli per ${stockItem?.unit} (Rp)`} hint="Otomatis menghitung ulang HPP rata-rata (Moving Average).">
-                <input
-                  type="number"
-                  inputMode="numeric"
+                <NumericInput
                   min={0}
                   value={adjCost}
-                  onChange={(e) => setAdjCost(e.target.value)}
-                  className={`${inputCls} tabular-nums`}
+                  onValueChange={(_, raw) => setAdjCost(raw)}
+                  calcTitle={`Harga Beli / ${stockItem?.unit || 'unit'} (Rp)`}
                 />
               </Field>
-              <Field label="Supplier (Opsional)">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#3c524f]">Supplier (Opsional)</span>
+                  {onSaveSupplier && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickSupName('');
+                        setQuickSupPhone('');
+                        setQuickSupTarget('stock');
+                      }}
+                      className="text-xs font-semibold text-[#0F766E] hover:underline whitespace-nowrap shrink-0"
+                    >
+                      + Supplier Baru
+                    </button>
+                  )}
+                </div>
                 <select
                   value={adjSupplierId}
                   onChange={(e) => setAdjSupplierId(e.target.value)}
                   className={selectCls}
+                  aria-label="Supplier stok masuk"
                 >
                   <option value="">Tanpa supplier</option>
                   {suppliers.map((s) => (
@@ -1552,7 +1751,7 @@ export const CatalogView: React.FC<{
                     </option>
                   ))}
                 </select>
-              </Field>
+              </div>
             </>
           )}
 
@@ -1578,6 +1777,50 @@ export const CatalogView: React.FC<{
       </Modal>
         );
       })()}
+
+      {/* Quick-add Supplier Modal */}
+      <Modal
+        open={quickSupTarget !== null}
+        onClose={() => setQuickSupTarget(null)}
+        title="Tambah Supplier Baru"
+        subtitle="Langsung tersimpan ke daftar supplier dan dipilih otomatis."
+        maxWidth="max-w-sm"
+      >
+        <form onSubmit={handleQuickSaveSupplier} className="space-y-4">
+          <Field label="Nama Supplier *">
+            <input
+              type="text"
+              required
+              autoFocus
+              value={quickSupName}
+              onChange={(e) => setQuickSupName(e.target.value)}
+              placeholder="Misal: PT Sumber Jaya / Agen Gas"
+              className={inputCls}
+            />
+          </Field>
+          <Field label="No. Telepon (Opsional)">
+            <input
+              type="text"
+              value={quickSupPhone}
+              onChange={(e) => setQuickSupPhone(e.target.value)}
+              placeholder="0812-xxxx-xxxx"
+              className={inputCls}
+            />
+          </Field>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setQuickSupTarget(null)}
+              className={secondaryBtnCls}
+            >
+              Batal
+            </button>
+            <button type="submit" disabled={savingQuickSup} className={primaryBtnCls}>
+              {savingQuickSup ? 'Menyimpan...' : 'Simpan Supplier'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 };

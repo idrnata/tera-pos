@@ -23,6 +23,7 @@ import type {
   Customer,
   Quotation,
 } from '../types/models';
+import { NumericInput } from '../components/NumericInput';
 import type { PrintableDocument } from '../components/DocumentModal';
 import {
   Field,
@@ -328,14 +329,11 @@ export const SimulationView: React.FC<{
                       </div>
                       <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                         <Field label={`Qty (${l.unit})`}>
-                          <input
-                            type="number"
-                            inputMode="decimal"
+                          <NumericInput
+                            allowDecimal
                             min={0}
-                            step="0.01"
                             value={l.qty}
-                            onChange={(e) => {
-                              const qty = Math.max(0, Number(e.target.value) || 0);
+                            onValueChange={(qty) => {
                               setLines((arr) =>
                                 arr.map((x, i) =>
                                   i === idx
@@ -344,38 +342,36 @@ export const SimulationView: React.FC<{
                                 )
                               );
                             }}
-                            className={`${inputCls} tabular-nums`}
+                            calcTitle={`Qty (${l.unit})`}
                           />
                         </Field>
                         <Field label="Harga (Rp)">
-                          <input
-                            type="number"
-                            inputMode="numeric"
+                          <NumericInput
                             min={0}
                             value={l.unitPrice}
-                            onChange={(e) =>
+                            onValueChange={(num) =>
                               setLines((arr) =>
-                                arr.map((x, i) => (i === idx ? { ...x, unitPrice: Number(e.target.value) || 0 } : x))
+                                arr.map((x, i) => (i === idx ? { ...x, unitPrice: num } : x))
                               )
                             }
-                            className={`${inputCls} tabular-nums`}
+                            calcTitle="Harga Satuan (Rp)"
                           />
                         </Field>
                         <Field label="Diskon (%)">
-                          <input
-                            type="number"
-                            inputMode="decimal"
+                          <NumericInput
+                            allowDecimal
+                            maxDecimals={2}
                             min={0}
                             max={100}
                             value={l.discountType === 'percent' ? l.discountValue : 0}
-                            onChange={(e) =>
+                            onValueChange={(num) =>
                               setLines((arr) =>
                                 arr.map((x, i) =>
-                                  i === idx ? { ...x, discountType: 'percent', discountValue: Number(e.target.value) || 0 } : x
+                                  i === idx ? { ...x, discountType: 'percent', discountValue: num } : x
                                 )
                               )
                             }
-                            className={`${inputCls} tabular-nums`}
+                            calcTitle="Diskon Item (%)"
                           />
                         </Field>
                         <div className="flex items-end">
@@ -423,49 +419,61 @@ export const SimulationView: React.FC<{
                   </button>
                 </div>
                 {charges.map((chg, idx) => (
-                  <div key={chg.id} className="grid grid-cols-12 gap-2 items-center">
-                    <input
-                      type="text"
-                      value={chg.label}
-                      onChange={(e) =>
-                        setCharges((arr) => arr.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)))
-                      }
-                      placeholder="Label (Express, Materai, Ongkir)"
-                      className={`${inputCls} col-span-5`}
-                    />
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      value={chg.value}
-                      onChange={(e) =>
-                        setCharges((arr) =>
-                          arr.map((x, i) => (i === idx ? { ...x, value: Number(e.target.value) || 0 } : x))
-                        )
-                      }
-                      className={`${inputCls} col-span-3 tabular-nums`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setCharges((arr) =>
-                          arr.map((x, i) => (i === idx ? { ...x, isPassThrough: !x.isPassThrough } : x))
-                        )
-                      }
-                      className={`col-span-3 min-h-[44px] rounded-xl text-xs font-medium border ${
-                        chg.isPassThrough
-                          ? 'bg-amber-50 border-amber-300 text-amber-800'
-                          : 'bg-white border-[#102120]/10 text-[#556b68]'
-                      }`}
-                    >
-                      {chg.isPassThrough ? 'Titipan' : 'Omzet'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCharges((arr) => arr.filter((_, i) => i !== idx))}
-                      className="col-span-1 min-h-[44px] flex items-center justify-center text-rose-600"
-                    >
-                      <Trash2 className="w-4 h-4" strokeWidth={1.75} />
-                    </button>
+                  <div key={chg.id} className="inset-surface rounded-xl p-3 space-y-3">
+                    <div className="flex items-end gap-2">
+                      <div className="flex-1 min-w-0">
+                        <Field label="Label Biaya">
+                          <input
+                            type="text"
+                            value={chg.label}
+                            onChange={(e) =>
+                              setCharges((arr) => arr.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)))
+                            }
+                            placeholder="Express, Materai, Ongkir"
+                            className={inputCls}
+                          />
+                        </Field>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCharges((arr) => arr.filter((_, i) => i !== idx))}
+                        aria-label="Hapus biaya"
+                        className="min-h-[44px] min-w-[44px] flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-xl shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 items-end">
+                      <div className="col-span-2">
+                        <Field label="Nominal (Rp)">
+                          <NumericInput
+                            min={0}
+                            value={chg.value}
+                            onValueChange={(num) =>
+                              setCharges((arr) =>
+                                arr.map((x, i) => (i === idx ? { ...x, value: num } : x))
+                              )
+                            }
+                            calcTitle="Nominal Biaya (Rp)"
+                          />
+                        </Field>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCharges((arr) =>
+                            arr.map((x, i) => (i === idx ? { ...x, isPassThrough: !x.isPassThrough } : x))
+                          )
+                        }
+                        className={`min-h-[44px] rounded-xl text-xs font-medium border ${
+                          chg.isPassThrough
+                            ? 'bg-amber-50 border-amber-300 text-amber-800'
+                            : 'bg-white border-[#102120]/10 text-[#556b68]'
+                        }`}
+                      >
+                        {chg.isPassThrough ? 'Titipan' : 'Omzet'}
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -484,15 +492,16 @@ export const SimulationView: React.FC<{
                       <option value="percent">%</option>
                       <option value="fixed">Rp</option>
                     </select>
-                    <input
-                      type="number"
-                      inputMode="decimal"
+                    <NumericInput
+                      allowDecimal={settings.notaDiscountType === 'percent'}
+                      maxDecimals={2}
                       min={0}
                       value={settings.notaDiscountValue}
-                      onChange={(e) =>
-                        setSettings((s) => ({ ...s, notaDiscountValue: Number(e.target.value) || 0 }))
+                      onValueChange={(num) =>
+                        setSettings((s) => ({ ...s, notaDiscountValue: num }))
                       }
-                      className={`${inputCls} tabular-nums`}
+                      wrapperClassName="flex-1"
+                      calcTitle={settings.notaDiscountType === 'percent' ? 'Diskon Nota (%)' : 'Diskon Nota (Rp)'}
                     />
                   </div>
                 </Field>
@@ -726,49 +735,47 @@ export const SimulationView: React.FC<{
 
             {!selectedCalcItem && (
               <Field label="HPP per Porsi / Unit (Rp)">
-                <input
-                  type="number"
-                  inputMode="numeric"
+                <NumericInput
                   min={0}
                   value={customHpp}
-                  onChange={(e) => setCustomHpp(e.target.value)}
-                  className={`${inputCls} tabular-nums`}
+                  onValueChange={(_, raw) => setCustomHpp(raw)}
+                  calcTitle="HPP per Unit (Rp)"
                 />
               </Field>
             )}
 
             <div className="grid sm:grid-cols-3 gap-3">
               <Field label="Target Margin (%)">
-                <input
-                  type="number"
-                  inputMode="decimal"
+                <NumericInput
+                  allowDecimal
+                  maxDecimals={2}
                   min={1}
                   max={95}
                   value={targetMargin}
-                  onChange={(e) => setTargetMargin(e.target.value)}
-                  className={`${inputCls} tabular-nums`}
+                  onValueChange={(_, raw) => setTargetMargin(raw)}
+                  calcTitle="Target Margin (%)"
                 />
               </Field>
               <Field label="Diskon Promo (%)">
-                <input
-                  type="number"
-                  inputMode="decimal"
+                <NumericInput
+                  allowDecimal
+                  maxDecimals={2}
                   min={0}
                   max={80}
                   value={promoPct}
-                  onChange={(e) => setPromoPct(e.target.value)}
-                  className={`${inputCls} tabular-nums`}
+                  onValueChange={(_, raw) => setPromoPct(raw)}
+                  calcTitle="Diskon Promo (%)"
                 />
               </Field>
               <Field label="Komisi Kanal / Ojol (%)">
-                <input
-                  type="number"
-                  inputMode="decimal"
+                <NumericInput
+                  allowDecimal
+                  maxDecimals={2}
                   min={0}
                   max={80}
                   value={commissionPct}
-                  onChange={(e) => setCommissionPct(e.target.value)}
-                  className={`${inputCls} tabular-nums`}
+                  onValueChange={(_, raw) => setCommissionPct(raw)}
+                  calcTitle="Komisi Kanal (%)"
                 />
               </Field>
             </div>

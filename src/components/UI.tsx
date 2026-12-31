@@ -3,10 +3,16 @@ import { X } from 'lucide-react';
 
 /* Strict 4-point grid, concentric radii, 60:30:10 hierarchy */
 export const inputCls =
-  'w-full min-h-[44px] px-3 rounded-xl bg-white border border-[#102120]/12 text-[#102120] placeholder:text-[#7c908d] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E] transition-all';
+  'w-full h-[44px] px-3 py-0 rounded-xl bg-white border border-[#102120]/12 font-sans font-normal tracking-normal text-left text-[#102120] leading-normal placeholder:text-[#7c908d] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E] transition-all';
+
+export const compactInputCls =
+  'w-full h-[36px] px-2 py-0 rounded-lg bg-white border border-[#102120]/12 font-sans font-normal tracking-normal text-left text-[#102120] leading-normal placeholder:text-[#7c908d] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E] transition-all';
+
+export const textareaCls =
+  'w-full min-h-[88px] px-3 py-3 rounded-xl bg-white border border-[#102120]/12 font-sans font-normal tracking-normal text-left text-[#102120] leading-relaxed placeholder:text-[#7c908d] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E] transition-all';
 
 export const selectCls =
-  'w-full min-h-[44px] px-3 rounded-xl bg-white border border-[#102120]/12 text-[#102120] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E] transition-all';
+  'w-full h-[44px] pl-3 pr-10 py-0 rounded-xl bg-white border border-[#102120]/12 font-sans font-normal tracking-normal text-left text-[#102120] leading-normal appearance-none select-control truncate cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 focus:border-[#0F766E] transition-all';
 
 export const primaryBtnCls =
   'inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-[#0F766E] text-white text-sm font-semibold hover:bg-[#0D625C] active:scale-[0.99] transition-all whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed';

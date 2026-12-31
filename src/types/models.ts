@@ -69,6 +69,7 @@ export interface Business {
 export interface ItemVariant {
   id: string;
   name: string;
+  barcode?: string;
   priceDelta: number;
   hppDelta: number;
   price?: number;
@@ -79,6 +80,8 @@ export interface ItemVariant {
   priceTiers?: PriceTier[];
   stockItemId?: string;
   stockQtyDelta?: number;
+  supplierId?: string;
+  supplierName?: string;
 }
 
 export interface PriceTier {
@@ -133,6 +136,8 @@ export interface CatalogItem {
   priceTiers?: PriceTier[];
   channelPrices?: ChannelPrices;
   recipe?: RecipeComponent[];
+  supplierId?: string;
+  supplierName?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

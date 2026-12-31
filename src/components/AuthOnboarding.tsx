@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ArrowRight, Calculator, Layers, LogIn, Plus, QrCode, ShieldCheck, Store } from 'lucide-react';
 import { SAMPLE_TEMPLATES, type SampleSeedTemplate } from '../lib/sampleData';
 import { APP_BRAND } from '../types/models';
+import { NumericInput } from './NumericInput';
 import { Field, inputCls, Modal, primaryBtnCls, secondaryBtnCls, selectCls } from './UI';
 
 export const SignInScreen: React.FC<{
@@ -255,15 +256,14 @@ export const BusinessOnboarding: React.FC<{
                 />
               </Field>
               <Field label="Tarif (%)">
-                <input
-                  type="number"
-                  inputMode="decimal"
+                <NumericInput
+                  allowDecimal
+                  maxDecimals={2}
                   min={0}
                   max={100}
-                  step="0.5"
                   value={taxRate}
-                  onChange={(e) => setTaxRate(e.target.value)}
-                  className={inputCls}
+                  onValueChange={(_, raw) => setTaxRate(raw)}
+                  calcTitle="Tarif Pajak (%)"
                 />
               </Field>
             </>
