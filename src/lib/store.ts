@@ -1236,6 +1236,8 @@ export async function updateTransactionAtomic(params: {
   batch.update(
     doc(db, 'businesses', businessId, 'transactions', oldTx.id),
     clean({
+      businessId,
+      ownerId: oldTx.ownerId,
       docType: patch.docType,
       channel: patch.channel,
       customerId: patch.customerId ?? '',

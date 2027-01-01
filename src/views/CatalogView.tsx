@@ -673,7 +673,7 @@ export const CatalogView: React.FC<{
               <div
                 key={item.id}
                 onClick={canManageCatalog ? () => openEdit(item) : undefined}
-                className={`solid-card rounded-2xl p-3 flex flex-col justify-between gap-2 transition-colors ${
+                className={`solid-card rounded-2xl p-3 relative flex flex-col justify-between gap-2 transition-colors ${
                   canManageCatalog ? 'cursor-pointer hover:bg-[#f4f8f7]/40' : ''
                 }`}
               >
@@ -721,7 +721,7 @@ export const CatalogView: React.FC<{
 
                 {canManageCatalog && (
                   <div
-                    className="flex items-center justify-end pt-2 border-t border-[#102120]/7"
+                    className="absolute right-2 bottom-2"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <button
@@ -744,9 +744,9 @@ export const CatalogView: React.FC<{
                       }}
                       aria-label={`Aksi ${item.name}`}
                       aria-expanded={catalogActionMenu?.item.id === item.id}
-                      className={`inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-xl transition-colors ${
+                      className={`inline-flex items-center justify-center h-8 w-8 rounded-xl transition-colors ${
                         catalogActionMenu?.item.id === item.id
-                          ? 'bg-[#102120]/8 text-[#102120]'
+                          ? 'bg-[#102120]/10 text-[#102120]'
                           : 'text-[#556b68] hover:text-[#102120] hover:bg-[#102120]/6'
                       }`}
                     >

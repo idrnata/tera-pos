@@ -691,6 +691,7 @@ service cloud.firestore {
               canUpdateBusinessChild(businessId, existing().ownerId, ['owner', 'admin']) &&
               incoming().voided == false &&
               incoming().diff(existing()).affectedKeys().hasOnly([
+                'businessId', 'ownerId',
                 'docType', 'channel', 'customerId', 'customerName', 'customerPhone', 'customerTaxId',
                 'tableOrRef', 'orderStatus', 'estimatedFinish', 'dueDate',
                 'lines', 'charges', 'settings', 'summary',
