@@ -4,7 +4,7 @@ import {
   calculateBilling,
   formatQty,
   formatRupiah,
-  resolveEffectiveUnitHpp,
+  previewLineFifoHpp,
   resolveEffectiveUnitPrice,
   roundQty,
 } from '../lib/calculator';
@@ -23,6 +23,7 @@ import type {
   Transaction,
 } from '../types/models';
 import { NumericInput } from './NumericInput';
+import { SearchableSelect } from './SearchableSelect';
 import {
   Field,
   inputCls,
@@ -173,7 +174,7 @@ export const EditTransactionModal: React.FC<{
     const initQty = item.minOrder && item.minOrder > 0 ? item.minOrder : 1;
     const tier = selectedCustomer?.tier || 'retail';
     const unitPrice = resolveEffectiveUnitPrice(item, initQty, channel, tier, variant);
-    const unitHpp = resolveEffectiveUnitHpp(item, variant);
+    const fifo = previewLineFifoHpp(item, variant, initQty);
     const isPass = !!business.enablePassThrough && !!item.isPassThrough;
     setLines((prev) => [
       ...prev,
@@ -190,7 +191,8 @@ export const EditTransactionModal: React.FC<{
         entryMode: 'qty',
         targetAmount: undefined,
         unitPrice,
-        unitHpp,
+        unitHpp: fifo.unitHpp,
+        batchAllocations: fifo.batchAllocations,
         discountType: 'percent',
         discountValue: 0,
         taxable: isPass ? false : (item.taxable ?? true),
@@ -210,12 +212,18 @@ export const EditTransactionModal: React.FC<{
         const safeQty = Math.max(0, roundQty(nextQtyRaw));
         const minOrder = Math.max(0, Number(l.minOrder) || 0);
         const eff = minOrder > 0 && safeQty > 0 && safeQty < minOrder ? minOrder : safeQty;
+        const catalogItem = items.find((it) => it.id === l.itemId);
+        const matchedVar = l.variantId
+          ? catalogItem?.variants?.find((v) => v.id === l.variantId)
+          : undefined;
+        const fifo = catalogItem ? previewLineFifoHpp(catalogItem, matchedVar, eff) : null;
         return {
           ...l,
           qty: safeQty,
           effectiveQty: eff,
           entryMode: 'qty',
           targetAmount: undefined,
+          ...(fifo ? { unitHpp: fifo.unitHpp, batchAllocations: fifo.batchAllocations } : {}),
         };
       })
     );
@@ -229,12 +237,18 @@ export const EditTransactionModal: React.FC<{
         const nextQty = l.unitPrice > 0 && targetAmount > 0 ? roundQty(targetAmount / l.unitPrice) : 0;
         const minOrder = Math.max(0, Number(l.minOrder) || 0);
         const eff = minOrder > 0 && nextQty > 0 && nextQty < minOrder ? minOrder : nextQty;
+        const catalogItem = items.find((it) => it.id === l.itemId);
+        const matchedVar = l.variantId
+          ? catalogItem?.variants?.find((v) => v.id === l.variantId)
+          : undefined;
+        const fifo = catalogItem ? previewLineFifoHpp(catalogItem, matchedVar, eff) : null;
         return {
           ...l,
           qty: nextQty,
           effectiveQty: eff,
           entryMode: 'amount',
           targetAmount,
+          ...(fifo ? { unitHpp: fifo.unitHpp, batchAllocations: fifo.batchAllocations } : {}),
         };
       })
     );
@@ -273,7 +287,18 @@ export const EditTransactionModal: React.FC<{
           const nextQty = roundQty(l.targetAmount / nextPrice);
           const minOrder = Math.max(0, Number(l.minOrder) || 0);
           const eff = minOrder > 0 && nextQty > 0 && nextQty < minOrder ? minOrder : nextQty;
-          return { ...l, unitPrice: nextPrice, qty: nextQty, effectiveQty: eff };
+          const catalogItem = items.find((it) => it.id === l.itemId);
+          const matchedVar = l.variantId
+            ? catalogItem?.variants?.find((v) => v.id === l.variantId)
+            : undefined;
+          const fifo = catalogItem ? previewLineFifoHpp(catalogItem, matchedVar, eff) : null;
+          return {
+            ...l,
+            unitPrice: nextPrice,
+            qty: nextQty,
+            effectiveQty: eff,
+            ...(fifo ? { unitHpp: fifo.unitHpp, batchAllocations: fifo.batchAllocations } : {}),
+          };
         }
         return { ...l, unitPrice: nextPrice };
       })
@@ -297,13 +322,14 @@ export const EditTransactionModal: React.FC<{
           tier,
           matchedVar
         );
-        const nextUnitHpp = resolveEffectiveUnitHpp(catalogItem, matchedVar);
+        const fifo = previewLineFifoHpp(catalogItem, matchedVar, l.effectiveQty > 0 ? l.effectiveQty : 1);
         return {
           ...l,
           variantId: matchedVar ? matchedVar.id : undefined,
           variantName: matchedVar ? matchedVar.name : undefined,
           unitPrice: nextUnitPrice,
-          unitHpp: nextUnitHpp,
+          unitHpp: fifo.unitHpp,
+          batchAllocations: fifo.batchAllocations,
         };
       })
     );
@@ -391,18 +417,18 @@ export const EditTransactionModal: React.FC<{
         {/* Meta fields */}
         <div className="grid sm:grid-cols-2 gap-3">
           <Field label="Pelanggan">
-            <select
+            <SearchableSelect
               value={customerId}
-              onChange={(e) => setCustomerId(e.target.value)}
-              className={selectCls}
-            >
-              <option value="">Umum (Non-Member)</option>
-              {customers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+              onChange={setCustomerId}
+              emptyOptionLabel="Umum (Non-Member)"
+              searchPlaceholder="Cari nama pelanggan..."
+              ariaLabel="Pelanggan"
+              options={customers.map((c) => ({
+                value: c.id,
+                label: c.name,
+                sublabel: c.phone || undefined,
+              }))}
+            />
           </Field>
           <Field label="Kanal Jual">
             <select
@@ -440,17 +466,12 @@ export const EditTransactionModal: React.FC<{
           )}
           {tx.docType === 'order' && business.orderStatuses && business.orderStatuses.length > 0 ? (
             <Field label="Status Order">
-              <select
+              <SearchableSelect
                 value={orderStatus}
-                onChange={(e) => setOrderStatus(e.target.value)}
-                className={selectCls}
-              >
-                {business.orderStatuses.map((st) => (
-                  <option key={st} value={st}>
-                    {st}
-                  </option>
-                ))}
-              </select>
+                onChange={setOrderStatus}
+                ariaLabel="Status Order"
+                options={business.orderStatuses.map((st) => ({ value: st, label: st }))}
+              />
             </Field>
           ) : (
             <Field label="Catatan">
@@ -524,18 +545,17 @@ export const EditTransactionModal: React.FC<{
 
                   {hasVariants && (
                     <Field label="Pilih Varian">
-                      <select
+                      <SearchableSelect
                         value={line.variantId || ''}
-                        onChange={(e) => handleUpdateLineVariant(idx, e.target.value)}
-                        className={selectCls}
-                      >
-                        <option value="">Pilih varian...</option>
-                        {catalogItem?.variants?.map((v) => (
-                          <option key={v.id} value={v.id}>
-                            {v.name} ({formatRupiah(v.price || catalogItem.price)})
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(val) => handleUpdateLineVariant(idx, val)}
+                        emptyOptionLabel="Pilih varian..."
+                        searchPlaceholder="Cari varian..."
+                        ariaLabel="Pilih Varian"
+                        options={(catalogItem?.variants || []).map((v) => ({
+                          value: v.id,
+                          label: `${v.name} (${formatRupiah(v.price || catalogItem?.price || 0)})`,
+                        }))}
+                      />
                     </Field>
                   )}
 
@@ -602,19 +622,17 @@ export const EditTransactionModal: React.FC<{
 
           {catalogOptions.length > 0 && (
             <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] gap-2 pt-2 border-t border-[#102120]/8">
-              <select
+              <SearchableSelect
                 value={pickItemKey}
-                onChange={(e) => setPickItemKey(e.target.value)}
-                aria-label="Pilih item untuk ditambahkan"
-                className={selectCls}
-              >
-                <option value="">Tambah item dari katalog...</option>
-                {catalogOptions.map((opt) => (
-                  <option key={opt.key} value={opt.key}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                onChange={setPickItemKey}
+                placeholder="Tambah item dari katalog..."
+                searchPlaceholder="Cari nama item atau varian..."
+                ariaLabel="Pilih item untuk ditambahkan"
+                options={catalogOptions.map((opt) => ({
+                  value: opt.key,
+                  label: opt.label,
+                }))}
+              />
               <button
                 type="button"
                 disabled={!pickItemKey}

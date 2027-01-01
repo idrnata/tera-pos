@@ -24,6 +24,7 @@ import type {
   Quotation,
 } from '../types/models';
 import { NumericInput } from '../components/NumericInput';
+import { SearchableSelect } from '../components/SearchableSelect';
 import { readStoredEnum, VIEW_STATE_KEYS, writeStoredValue } from '../lib/viewState';
 import type { PrintableDocument } from '../components/DocumentModal';
 import {
@@ -265,23 +266,22 @@ export const SimulationView: React.FC<{
                   />
                 </Field>
                 <Field label="Pelanggan / Klien">
-                  <select
+                  <SearchableSelect
                     value={customerId}
-                    onChange={(e) => {
-                      const id = e.target.value;
+                    onChange={(id) => {
                       setCustomerId(id);
                       const found = customers.find((c) => c.id === id);
                       if (found) setCustomerName(found.name);
                     }}
-                    className={selectCls}
-                  >
-                    <option value="">Klien baru / umum</option>
-                    {customers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                    options={customers.map((c) => ({
+                      value: c.id,
+                      label: c.name,
+                      sublabel: c.phone || undefined,
+                    }))}
+                    emptyOptionLabel="Klien baru / umum"
+                    searchPlaceholder="Cari pelanggan / klien..."
+                    ariaLabel="Pilih pelanggan atau klien"
+                  />
                 </Field>
               </div>
               {!customerId && (
@@ -299,21 +299,21 @@ export const SimulationView: React.FC<{
               <div className="flex flex-wrap gap-2 items-end pt-2 border-t border-[#102120]/7">
                 <div className="flex-1 min-w-[200px]">
                   <Field label="Tambah dari Katalog">
-                    <select
+                    <SearchableSelect
                       value={pickItemId}
-                      onChange={(e) => {
-                        setPickItemId(e.target.value);
-                        if (e.target.value) addCatalogItemLine(e.target.value);
+                      onChange={(val) => {
+                        setPickItemId(val);
+                        if (val) addCatalogItemLine(val);
                       }}
-                      className={selectCls}
-                    >
-                      <option value="">Pilih barang atau jasa...</option>
-                      {items.map((it) => (
-                        <option key={it.id} value={it.id}>
-                          {it.name} — {formatRupiah(it.price)}/{it.unit}
-                        </option>
-                      ))}
-                    </select>
+                      options={items.map((it) => ({
+                        value: it.id,
+                        label: it.name,
+                        sublabel: `${formatRupiah(it.price)}/${it.unit}`,
+                      }))}
+                      placeholder="Pilih barang atau jasa..."
+                      searchPlaceholder="Cari barang / jasa..."
+                      ariaLabel="Tambah item dari katalog"
+                    />
                   </Field>
                 </div>
                 <button type="button" onClick={addCustomLine} className={secondaryBtnCls}>
@@ -759,18 +759,18 @@ export const SimulationView: React.FC<{
         <div className="grid lg:grid-cols-12 gap-4 items-start">
           <div className="lg:col-span-6 solid-card rounded-2xl p-4 sm:p-6 space-y-4">
             <Field label="Pilih Item dari Katalog (Opsional)">
-              <select
+              <SearchableSelect
                 value={calcItemId}
-                onChange={(e) => setCalcItemId(e.target.value)}
-                className={selectCls}
-              >
-                <option value="">Input HPP manual</option>
-                {items.map((it) => (
-                  <option key={it.id} value={it.id}>
-                    {it.name} — HPP {formatRupiah(it.hpp)}
-                  </option>
-                ))}
-              </select>
+                onChange={setCalcItemId}
+                options={items.map((it) => ({
+                  value: it.id,
+                  label: it.name,
+                  sublabel: `HPP ${formatRupiah(it.hpp)}/${it.unit}`,
+                }))}
+                emptyOptionLabel="Input HPP manual"
+                searchPlaceholder="Cari item katalog..."
+                ariaLabel="Pilih item dari katalog"
+              />
             </Field>
 
             {!selectedCalcItem && (

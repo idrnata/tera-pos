@@ -22,7 +22,16 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { Toast } from './components/UI';
 import { activeBackend } from './lib/backend';
-import { calcMovingAverageHpp, roundQty } from './lib/calculator';
+import {
+  adjustFifoStockToTarget,
+  appendFifoBatch,
+  applyFifoSaleToItems,
+  calculateBilling,
+  consumeFifoBatches,
+  reconcileFifoEditToItems,
+  restoreFifoSaleToItems,
+  roundQty,
+} from './lib/calculator';
 import { formatDocNumber, makeId } from './lib/crypto';
 import { auth, testConnection } from './lib/firebase';
 import type { SampleSeedTemplate } from './lib/sampleData';
@@ -49,12 +58,16 @@ import {
   type Expense,
   type InventoryMovement,
   type PaymentEntry,
+  type PaymentStatus,
+  type PurchaseLine,
   type Quotation,
   type Shift,
   type StaffMember,
   type StaffMembership,
   type StaffRole,
+  type StockCostBatch,
   type Supplier,
+  type SupplierPurchase,
   type Transaction,
 } from './types/models';
 import { AdminView } from './views/AdminView';
@@ -80,6 +93,7 @@ const EMPTY_BUNDLE: BusinessBundle = {
   quotations: [],
   transactions: [],
   movements: [],
+  purchases: [],
   expenses: [],
   shifts: [],
   staff: [],
@@ -122,6 +136,7 @@ function MainApp() {
   const [quotations, setQuotations] = useState<Quotation[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [movements, setMovements] = useState<InventoryMovement[]>([]);
+  const [purchases, setPurchases] = useState<SupplierPurchase[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
@@ -177,6 +192,7 @@ function MainApp() {
     setQuotations(bundle.quotations);
     setTransactions(bundle.transactions);
     setMovements(bundle.movements);
+    setPurchases(bundle.purchases);
     setExpenses(bundle.expenses);
     setShifts(bundle.shifts);
     setStaff(bundle.staff);
@@ -359,6 +375,11 @@ function MainApp() {
     : staffMembership
       ? staffMembership.name
       : user?.displayName || 'Owner';
+  const txActorLabel = isTesterMode
+    ? 'owner'
+    : staffMembership
+      ? staffMembership.username || staffMembership.name
+      : 'owner';
 
   const visibleNavItems = useMemo(() => {
     if (effectiveRole === 'staff') {
@@ -608,6 +629,7 @@ function MainApp() {
           quotations: [],
           transactions: [],
           movements: [],
+          purchases: [],
           expenses: [],
           shifts: [],
           staff: [{ id: makeId('stf'), businessId: biz.id, ownerId: effectiveUid, name: 'Tester Owner', role: 'owner', maxDiscountPercent: 100, canViewHpp: true, active: true, createdAt: now, updatedAt: now }],
@@ -1017,21 +1039,151 @@ function MainApp() {
                   const currentHpp = targetVar
                     ? Number(typeof targetVar.hpp === 'number' ? targetVar.hpp : params.item.hpp + (targetVar.hppDelta || 0))
                     : Number(params.item.hpp ?? 0);
+                  const currentBatches = targetVar ? targetVar.costBatches : params.item.costBatches;
+                  const currentLastPurchaseCost = targetVar
+                    ? targetVar.lastPurchaseCost
+                    : params.item.lastPurchaseCost;
+
+                  const now = new Date().toISOString();
+                  const restockQty = params.type === 'restock' ? Math.max(0, params.qtyInput) : 0;
+                  const restockCost = params.type === 'restock'
+                    ? Math.max(0, Math.round(params.unitCost ?? currentHpp))
+                    : currentHpp;
+                  const estimatedRestockTotal = params.type === 'restock' ? Math.round(restockQty * restockCost) : 0;
+                  const shouldCreatePurchase =
+                    params.type === 'restock' &&
+                    (estimatedRestockTotal > 0 || (params.purchasePayment && params.purchasePayment.paymentStatus !== 'paid'));
+                  const purchaseNumber = shouldCreatePurchase
+                    ? (params.purchasePayment?.purchaseNumber?.trim() || `PB-${makeId('n').slice(-6).toUpperCase()}`)
+                    : undefined;
+
                   let qtyDelta = 0;
                   let newStock = currentStock;
                   let newAvgHpp = currentHpp;
+                  let totalCost = 0;
+                  let effectiveUnitCost = Math.max(0, Math.round(params.unitCost ?? currentHpp));
+                  let nextBatches: StockCostBatch[] = [];
+                  let nextLastPurchaseCost: number | undefined;
+                  let nextPreviousPurchaseCost: number | undefined;
+
                   if (params.type === 'restock') {
-                    qtyDelta = Math.max(0, params.qtyInput);
-                    newStock = roundQty(currentStock + qtyDelta);
-                    newAvgHpp = params.item.manualHpp ? currentHpp : calcMovingAverageHpp(currentStock, currentHpp, qtyDelta, params.unitCost ?? currentHpp);
+                    qtyDelta = restockQty;
+                    const fifoRes = appendFifoBatch({
+                      batches: currentBatches,
+                      currentStock,
+                      currentHpp,
+                      incomingQty: restockQty,
+                      unitCost: restockCost,
+                      batchId: makeId('bat'),
+                      receivedAt: now,
+                      supplierId: params.supplierId,
+                      supplierName: params.supplierName,
+                      referenceDoc: purchaseNumber,
+                      manualHpp: params.item.manualHpp,
+                      previousLastPurchaseCost: currentLastPurchaseCost,
+                    });
+                    newStock = fifoRes.nextStock;
+                    newAvgHpp = fifoRes.nextActiveHpp;
+                    nextBatches = fifoRes.nextBatches;
+                    nextLastPurchaseCost = fifoRes.lastPurchaseCost;
+                    nextPreviousPurchaseCost = fifoRes.previousPurchaseCost;
+                    totalCost = Math.round(restockQty * restockCost);
+                    effectiveUnitCost = restockCost;
                   } else if (params.type === 'waste') {
-                    qtyDelta = -Math.max(0, params.qtyInput);
-                    newStock = Math.max(0, roundQty(currentStock + qtyDelta));
+                    const qty = Math.max(0, params.qtyInput);
+                    qtyDelta = -qty;
+                    const fifoRes = consumeFifoBatches({
+                      batches: currentBatches,
+                      currentStock,
+                      fallbackHpp: currentHpp,
+                      qtyNeeded: qty,
+                      manualHpp: params.item.manualHpp,
+                    });
+                    newStock = fifoRes.nextStock;
+                    newAvgHpp = fifoRes.nextActiveHpp;
+                    nextBatches = fifoRes.nextBatches;
+                    totalCost = fifoRes.totalCost;
+                    effectiveUnitCost = qty > 0 ? fifoRes.weightedUnitHpp : currentHpp;
                   } else {
                     newStock = Math.max(0, roundQty(params.qtyInput));
                     qtyDelta = roundQty(newStock - currentStock);
+                    const fifoRes = adjustFifoStockToTarget({
+                      batches: currentBatches,
+                      currentStock,
+                      currentHpp,
+                      targetStock: newStock,
+                      manualHpp: params.item.manualHpp,
+                    });
+                    newStock = fifoRes.nextStock;
+                    newAvgHpp = fifoRes.nextActiveHpp;
+                    nextBatches = fifoRes.nextBatches;
+                    totalCost = fifoRes.consumedCost;
+                    effectiveUnitCost =
+                      Math.abs(qtyDelta) > 0 ? Math.round(totalCost / Math.abs(qtyDelta)) : currentHpp;
                   }
-                  const now = new Date().toISOString();
+
+                  const displayName = targetVar ? `${params.item.name} (${targetVar.name})` : params.item.name;
+                  let newPurchase: SupplierPurchase | null = null;
+                  if (shouldCreatePurchase && purchaseNumber) {
+                    const reqStatus = params.purchasePayment?.paymentStatus || 'paid';
+                    const method = params.purchasePayment?.paymentMethod || 'Tunai';
+                    let paymentStatus: PaymentStatus = 'paid';
+                    let paidTotal = totalCost;
+                    let balanceDue = 0;
+                    let payments: PaymentEntry[] = totalCost > 0 ? [{ id: makeId('ppay'), method, amount: totalCost, paidAt: now }] : [];
+                    let dueDate: string | undefined;
+                    if (reqStatus === 'partial') {
+                      const dp = Math.min(totalCost, Math.max(0, Math.round(Number(params.purchasePayment?.paidAmount) || 0)));
+                      if (dp <= 0) {
+                        paymentStatus = 'unpaid';
+                        paidTotal = 0;
+                        balanceDue = totalCost;
+                        payments = [];
+                        dueDate = params.purchasePayment?.dueDate;
+                      } else if (dp < totalCost) {
+                        paymentStatus = 'partial';
+                        paidTotal = dp;
+                        balanceDue = totalCost - dp;
+                        payments = [{ id: makeId('ppay'), method, amount: dp, paidAt: now, note: 'DP' }];
+                        dueDate = params.purchasePayment?.dueDate;
+                      }
+                    } else if (reqStatus === 'unpaid') {
+                      paymentStatus = 'unpaid';
+                      paidTotal = 0;
+                      balanceDue = totalCost;
+                      payments = [];
+                      dueDate = params.purchasePayment?.dueDate;
+                    }
+                    newPurchase = {
+                      id: makeId('pur'),
+                      businessId: activeBusiness.id,
+                      ownerId: effectiveUid,
+                      purchaseNumber,
+                      supplierId: params.supplierId,
+                      supplierName: params.supplierName,
+                      lines: [
+                        {
+                          itemId: params.item.id,
+                          ...(targetVar ? { variantId: targetVar.id } : {}),
+                          itemName: displayName,
+                          qty: qtyDelta,
+                          unit: params.item.unit,
+                          unitCost: effectiveUnitCost,
+                          totalCost,
+                        },
+                      ],
+                      totalAmount: totalCost,
+                      paidTotal,
+                      balanceDue,
+                      paymentStatus,
+                      payments,
+                      dueDate,
+                      notes: params.notes,
+                      createdBy: actorName,
+                      createdAt: now,
+                      updatedAt: now,
+                    };
+                  }
                   updateTesterBundle(activeBusiness.id, (prev) => ({
                     ...prev,
                     items: prev.items.map((x) => {
@@ -1039,7 +1191,21 @@ function MainApp() {
                       if (targetVar && Array.isArray(x.variants)) {
                         const nextVariants = x.variants.map((v) =>
                           v.id === targetVar.id
-                            ? { ...v, stock: newStock, hpp: newAvgHpp, hppDelta: Math.round(newAvgHpp - (x.hpp || 0)) }
+                            ? {
+                                ...v,
+                                stock: newStock,
+                                hpp: newAvgHpp,
+                                hppDelta: Math.round(newAvgHpp - (x.hpp || 0)),
+                                costBatches: nextBatches,
+                                ...(params.type === 'restock'
+                                  ? {
+                                      lastPurchaseCost: nextLastPurchaseCost,
+                                      ...(nextPreviousPurchaseCost !== undefined
+                                        ? { previousPurchaseCost: nextPreviousPurchaseCost }
+                                        : {}),
+                                    }
+                                  : {}),
+                              }
                             : v
                         );
                         const sumStock = roundQty(
@@ -1047,7 +1213,19 @@ function MainApp() {
                         );
                         return { ...x, variants: nextVariants, stock: sumStock, updatedAt: now };
                       }
-                      return { ...x, stock: newStock, hpp: newAvgHpp, updatedAt: now };
+                      return {
+                        ...x,
+                        stock: newStock,
+                        hpp: newAvgHpp,
+                        costBatches: nextBatches,
+                        ...(params.type === 'restock'
+                          ? {
+                              lastPurchaseCost: nextLastPurchaseCost,
+                              previousPurchaseCost: nextPreviousPurchaseCost,
+                            }
+                          : {}),
+                        updatedAt: now,
+                      };
                     }),
                     movements: [
                       {
@@ -1055,21 +1233,24 @@ function MainApp() {
                         businessId: activeBusiness.id,
                         ownerId: effectiveUid,
                         itemId: params.item.id,
-                        itemName: targetVar ? `${params.item.name} (${targetVar.name})` : params.item.name,
+                        itemName: displayName,
                         type: params.type,
                         qtyDelta,
                         unit: params.item.unit,
-                        unitCost: params.unitCost ?? currentHpp,
-                        totalCost: Math.round(Math.abs(qtyDelta) * (params.unitCost ?? currentHpp)),
+                        unitCost: effectiveUnitCost,
+                        totalCost,
                         newAvgHpp,
                         newStock,
+                        supplierId: params.supplierId,
                         supplierName: params.supplierName,
+                        referenceDoc: purchaseNumber,
                         notes: params.notes,
                         createdBy: actorName,
                         createdAt: now,
                       },
                       ...prev.movements,
                     ],
+                    purchases: newPurchase ? [newPurchase, ...prev.purchases] : prev.purchases,
                   }));
                   showToast(`Stok diperbarui (${newStock} ${params.item.unit}).`);
                   return;
@@ -1083,6 +1264,211 @@ function MainApp() {
                 await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast(`Stok diperbarui (${res.newStock} ${params.item.unit}).`);
               }}
+              onReceivePurchase={async (params) => {
+                if (isTesterMode) {
+                  const now = new Date().toISOString();
+                  const purchaseNumber =
+                    params.purchasePayment.purchaseNumber?.trim() || `PB-${makeId('n').slice(-6).toUpperCase()}`;
+                  const itemState = new Map<
+                    string,
+                    {
+                      stock: number;
+                      hpp: number;
+                      costBatches?: StockCostBatch[];
+                      lastPurchaseCost?: number;
+                      previousPurchaseCost?: number;
+                      variants?: CatalogItem['variants'];
+                    }
+                  >();
+                  const purchaseLines: PurchaseLine[] = [];
+                  const newMovements: InventoryMovement[] = [];
+                  let grandTotal = 0;
+
+                  for (const row of params.lines) {
+                    const qty = Math.max(0, roundQty(row.qty));
+                    if (qty <= 0) continue;
+                    const cost = Math.max(0, Math.round(row.unitCost));
+                    const lineTotal = Math.round(qty * cost);
+                    grandTotal += lineTotal;
+
+                    const st = itemState.get(row.item.id) || {
+                      stock: Number(row.item.stock ?? 0),
+                      hpp: Number(row.item.hpp ?? 0),
+                      costBatches: Array.isArray(row.item.costBatches)
+                        ? row.item.costBatches.map((b) => ({ ...b }))
+                        : undefined,
+                      lastPurchaseCost: row.item.lastPurchaseCost,
+                      previousPurchaseCost: row.item.previousPurchaseCost,
+                      variants: Array.isArray(row.item.variants)
+                        ? row.item.variants.map((v) => ({
+                            ...v,
+                            costBatches: Array.isArray(v.costBatches)
+                              ? v.costBatches.map((b) => ({ ...b }))
+                              : undefined,
+                          }))
+                        : undefined,
+                    };
+                    const targetVar =
+                      row.variantId && st.variants
+                        ? st.variants.find((v) => v.id === row.variantId) || null
+                        : null;
+                    const currentStock = targetVar ? Number(targetVar.stock ?? 0) : st.stock;
+                    const currentHpp = targetVar
+                      ? Number(typeof targetVar.hpp === 'number' ? targetVar.hpp : st.hpp + (targetVar.hppDelta || 0))
+                      : st.hpp;
+                    const fifoRes = appendFifoBatch({
+                      batches: targetVar ? targetVar.costBatches : st.costBatches,
+                      currentStock,
+                      currentHpp,
+                      incomingQty: qty,
+                      unitCost: cost,
+                      batchId: makeId('bat'),
+                      receivedAt: now,
+                      supplierId: params.supplierId,
+                      supplierName: params.supplierName,
+                      referenceDoc: purchaseNumber,
+                      manualHpp: row.item.manualHpp,
+                      previousLastPurchaseCost: targetVar ? targetVar.lastPurchaseCost : st.lastPurchaseCost,
+                    });
+                    const newStock = fifoRes.nextStock;
+                    const newAvgHpp = fifoRes.nextActiveHpp;
+
+                    if (targetVar && st.variants) {
+                      targetVar.stock = newStock;
+                      targetVar.hpp = newAvgHpp;
+                      targetVar.hppDelta = Math.round(newAvgHpp - (st.hpp || 0));
+                      targetVar.costBatches = fifoRes.nextBatches;
+                      targetVar.lastPurchaseCost = fifoRes.lastPurchaseCost;
+                      if (fifoRes.previousPurchaseCost !== undefined) {
+                        targetVar.previousPurchaseCost = fifoRes.previousPurchaseCost;
+                      }
+                      st.stock = roundQty(
+                        st.variants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0)
+                      );
+                    } else {
+                      st.stock = newStock;
+                      st.hpp = newAvgHpp;
+                      st.costBatches = fifoRes.nextBatches;
+                      st.lastPurchaseCost = fifoRes.lastPurchaseCost;
+                      st.previousPurchaseCost = fifoRes.previousPurchaseCost;
+                    }
+                    itemState.set(row.item.id, st);
+
+                    const displayName = targetVar ? `${row.item.name} (${targetVar.name})` : row.item.name;
+                    purchaseLines.push({
+                      itemId: row.item.id,
+                      ...(targetVar ? { variantId: targetVar.id } : {}),
+                      itemName: displayName,
+                      qty,
+                      unit: row.item.unit,
+                      unitCost: cost,
+                      totalCost: lineTotal,
+                    });
+                    newMovements.push({
+                      id: makeId('mov'),
+                      businessId: activeBusiness.id,
+                      ownerId: effectiveUid,
+                      itemId: row.item.id,
+                      itemName: displayName,
+                      type: 'restock',
+                      qtyDelta: qty,
+                      unit: row.item.unit,
+                      unitCost: cost,
+                      totalCost: lineTotal,
+                      newAvgHpp,
+                      newStock,
+                      supplierId: params.supplierId,
+                      supplierName: params.supplierName,
+                      referenceDoc: purchaseNumber,
+                      notes: params.notes,
+                      createdBy: actorName,
+                      createdAt: now,
+                    });
+                  }
+
+                  const reqStatus = params.purchasePayment.paymentStatus;
+                  const method = params.purchasePayment.paymentMethod || 'Tunai';
+                  let paymentStatus: PaymentStatus = 'paid';
+                  let paidTotal = grandTotal;
+                  let balanceDue = 0;
+                  let payments: PaymentEntry[] =
+                    grandTotal > 0 ? [{ id: makeId('ppay'), method, amount: grandTotal, paidAt: now }] : [];
+                  let dueDate: string | undefined;
+                  if (grandTotal > 0 && reqStatus === 'partial') {
+                    const dp = Math.min(grandTotal, Math.max(0, Math.round(Number(params.purchasePayment.paidAmount) || 0)));
+                    if (dp <= 0) {
+                      paymentStatus = 'unpaid';
+                      paidTotal = 0;
+                      balanceDue = grandTotal;
+                      payments = [];
+                      dueDate = params.purchasePayment.dueDate;
+                    } else if (dp < grandTotal) {
+                      paymentStatus = 'partial';
+                      paidTotal = dp;
+                      balanceDue = grandTotal - dp;
+                      payments = [{ id: makeId('ppay'), method, amount: dp, paidAt: now, note: 'DP' }];
+                      dueDate = params.purchasePayment.dueDate;
+                    }
+                  } else if (grandTotal > 0 && reqStatus === 'unpaid') {
+                    paymentStatus = 'unpaid';
+                    paidTotal = 0;
+                    balanceDue = grandTotal;
+                    payments = [];
+                    dueDate = params.purchasePayment.dueDate;
+                  }
+
+                  const newPurchase: SupplierPurchase = {
+                    id: makeId('pur'),
+                    businessId: activeBusiness.id,
+                    ownerId: effectiveUid,
+                    purchaseNumber,
+                    supplierId: params.supplierId,
+                    supplierName: params.supplierName,
+                    lines: purchaseLines,
+                    totalAmount: grandTotal,
+                    paidTotal,
+                    balanceDue,
+                    paymentStatus,
+                    payments,
+                    dueDate,
+                    notes: params.notes,
+                    createdBy: actorName,
+                    createdAt: now,
+                    updatedAt: now,
+                  };
+
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    items: prev.items.map((x) => {
+                      const st = itemState.get(x.id);
+                      if (!st) return x;
+                      return st.variants
+                        ? { ...x, variants: st.variants, stock: st.stock, updatedAt: now }
+                        : {
+                            ...x,
+                            stock: st.stock,
+                            hpp: st.hpp,
+                            costBatches: st.costBatches,
+                            lastPurchaseCost: st.lastPurchaseCost,
+                            previousPurchaseCost: st.previousPurchaseCost,
+                            updatedAt: now,
+                          };
+                    }),
+                    movements: [...newMovements, ...prev.movements],
+                    purchases: [newPurchase, ...prev.purchases],
+                  }));
+                  showToast(`Penerimaan stok dicatat (${purchaseNumber}).`);
+                  return;
+                }
+                const res = await activeBackend.receiveSupplierPurchaseAtomic({
+                  uid: effectiveUid,
+                  businessId: activeBusiness.id,
+                  ...params,
+                  createdBy: actorName,
+                });
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
+                showToast(`Penerimaan stok dicatat (${res.purchaseNumber}).`);
+              }}
             />
           ) : tab === 'reports' ? (
             <ReportsView
@@ -1093,6 +1479,7 @@ function MainApp() {
               suppliers={suppliers}
               transactions={transactions}
               movements={movements}
+              purchases={purchases}
               expenses={expenses}
               shifts={shifts}
               staff={staff}
@@ -1109,6 +1496,10 @@ function MainApp() {
               activeShift={activeShift}
               activeRole={effectiveRole}
               maxDiscountPct={maxDiscountPct}
+              staff={staff}
+              ownerDisplayName={user?.displayName || ''}
+              sessionUsername={staffMembership?.username || ''}
+              sessionName={staffMembership?.name || ''}
               onSaveCustomer={async (payload) => {
                 if (isTesterMode) {
                   const id = makeId('cst');
@@ -1126,7 +1517,7 @@ function MainApp() {
                 return id;
               }}
               onCreateTransaction={async ({ payload, customer }) => {
-                const payloadWithActor = { ...payload, cashierName: actorName };
+                const payloadWithActor = { ...payload, cashierName: txActorLabel };
                 if (isTesterMode) {
                   const id = makeId('trx');
                   const now = new Date().toISOString();
@@ -1134,22 +1525,31 @@ function MainApp() {
                     prev.map((b) => (b.id === activeBusiness.id ? { ...b, nextSequence: (b.nextSequence ?? 1) + 1 } : b))
                   );
                   updateTesterBundle(activeBusiness.id, (prev) => {
-                    const nextItems = prev.items.map((it) => {
-                      if (it.mode !== 'direct') return it;
-                      const rel = payloadWithActor.lines.filter((l) => l.itemId === it.id && !l.isPassThrough);
-                      if (rel.length === 0) return it;
-                      if (Array.isArray(it.variants) && it.variants.some((v) => typeof v.stock === 'number')) {
-                        const nextVariants = it.variants.map((v) => {
-                          if (typeof v.stock !== 'number') return v;
-                          const usedV = rel.filter((l) => l.variantId === v.id).reduce((s, l) => s + l.effectiveQty, 0);
-                          return usedV > 0 ? { ...v, stock: Math.max(0, roundQty(v.stock - usedV)) } : v;
-                        });
-                        const sumStock = roundQty(nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0));
-                        return { ...it, variants: nextVariants, stock: sumStock };
-                      }
-                      const used = rel.reduce((s, l) => s + l.effectiveQty, 0);
-                      return used > 0 ? { ...it, stock: Math.max(0, roundQty((it.stock ?? 0) - used)) } : it;
-                    });
+                    const fifoSale = applyFifoSaleToItems(prev.items, payloadWithActor.lines);
+                    const finalSummary = calculateBilling(
+                      fifoSale.updatedLines,
+                      payloadWithActor.charges,
+                      payloadWithActor.settings
+                    );
+                    const touchedMap = new Map(fifoSale.touchedItems.map((it) => [it.id, it]));
+                    const nextItems = prev.items.map((it) => touchedMap.get(it.id) || it);
+                    const saleMovements: InventoryMovement[] = fifoSale.movements.map((mov) => ({
+                      id: makeId('mov'),
+                      businessId: activeBusiness.id,
+                      ownerId: effectiveUid,
+                      itemId: mov.itemId,
+                      itemName: mov.itemName,
+                      type: 'sale',
+                      qtyDelta: -mov.qty,
+                      unit: mov.unit,
+                      unitCost: mov.unitCost,
+                      totalCost: mov.totalCost,
+                      newAvgHpp: mov.newActiveHpp,
+                      newStock: mov.newStock,
+                      referenceDoc: payloadWithActor.docNumber,
+                      createdBy: actorName,
+                      createdAt: now,
+                    }));
                     const nextCustomers = customer && payloadWithActor.balanceDue > 0
                       ? prev.customers.map((c) => (c.id === customer.id ? { ...c, receivableBalance: Math.round((c.receivableBalance || 0) + payloadWithActor.balanceDue) } : c))
                       : prev.customers;
@@ -1159,7 +1559,7 @@ function MainApp() {
                     const nextShifts = prev.shifts.map((s) => {
                       if (s.status !== 'open') return s;
                       const nextCashSales = Math.round((s.cashSales ?? 0) + cashPaid);
-                      const nextRounding = Math.round((s.roundingDiff ?? 0) + (payloadWithActor.summary.roundingDiff ?? 0));
+                      const nextRounding = Math.round((s.roundingDiff ?? 0) + (finalSummary.roundingDiff ?? 0));
                       return {
                         ...s,
                         cashSales: nextCashSales,
@@ -1170,9 +1570,22 @@ function MainApp() {
                     return {
                       ...prev,
                       items: nextItems,
+                      movements: [...saleMovements, ...prev.movements],
                       customers: nextCustomers,
                       shifts: nextShifts,
-                      transactions: [{ ...payloadWithActor, id, businessId: activeBusiness.id, ownerId: effectiveUid, createdAt: now, updatedAt: now }, ...prev.transactions],
+                      transactions: [
+                        {
+                          ...payloadWithActor,
+                          lines: fifoSale.updatedLines,
+                          summary: finalSummary,
+                          id,
+                          businessId: activeBusiness.id,
+                          ownerId: effectiveUid,
+                          createdAt: now,
+                          updatedAt: now,
+                        },
+                        ...prev.transactions,
+                      ],
                     };
                   });
                   showToast(`Transaksi ${payloadWithActor.docNumber} tersimpan.`);
@@ -1229,31 +1642,39 @@ function MainApp() {
               onVoidTransaction={async (tx, reason, customer) => {
                 if (isTesterMode) {
                   const now = new Date().toISOString();
-                  updateTesterBundle(activeBusiness.id, (prev) => ({
-                    ...prev,
-                    transactions: prev.transactions.map((t) =>
-                      t.id === tx.id ? { ...t, voided: true, voidReason: reason, voidedBy: actorName, voidedAt: now, orderStatus: 'Dibatalkan' } : t
-                    ),
-                    items: prev.items.map((it) => {
-                      if (it.mode !== 'direct') return it;
-                      const rel = tx.lines.filter((l) => l.itemId === it.id && !l.isPassThrough);
-                      if (rel.length === 0) return it;
-                      if (Array.isArray(it.variants) && it.variants.some((v) => typeof v.stock === 'number')) {
-                        const nextVariants = it.variants.map((v) => {
-                          if (typeof v.stock !== 'number') return v;
-                          const retV = rel.filter((l) => l.variantId === v.id).reduce((s, l) => s + l.effectiveQty, 0);
-                          return retV > 0 ? { ...v, stock: roundQty(v.stock + retV) } : v;
-                        });
-                        const sumStock = roundQty(nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0));
-                        return { ...it, variants: nextVariants, stock: sumStock };
-                      }
-                      const ret = rel.reduce((s, l) => s + l.effectiveQty, 0);
-                      return ret > 0 ? { ...it, stock: roundQty((it.stock ?? 0) + ret) } : it;
-                    }),
-                    customers: customer && tx.balanceDue > 0
-                      ? prev.customers.map((c) => (c.id === customer.id ? { ...c, receivableBalance: Math.max(0, c.receivableBalance - tx.balanceDue) } : c))
-                      : prev.customers,
-                  }));
+                  updateTesterBundle(activeBusiness.id, (prev) => {
+                    const restored = restoreFifoSaleToItems(prev.items, tx.lines);
+                    const touchedMap = new Map(restored.touchedItems.map((it) => [it.id, it]));
+                    const voidMovements: InventoryMovement[] = restored.movements.map((mov) => ({
+                      id: makeId('mov'),
+                      businessId: activeBusiness.id,
+                      ownerId: effectiveUid,
+                      itemId: mov.itemId,
+                      itemName: mov.itemName,
+                      type: 'void_return',
+                      qtyDelta: mov.qty,
+                      unit: mov.unit,
+                      unitCost: mov.unitCost,
+                      totalCost: mov.totalCost,
+                      newAvgHpp: mov.newActiveHpp,
+                      newStock: mov.newStock,
+                      referenceDoc: tx.docNumber,
+                      notes: reason,
+                      createdBy: actorName,
+                      createdAt: now,
+                    }));
+                    return {
+                      ...prev,
+                      transactions: prev.transactions.map((t) =>
+                        t.id === tx.id ? { ...t, voided: true, voidReason: reason, voidedBy: actorName, voidedAt: now, orderStatus: 'Dibatalkan' } : t
+                      ),
+                      items: prev.items.map((it) => touchedMap.get(it.id) || it),
+                      movements: [...voidMovements, ...prev.movements],
+                      customers: customer && tx.balanceDue > 0
+                        ? prev.customers.map((c) => (c.id === customer.id ? { ...c, receivableBalance: Math.max(0, c.receivableBalance - tx.balanceDue) } : c))
+                        : prev.customers,
+                    };
+                  });
                   showToast('Transaksi di-void & stok dikembalikan.', 'info');
                   return;
                 }
@@ -1275,27 +1696,16 @@ function MainApp() {
                       if (isTesterMode) {
                         const now = new Date().toISOString();
                         updateTesterBundle(activeBusiness.id, (prev) => {
-                          const nextItems = prev.items.map((it) => {
-                            if (it.mode !== 'direct') return it;
-                            const oldLines = oldTx.lines.filter((l) => l.itemId === it.id && !l.isPassThrough);
-                            const newLines = patch.lines.filter((l) => l.itemId === it.id && !l.isPassThrough);
-                            if (oldLines.length === 0 && newLines.length === 0) return it;
-                            if (Array.isArray(it.variants) && it.variants.some((v) => typeof v.stock === 'number')) {
-                              const nextVariants = it.variants.map((v) => {
-                                if (typeof v.stock !== 'number') return v;
-                                const retV = oldLines.filter((l) => l.variantId === v.id).reduce((s, l) => s + l.effectiveQty, 0);
-                                const dedV = newLines.filter((l) => l.variantId === v.id).reduce((s, l) => s + l.effectiveQty, 0);
-                                const delta = retV - dedV;
-                                return delta !== 0 ? { ...v, stock: roundQty(v.stock + delta) } : v;
-                              });
-                              const sumStock = roundQty(nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0));
-                              return { ...it, variants: nextVariants, stock: sumStock };
-                            }
-                            const ret = oldLines.reduce((s, l) => s + l.effectiveQty, 0);
-                            const ded = newLines.reduce((s, l) => s + l.effectiveQty, 0);
-                            const delta = ret - ded;
-                            return delta !== 0 ? { ...it, stock: roundQty((it.stock ?? 0) + delta) } : it;
-                          });
+                          let nextItems = prev.items;
+                          let finalLines = patch.lines;
+                          let finalSummary = patch.summary;
+                          if (!oldTx.voided) {
+                            const reconciled = reconcileFifoEditToItems(prev.items, oldTx.lines, patch.lines);
+                            const touchedMap = new Map(reconciled.touchedItems.map((it) => [it.id, it]));
+                            nextItems = prev.items.map((it) => touchedMap.get(it.id) || it);
+                            finalLines = reconciled.updatedNewLines;
+                            finalSummary = calculateBilling(finalLines, patch.charges, patch.settings);
+                          }
 
                           const oldDue = Math.max(0, Math.round(oldTx.balanceDue || 0));
                           const newDue = Math.max(0, Math.round(patch.balanceDue || 0));
@@ -1317,7 +1727,7 @@ function MainApp() {
                           const oldCash = (oldTx.payments || []).filter((p) => isCash(p.method)).reduce((s, p) => s + p.amount, 0);
                           const newCash = (patch.payments || []).filter((p) => isCash(p.method)).reduce((s, p) => s + p.amount, 0);
                           const cashDelta = Math.round(newCash - oldCash);
-                          const roundingDelta = Math.round((patch.summary.roundingDiff ?? 0) - (oldTx.summary.roundingDiff ?? 0));
+                          const roundingDelta = Math.round((finalSummary.roundingDiff ?? 0) - (oldTx.summary.roundingDiff ?? 0));
                           const nextShifts =
                             activeShift && activeShift.status === 'open' && oldTx.shiftId === activeShift.id && (cashDelta !== 0 || roundingDelta !== 0)
                               ? prev.shifts.map((s) => {
@@ -1334,7 +1744,7 @@ function MainApp() {
                           return {
                             ...prev,
                             transactions: prev.transactions.map((t) =>
-                              t.id === oldTx.id ? { ...t, ...patch, updatedAt: now } : t
+                              t.id === oldTx.id ? { ...t, ...patch, lines: finalLines, summary: finalSummary, updatedAt: now } : t
                             ),
                             items: nextItems,
                             customers: nextCustomers,
@@ -1362,49 +1772,47 @@ function MainApp() {
                 isOwnerSession
                   ? async (tx, customer) => {
                       if (isTesterMode) {
-                        updateTesterBundle(activeBusiness.id, (prev) => ({
-                          ...prev,
-                          transactions: prev.transactions.filter((t) => t.id !== tx.id),
-                          items: tx.voided
-                            ? prev.items
-                            : prev.items.map((it) => {
-                                if (it.mode !== 'direct') return it;
-                                const rel = tx.lines.filter((l) => l.itemId === it.id && !l.isPassThrough);
-                                if (rel.length === 0) return it;
-                                if (Array.isArray(it.variants) && it.variants.some((v) => typeof v.stock === 'number')) {
-                                  const nextVariants = it.variants.map((v) => {
-                                    if (typeof v.stock !== 'number') return v;
-                                    const retV = rel.filter((l) => l.variantId === v.id).reduce((s, l) => s + l.effectiveQty, 0);
-                                    return retV > 0 ? { ...v, stock: roundQty(v.stock + retV) } : v;
-                                  });
-                                  const sumStock = roundQty(nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0));
-                                  return { ...it, variants: nextVariants, stock: sumStock };
-                                }
-                                const ret = rel.reduce((s, l) => s + l.effectiveQty, 0);
-                                return ret > 0 ? { ...it, stock: roundQty((it.stock ?? 0) + ret) } : it;
-                              }),
-                          customers:
-                            !tx.voided && customer && tx.balanceDue > 0
-                              ? prev.customers.map((c) =>
-                                  c.id === customer.id ? { ...c, receivableBalance: Math.max(0, c.receivableBalance - tx.balanceDue) } : c
+                        updateTesterBundle(activeBusiness.id, (prev) => {
+                          let nextItems = prev.items;
+                          if (!tx.voided) {
+                            const restored = restoreFifoSaleToItems(prev.items, tx.lines);
+                            const touchedMap = new Map(restored.touchedItems.map((it) => [it.id, it]));
+                            nextItems = prev.items.map((it) => touchedMap.get(it.id) || it);
+                          }
+                          return {
+                            ...prev,
+                            transactions: prev.transactions.filter((t) => t.id !== tx.id),
+                            movements: prev.movements.filter(
+                              (m) =>
+                                !(
+                                  m.referenceDoc === tx.docNumber &&
+                                  (m.type === 'sale' || m.type === 'void_return')
                                 )
-                              : prev.customers,
-                          shifts:
-                            !tx.voided && activeShift && activeShift.status === 'open' && tx.shiftId === activeShift.id
-                              ? prev.shifts.map((s) => {
-                                  if (s.id !== activeShift.id) return s;
-                                  const cashPaid = (tx.payments || [])
-                                    .filter((p) => p.method.toLowerCase().includes('tunai') || p.method.toLowerCase().includes('cash'))
-                                    .reduce((sum, p) => sum + p.amount, 0);
-                                  const nextCashSales = Math.max(0, Math.round((s.cashSales ?? 0) - cashPaid));
-                                  const nextRounding = Math.round((s.roundingDiff ?? 0) - (tx.summary.roundingDiff ?? 0));
-                                  const expectedCash = Math.round(
-                                    s.openingCash + nextCashSales + (s.cashIn ?? 0) - (s.cashOut ?? 0)
-                                  );
-                                  return { ...s, cashSales: nextCashSales, roundingDiff: nextRounding, expectedCash };
-                                })
-                              : prev.shifts,
-                        }));
+                            ),
+                            items: nextItems,
+                            customers:
+                              !tx.voided && customer && tx.balanceDue > 0
+                                ? prev.customers.map((c) =>
+                                    c.id === customer.id ? { ...c, receivableBalance: Math.max(0, c.receivableBalance - tx.balanceDue) } : c
+                                  )
+                                : prev.customers,
+                            shifts:
+                              !tx.voided && activeShift && activeShift.status === 'open' && tx.shiftId === activeShift.id
+                                ? prev.shifts.map((s) => {
+                                    if (s.id !== activeShift.id) return s;
+                                    const cashPaid = (tx.payments || [])
+                                      .filter((p) => p.method.toLowerCase().includes('tunai') || p.method.toLowerCase().includes('cash'))
+                                      .reduce((sum, p) => sum + p.amount, 0);
+                                    const nextCashSales = Math.max(0, Math.round((s.cashSales ?? 0) - cashPaid));
+                                    const nextRounding = Math.round((s.roundingDiff ?? 0) - (tx.summary.roundingDiff ?? 0));
+                                    const expectedCash = Math.round(
+                                      s.openingCash + nextCashSales + (s.cashIn ?? 0) - (s.cashOut ?? 0)
+                                    );
+                                    return { ...s, cashSales: nextCashSales, roundingDiff: nextRounding, expectedCash };
+                                  })
+                                : prev.shifts,
+                          };
+                        });
                         showToast('Transaksi dihapus permanen.', 'info');
                         return;
                       }
@@ -1606,6 +2014,7 @@ function MainApp() {
               suppliers={suppliers}
               quotations={quotations}
               movements={movements}
+              purchases={purchases}
               expenses={expenses}
               shifts={shifts}
               canViewHpp={canViewHpp}
@@ -1613,19 +2022,21 @@ function MainApp() {
               requestedSubTab={businessSubTab}
               requestedSubTabTick={businessSubTabTick}
               onSubTabChange={setBusinessSubTab}
-              onSaveCustomer={async (payload) => {
+              onSaveCustomer={async (payload, existingId) => {
                 if (isTesterMode) {
                   const now = new Date().toISOString();
                   updateTesterBundle(activeBusiness.id, (prev) => ({
                     ...prev,
-                    customers: [{ ...payload, id: makeId('cst'), businessId: activeBusiness.id, ownerId: effectiveUid, createdAt: now, updatedAt: now }, ...prev.customers],
+                    customers: existingId
+                      ? prev.customers.map((c) => (c.id === existingId ? { ...c, ...payload, updatedAt: now } : c))
+                      : [{ ...payload, id: makeId('cst'), businessId: activeBusiness.id, ownerId: effectiveUid, createdAt: now, updatedAt: now }, ...prev.customers],
                   }));
-                  showToast('Pelanggan disimpan.');
+                  showToast(existingId ? 'Data pelanggan diperbarui.' : 'Pelanggan disimpan.');
                   return;
                 }
-                await activeBackend.saveCustomer(effectiveUid, activeBusiness.id, payload);
+                await activeBackend.saveCustomer(effectiveUid, activeBusiness.id, payload, existingId);
                 await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
-                showToast('Pelanggan disimpan.');
+                showToast(existingId ? 'Data pelanggan diperbarui.' : 'Pelanggan disimpan.');
               }}
               onDeleteCustomer={async (id) => {
                 if (isTesterMode) {
@@ -1635,19 +2046,21 @@ function MainApp() {
                 await activeBackend.deleteCustomer(activeBusiness.id, id);
                 await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
               }}
-              onSaveSupplier={async (payload) => {
+              onSaveSupplier={async (payload, existingId) => {
                 if (isTesterMode) {
                   const now = new Date().toISOString();
                   updateTesterBundle(activeBusiness.id, (prev) => ({
                     ...prev,
-                    suppliers: [{ ...payload, id: makeId('sup'), businessId: activeBusiness.id, ownerId: effectiveUid, createdAt: now, updatedAt: now }, ...prev.suppliers],
+                    suppliers: existingId
+                      ? prev.suppliers.map((s) => (s.id === existingId ? { ...s, ...payload, updatedAt: now } : s))
+                      : [{ ...payload, id: makeId('sup'), businessId: activeBusiness.id, ownerId: effectiveUid, createdAt: now, updatedAt: now }, ...prev.suppliers],
                   }));
-                  showToast('Supplier disimpan.');
+                  showToast(existingId ? 'Data supplier diperbarui.' : 'Supplier disimpan.');
                   return;
                 }
-                await activeBackend.saveSupplier(effectiveUid, activeBusiness.id, payload);
+                await activeBackend.saveSupplier(effectiveUid, activeBusiness.id, payload, existingId);
                 await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
-                showToast('Supplier disimpan.');
+                showToast(existingId ? 'Data supplier diperbarui.' : 'Supplier disimpan.');
               }}
               onDeleteSupplier={async (id) => {
                 if (isTesterMode) {
@@ -1656,6 +2069,45 @@ function MainApp() {
                 }
                 await activeBackend.deleteSupplier(activeBusiness.id, id);
                 await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
+              }}
+              onAddPurchasePayment={async (purchase, payment) => {
+                if (isTesterMode) {
+                  const now = new Date().toISOString();
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    purchases: prev.purchases.map((p) => {
+                      if (p.id !== purchase.id) return p;
+                      const payments = [...(p.payments || []), payment];
+                      const paidTotal = Math.min(p.totalAmount, Math.round(payments.reduce((s, x) => s + x.amount, 0)));
+                      const balanceDue = Math.max(0, Math.round(p.totalAmount - paidTotal));
+                      const paymentStatus: PaymentStatus =
+                        balanceDue <= 0 ? 'paid' : paidTotal > 0 ? 'partial' : 'unpaid';
+                      return { ...p, payments, paidTotal, balanceDue, paymentStatus, updatedAt: now };
+                    }),
+                  }));
+                  showToast('Pembayaran hutang supplier dicatat.');
+                  return;
+                }
+                await activeBackend.addPurchasePayment({
+                  businessId: activeBusiness.id,
+                  purchase,
+                  payment,
+                });
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
+                showToast('Pembayaran hutang supplier dicatat.');
+              }}
+              onDeletePurchase={async (purchaseId) => {
+                if (isTesterMode) {
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    purchases: prev.purchases.filter((p) => p.id !== purchaseId),
+                  }));
+                  showToast('Catatan pembelian dihapus.', 'info');
+                  return;
+                }
+                await activeBackend.deleteSupplierPurchase(activeBusiness.id, purchaseId);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
+                showToast('Catatan pembelian dihapus.', 'info');
               }}
               onSaveExpense={async (payload) => {
                 if (isTesterMode) {
@@ -1729,7 +2181,7 @@ function MainApp() {
                   balanceDue: q.summary.grandTotal,
                   paymentStatus: 'unpaid',
                   notes: q.notes,
-                  cashierName: actorName,
+                  cashierName: txActorLabel,
                   voided: false,
                 };
                 if (isTesterMode) {
@@ -1738,11 +2190,59 @@ function MainApp() {
                   setBusinesses((prev) =>
                     prev.map((b) => (b.id === activeBusiness.id ? { ...b, nextSequence: (b.nextSequence ?? 1) + 1 } : b))
                   );
-                  updateTesterBundle(activeBusiness.id, (prev) => ({
-                    ...prev,
-                    transactions: [{ ...txPayload, id: txId, businessId: activeBusiness.id, ownerId: effectiveUid, createdAt: now, updatedAt: now }, ...prev.transactions],
-                    quotations: prev.quotations.map((x) => (x.id === q.id ? { ...x, status: 'converted', convertedTransactionId: txId, updatedAt: now } : x)),
-                  }));
+                  updateTesterBundle(activeBusiness.id, (prev) => {
+                    const fifoSale = applyFifoSaleToItems(prev.items, txPayload.lines);
+                    const finalSummary = calculateBilling(
+                      fifoSale.updatedLines,
+                      txPayload.charges,
+                      txPayload.settings
+                    );
+                    const touchedMap = new Map(fifoSale.touchedItems.map((it) => [it.id, it]));
+                    const saleMovements: InventoryMovement[] = fifoSale.movements.map((mov) => ({
+                      id: makeId('mov'),
+                      businessId: activeBusiness.id,
+                      ownerId: effectiveUid,
+                      itemId: mov.itemId,
+                      itemName: mov.itemName,
+                      type: 'sale',
+                      qtyDelta: -mov.qty,
+                      unit: mov.unit,
+                      unitCost: mov.unitCost,
+                      totalCost: mov.totalCost,
+                      newAvgHpp: mov.newActiveHpp,
+                      newStock: mov.newStock,
+                      referenceDoc: docNumber,
+                      createdBy: actorName,
+                      createdAt: now,
+                    }));
+                    return {
+                      ...prev,
+                      items: prev.items.map((it) => touchedMap.get(it.id) || it),
+                      movements: [...saleMovements, ...prev.movements],
+                      customers: q.customerId && finalSummary.grandTotal > 0
+                        ? prev.customers.map((c) =>
+                            c.id === q.customerId
+                              ? { ...c, receivableBalance: Math.round((c.receivableBalance || 0) + finalSummary.grandTotal) }
+                              : c
+                          )
+                        : prev.customers,
+                      transactions: [
+                        {
+                          ...txPayload,
+                          lines: fifoSale.updatedLines,
+                          summary: finalSummary,
+                          balanceDue: finalSummary.grandTotal,
+                          id: txId,
+                          businessId: activeBusiness.id,
+                          ownerId: effectiveUid,
+                          createdAt: now,
+                          updatedAt: now,
+                        },
+                        ...prev.transactions,
+                      ],
+                      quotations: prev.quotations.map((x) => (x.id === q.id ? { ...x, status: 'converted', convertedTransactionId: txId, updatedAt: now } : x)),
+                    };
+                  });
                   setTab('pos');
                   showToast(`Draft dikonversi ke ${docNumber}.`);
                   return;

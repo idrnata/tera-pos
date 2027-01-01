@@ -73,7 +73,7 @@ const TrendTooltip: React.FC<{
         <div className="flex items-center justify-between gap-4">
           <span className="inline-flex items-center gap-2 text-[#556b68]">
             <span className="w-2 h-2 rounded-xs bg-[#0284c7]" />
-            QRIS / Transfer
+            Non Tunai
           </span>
           <span className="font-medium text-[#102120]">{formatRupiah(point.nonTunai)}</span>
         </div>
@@ -371,7 +371,7 @@ export const HomeView: React.FC<{
                   }
                 />
                 <Bar dataKey="tunai" name="Tunai" stackId="pay" fill="#0F766E" maxBarSize={36} />
-                <Bar dataKey="nonTunai" name="QRIS / Transfer" stackId="pay" fill="#0284c7" maxBarSize={36} />
+                <Bar dataKey="nonTunai" name="Non Tunai" stackId="pay" fill="#0284c7" maxBarSize={36} />
                 <Bar dataKey="unpaid" name="Belum Lunas" stackId="pay" fill="#f59e0b" maxBarSize={36} radius={[4, 4, 0, 0]} />
                 <Line
                   type="monotone"
@@ -403,7 +403,7 @@ export const HomeView: React.FC<{
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="w-2 h-2 rounded-xs bg-[#0284c7]" />
-              QRIS / Transfer
+              Non Tunai
             </span>
             {stats.trend.unpaidTotal > 0 && (
               <span className="inline-flex items-center gap-1">

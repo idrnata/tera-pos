@@ -22,6 +22,7 @@ import {
 import { EditTransactionModal, type TransactionEditPatch } from '../components/EditTransactionModal';
 import { NumericInput } from '../components/NumericInput';
 import { QRISModal } from '../components/QRISModal';
+import { SearchableSelect } from '../components/SearchableSelect';
 import { parseRecordDate } from '../lib/dateRange';
 import { formatFirestoreErrorMessage } from '../lib/firebase';
 import { evaluateNumericExpression } from '../lib/numberInput';
@@ -34,7 +35,7 @@ import {
   getItemPriceRange,
   getItemTotalStock,
   isItemLowStock,
-  resolveEffectiveUnitHpp,
+  previewLineFifoHpp,
   resolveEffectiveUnitPrice,
   roundQty,
 } from '../lib/calculator';
@@ -52,6 +53,7 @@ import type {
   ItemVariant,
   PaymentEntry,
   Shift,
+  StaffMember,
   StaffRole,
   Transaction,
 } from '../types/models';
@@ -100,13 +102,65 @@ function formatEstimatedFinishValue(dateStr: string, timeStr: string): string {
   return parts.join(', ');
 }
 
-function shortCashierId(name?: string): string {
-  const raw = (name || '').trim();
-  if (!raw) return 'kasir';
-  if (raw.includes('@')) {
-    return raw.split('@')[0].toLowerCase().slice(0, 10);
+function resolveCashierUserId(
+  name: string | undefined,
+  opts: {
+    staff?: StaffMember[];
+    ownerDisplayName?: string;
+    sessionUsername?: string;
+    sessionName?: string;
   }
-  return raw.split(/\s+/)[0].toLowerCase().slice(0, 10);
+): string {
+  const raw = (name || '').trim();
+  if (!raw) return 'owner';
+  const lower = raw.toLowerCase();
+
+  // Map all owner labels/names to "owner"
+  if (
+    lower === 'owner' ||
+    lower === 'pemilik' ||
+    lower === 'pemilik utama' ||
+    lower === 'tester owner'
+  ) {
+    return 'owner';
+  }
+  const ownerDisp = (opts.ownerDisplayName || '').trim().toLowerCase();
+  if (ownerDisp && lower === ownerDisp) {
+    return 'owner';
+  }
+
+  // Match against staff list (covers historical transactions storing full name)
+  if (opts.staff && opts.staff.length > 0) {
+    const byUsername = opts.staff.find(
+      (s) => s.username && s.username.trim().toLowerCase() === lower
+    );
+    if (byUsername) {
+      return byUsername.role === 'owner'
+        ? 'owner'
+        : (byUsername.username || '').trim().toLowerCase();
+    }
+    const byName = opts.staff.find(
+      (s) => s.name && s.name.trim().toLowerCase() === lower
+    );
+    if (byName) {
+      if (byName.role === 'owner') return 'owner';
+      if (byName.username && byName.username.trim()) {
+        return byName.username.trim().toLowerCase();
+      }
+    }
+  }
+
+  // Match current staff session if staff list is unavailable for non-admin roles
+  const sessUser = (opts.sessionUsername || '').trim().toLowerCase();
+  const sessName = (opts.sessionName || '').trim().toLowerCase();
+  if (sessUser && (lower === sessUser || (sessName && lower === sessName))) {
+    return sessUser;
+  }
+
+  if (raw.includes('@')) {
+    return raw.split('@')[0].toLowerCase();
+  }
+  return lower;
 }
 
 function shortPaymentMethod(method: string): string {
@@ -186,6 +240,10 @@ export const POSView: React.FC<{
   activeShift: Shift | null;
   activeRole: StaffRole;
   maxDiscountPct: number;
+  staff?: StaffMember[];
+  ownerDisplayName?: string;
+  sessionUsername?: string;
+  sessionName?: string;
   onSaveCustomer?: (
     payload: Omit<Customer, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>
   ) => Promise<string>;
@@ -216,6 +274,10 @@ export const POSView: React.FC<{
   activeShift,
   activeRole,
   maxDiscountPct,
+  staff,
+  ownerDisplayName,
+  sessionUsername,
+  sessionName,
   onSaveCustomer,
   onCreateTransaction,
   onUpdateOrderStatus,
@@ -384,15 +446,22 @@ export const POSView: React.FC<{
           l.name.toLowerCase().includes(q) ||
           (l.variantName && l.variantName.toLowerCase().includes(q))
       );
+      const resolvedUser = resolveCashierUserId(tx.cashierName, {
+        staff,
+        ownerDisplayName,
+        sessionUsername,
+        sessionName,
+      });
       return (
         inItems ||
         tx.docNumber.toLowerCase().includes(q) ||
         (tx.customerName && tx.customerName.toLowerCase().includes(q)) ||
         (tx.tableOrRef && tx.tableOrRef.toLowerCase().includes(q)) ||
-        (tx.cashierName && tx.cashierName.toLowerCase().includes(q))
+        (tx.cashierName && tx.cashierName.toLowerCase().includes(q)) ||
+        resolvedUser.includes(q)
       );
     });
-  }, [transactions, historyFilter, historySearch]);
+  }, [transactions, historyFilter, historySearch, staff, ownerDisplayName, sessionUsername, sessionName]);
 
   const groupedHistory = useMemo(() => {
     const groups: {
@@ -430,6 +499,7 @@ export const POSView: React.FC<{
       );
       if (idx >= 0) {
         const nextQty = Math.round((prev[idx].qty + (item.allowDecimal ? 0.5 : 1)) * 1000) / 1000;
+        const effectiveQty = prev[idx].minOrder > 0 && nextQty < prev[idx].minOrder ? prev[idx].minOrder : nextQty;
         const unitPrice = resolveEffectiveUnitPrice(
           item,
           nextQty,
@@ -437,6 +507,7 @@ export const POSView: React.FC<{
           selectedCustomer?.tier || 'retail',
           variant
         );
+        const fifo = previewLineFifoHpp(item, variant, effectiveQty);
         return prev.map((x, i) =>
           i === idx
             ? {
@@ -444,8 +515,10 @@ export const POSView: React.FC<{
                 entryMode: 'qty',
                 targetAmount: undefined,
                 qty: nextQty,
-                effectiveQty: x.minOrder > 0 && nextQty < x.minOrder ? x.minOrder : nextQty,
+                effectiveQty,
                 unitPrice,
+                unitHpp: fifo.unitHpp,
+                batchAllocations: fifo.batchAllocations,
               }
             : x
         );
@@ -457,7 +530,7 @@ export const POSView: React.FC<{
         selectedCustomer?.tier || 'retail',
         variant
       );
-      const unitHpp = resolveEffectiveUnitHpp(item, variant);
+      const fifo = previewLineFifoHpp(item, variant, defaultQty);
       const isPass = !!business.enablePassThrough && !!item.isPassThrough;
       return [
         ...prev,
@@ -473,7 +546,8 @@ export const POSView: React.FC<{
           variantId: variant?.id,
           variantName: variant?.name,
           unitPrice,
-          unitHpp,
+          unitHpp: fifo.unitHpp,
+          batchAllocations: fifo.batchAllocations,
           discountType: 'percent',
           discountValue: 0,
           taxable: isPass ? false : (item.taxable ?? true),
@@ -503,11 +577,14 @@ export const POSView: React.FC<{
         const nextUnitPrice = resolveEffectiveUnitPrice(item, l.qty, nextChannel, nextTier, variant);
         if (l.entryMode === 'amount' && typeof l.targetAmount === 'number' && l.targetAmount > 0 && nextUnitPrice > 0) {
           const nextQty = roundQty(l.targetAmount / nextUnitPrice);
+          const fifo = previewLineFifoHpp(item, variant, nextQty);
           return {
             ...l,
             unitPrice: nextUnitPrice,
             qty: nextQty,
             effectiveQty: nextQty,
+            unitHpp: fifo.unitHpp,
+            batchAllocations: fifo.batchAllocations,
           };
         }
         return {
@@ -527,16 +604,19 @@ export const POSView: React.FC<{
           if (qty <= 0) return null;
           const item = items.find((i) => i.id === l.itemId);
           const variant = item?.variants?.find((v) => v.id === l.variantId) || null;
+          const effectiveQty = l.minOrder > 0 && qty < l.minOrder ? l.minOrder : qty;
           const unitPrice = item
             ? resolveEffectiveUnitPrice(item, qty, channel, selectedCustomer?.tier || 'retail', variant)
             : l.unitPrice;
+          const fifo = item ? previewLineFifoHpp(item, variant, effectiveQty) : null;
           return {
             ...l,
             entryMode: 'qty',
             targetAmount: undefined,
             qty,
-            effectiveQty: l.minOrder > 0 && qty < l.minOrder ? l.minOrder : qty,
+            effectiveQty,
             unitPrice,
+            ...(fifo ? { unitHpp: fifo.unitHpp, batchAllocations: fifo.batchAllocations } : {}),
           };
         })
         .filter(Boolean) as BillingLine[]
@@ -547,6 +627,8 @@ export const POSView: React.FC<{
     setLines((prev) =>
       prev.map((l) => {
         if (l.id !== id) return l;
+        const item = items.find((i) => i.id === l.itemId);
+        const variant = item?.variants?.find((v) => v.id === l.variantId) || null;
         if (nextMode === 'amount') {
           if (l.unitPrice <= 0) return l;
           const currentAmount =
@@ -554,21 +636,26 @@ export const POSView: React.FC<{
               ? l.targetAmount
               : Math.round(l.unitPrice * l.effectiveQty);
           const nextQty = roundQty(currentAmount / l.unitPrice);
+          const fifo = item ? previewLineFifoHpp(item, variant, nextQty) : null;
           return {
             ...l,
             entryMode: 'amount',
             targetAmount: currentAmount,
             qty: nextQty,
             effectiveQty: nextQty,
+            ...(fifo ? { unitHpp: fifo.unitHpp, batchAllocations: fifo.batchAllocations } : {}),
           };
         }
         const safeQty = Math.max(0, l.qty);
+        const effectiveQty = l.minOrder > 0 && safeQty > 0 && safeQty < l.minOrder ? l.minOrder : safeQty;
+        const fifo = item ? previewLineFifoHpp(item, variant, effectiveQty) : null;
         return {
           ...l,
           entryMode: 'qty',
           targetAmount: undefined,
           qty: safeQty,
-          effectiveQty: l.minOrder > 0 && safeQty > 0 && safeQty < l.minOrder ? l.minOrder : safeQty,
+          effectiveQty,
+          ...(fifo ? { unitHpp: fifo.unitHpp, batchAllocations: fifo.batchAllocations } : {}),
         };
       })
     );
@@ -580,12 +667,16 @@ export const POSView: React.FC<{
       prev.map((l) => {
         if (l.id !== id) return l;
         const nextQty = l.unitPrice > 0 && targetAmount > 0 ? roundQty(targetAmount / l.unitPrice) : 0;
+        const item = items.find((i) => i.id === l.itemId);
+        const variant = item?.variants?.find((v) => v.id === l.variantId) || null;
+        const fifo = item ? previewLineFifoHpp(item, variant, nextQty) : null;
         return {
           ...l,
           entryMode: 'amount',
           targetAmount,
           qty: nextQty,
           effectiveQty: nextQty,
+          ...(fifo ? { unitHpp: fifo.unitHpp, batchAllocations: fifo.batchAllocations } : {}),
         };
       })
     );
@@ -743,7 +834,7 @@ export const POSView: React.FC<{
         paymentStatus,
         notes: notes.trim(),
         shiftId: activeShift?.id,
-        cashierName: activeRole === 'owner' ? 'Pemilik' : activeRole,
+        cashierName: activeRole === 'owner' ? 'owner' : sessionUsername || activeRole,
         voided: false,
       };
 
@@ -843,32 +934,34 @@ export const POSView: React.FC<{
       {/* Customer & channel selectors */}
       <div className="grid grid-cols-2 gap-2 py-3 border-b border-[#102120]/8">
         <Field label="Pelanggan">
-          <select
+          <SearchableSelect
             value={customerId}
-            onChange={(e) => {
-              const nextId = e.target.value;
-              if (nextId === '__new__') {
-                setQuickCustName('');
-                setQuickCustPhone('');
-                setQuickCustTier('retail');
-                setQuickCustOpen(true);
-                return;
-              }
+            onChange={(nextId) => {
               setCustomerId(nextId);
               repriceCartLines(channel, nextId);
             }}
-            className={selectCls}
-            aria-label="Pilih pelanggan"
-          >
-            <option value="">Umum</option>
-            {customers.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-                {c.tier !== 'retail' ? ` (${c.tier === 'member' ? 'Member' : 'Grosir'})` : ''}
-              </option>
-            ))}
-            {onSaveCustomer && <option value="__new__">+ Pelanggan Baru</option>}
-          </select>
+            emptyOptionLabel="Umum"
+            searchPlaceholder="Cari nama atau no. HP pelanggan..."
+            ariaLabel="Pilih pelanggan"
+            options={customers.map((c) => ({
+              value: c.id,
+              label: `${c.name}${c.tier !== 'retail' ? ` (${c.tier === 'member' ? 'Member' : 'Grosir'})` : ''}`,
+              sublabel: c.phone || undefined,
+            }))}
+            quickAction={
+              onSaveCustomer
+                ? {
+                    label: 'Pelanggan Baru',
+                    onSelect: () => {
+                      setQuickCustName('');
+                      setQuickCustPhone('');
+                      setQuickCustTier('retail');
+                      setQuickCustOpen(true);
+                    },
+                  }
+                : undefined
+            }
+          />
         </Field>
         <Field label="Kanal Jual">
           <select
@@ -1174,6 +1267,11 @@ export const POSView: React.FC<{
                   const range = getItemPriceRange(it, channel, selectedCustomer?.tier || 'retail');
                   const totalStock = getItemTotalStock(it);
                   const low = isItemLowStock(it);
+                  const hasCategory = Boolean(it.category);
+                  const hasPassThrough = Boolean(business.enablePassThrough && it.isPassThrough);
+                  const hasStock = it.mode === 'direct';
+                  const hasVariants = Boolean(it.variants && it.variants.length > 0);
+                  const hasMeta = hasCategory || hasPassThrough || hasStock || hasVariants;
                   return (
                     <button
                       key={it.id}
@@ -1185,16 +1283,18 @@ export const POSView: React.FC<{
                         <div className="text-sm font-semibold text-[#102120] truncate">
                           {it.name}
                         </div>
-                        <div className="text-xs text-[#556b68] truncate tabular-nums">
-                          {it.category || it.unit}
-                          {business.enablePassThrough && it.isPassThrough ? ' · Titipan' : ''}
-                          {it.variants && it.variants.length > 0 ? ` · ${it.variants.length} varian` : ''}
-                          {it.mode === 'direct' && (
-                            <span className={low ? 'text-rose-700 font-medium' : ''}>
-                              {` · Stok ${formatQty(totalStock, !!it.allowDecimal)} ${it.unit}`}
-                            </span>
-                          )}
-                        </div>
+                        {hasMeta && (
+                          <div className="text-xs text-[#556b68] truncate tabular-nums">
+                            {hasCategory ? it.category : ''}
+                            {hasPassThrough ? `${hasCategory ? ' · ' : ''}Titipan` : ''}
+                            {hasStock && (
+                              <span className={low ? 'text-rose-700 font-medium' : ''}>
+                                {`${hasCategory || hasPassThrough ? ' · ' : ''}Stok ${formatQty(totalStock, !!it.allowDecimal)} ${it.unit}`}
+                              </span>
+                            )}
+                            {hasVariants ? `${hasCategory || hasPassThrough || hasStock ? ' · ' : ''}${it.variants!.length} var` : ''}
+                          </div>
+                        )}
                       </div>
                       <div className="text-right shrink-0 tabular-nums">
                         <div className="text-sm font-bold text-[#0F766E]">
@@ -1202,7 +1302,6 @@ export const POSView: React.FC<{
                             ? `${formatRupiah(range.min)} – ${formatRupiah(range.max)}`
                             : formatRupiah(range.min)}
                         </div>
-                        <div className="text-xs text-[#556b68]">/{it.unit}</div>
                       </div>
                     </button>
                   );
@@ -1214,6 +1313,11 @@ export const POSView: React.FC<{
                   const range = getItemPriceRange(it, channel, selectedCustomer?.tier || 'retail');
                   const totalStock = getItemTotalStock(it);
                   const low = isItemLowStock(it);
+                  const hasCategory = Boolean(it.category);
+                  const hasPassThrough = Boolean(business.enablePassThrough && it.isPassThrough);
+                  const hasTopMeta = hasCategory || hasPassThrough;
+                  const hasStock = it.mode === 'direct';
+                  const hasVariants = Boolean(it.variants && it.variants.length > 0);
                   return (
                     <button
                       key={it.id}
@@ -1222,17 +1326,28 @@ export const POSView: React.FC<{
                       className="solid-card rounded-2xl p-4 text-left hover:border-[#0F766E]/40 active:scale-[0.98] transition-all flex flex-col justify-between min-h-[112px]"
                     >
                       <div>
-                        <div className="text-xs text-[#556b68] truncate">
-                          {it.category || it.unit}
-                          {business.enablePassThrough && it.isPassThrough ? ' · Titipan' : ''}
-                          {it.variants && it.variants.length > 0 ? ` · ${it.variants.length} var` : ''}
-                        </div>
-                        <div className="text-sm font-semibold text-[#102120] mt-1 line-clamp-2">
+                        {hasTopMeta && (
+                          <div className="text-xs text-[#556b68] truncate">
+                            {hasCategory ? it.category : ''}
+                            {hasPassThrough ? `${hasCategory ? ' · ' : ''}Titipan` : ''}
+                          </div>
+                        )}
+                        <div className={`text-sm font-semibold text-[#102120] line-clamp-2 ${hasTopMeta ? 'mt-1' : ''}`}>
                           {it.name}
                         </div>
-                        {it.mode === 'direct' && (
-                          <div className={`text-xs mt-1 tabular-nums ${low ? 'text-rose-700 font-medium' : 'text-[#556b68]'}`}>
-                            Stok {formatQty(totalStock, !!it.allowDecimal)} {it.unit}
+                        {(hasStock || hasVariants) && (
+                          <div className="text-xs mt-1 tabular-nums text-[#556b68] truncate">
+                            {hasStock && (
+                              <span className={low ? 'text-rose-700 font-medium' : ''}>
+                                Stok {formatQty(totalStock, !!it.allowDecimal)} {it.unit}
+                              </span>
+                            )}
+                            {hasVariants && (
+                              <span>
+                                {hasStock ? ' · ' : ''}
+                                {it.variants!.length} var
+                              </span>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1242,7 +1357,6 @@ export const POSView: React.FC<{
                             ? `${formatRupiah(range.min)}+`
                             : formatRupiah(range.min)}
                         </span>
-                        <span className="text-xs text-[#556b68] shrink-0">/{it.unit}</span>
                       </div>
                     </button>
                   );
@@ -1353,7 +1467,12 @@ export const POSView: React.FC<{
                         )
                       );
                       const methodShort = uniqueMethods.length > 0 ? uniqueMethods.join('+') : '';
-                      const userShort = shortCashierId(tx.cashierName);
+                      const userShort = resolveCashierUserId(tx.cashierName, {
+                        staff,
+                        ownerDisplayName,
+                        sessionUsername,
+                        sessionName,
+                      });
                       const extraCustomer =
                         tx.customerName && tx.customerName !== 'Umum' ? tx.customerName : '';
                       const line2Parts =
@@ -1452,18 +1571,15 @@ export const POSView: React.FC<{
                               tx.docType === 'order' &&
                               business.orderStatuses &&
                               business.orderStatuses.length > 0 ? (
-                                <select
+                                <SearchableSelect
                                   value={tx.orderStatus || business.orderStatuses[0]}
-                                  onChange={(e) => onUpdateOrderStatus(tx.id, e.target.value)}
-                                  aria-label={`Ubah status order ${itemTitle}`}
-                                  className="select-control appearance-none h-[36px] min-w-[112px] pl-3 pr-8 rounded-lg bg-white border border-[#102120]/12 text-xs text-[#102120]"
-                                >
-                                  {business.orderStatuses.map((st) => (
-                                    <option key={st} value={st}>
-                                      {st}
-                                    </option>
-                                  ))}
-                                </select>
+                                  onChange={(val) => onUpdateOrderStatus(tx.id, val)}
+                                  ariaLabel={`Ubah status order ${itemTitle}`}
+                                  wrapperClassName="w-auto"
+                                  triggerClassName="h-[36px] min-w-[112px] pl-3 pr-8 rounded-lg"
+                                  align="right"
+                                  options={business.orderStatuses.map((st) => ({ value: st, label: st }))}
+                                />
                               ) : (
                                 <span
                                   className={`text-xs font-medium whitespace-nowrap ${

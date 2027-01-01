@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Calendar, Download } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Calendar, Download, FileJson, FileSpreadsheet } from 'lucide-react';
 import { downloadCsv, formatRupiah, todayDateInput } from '../lib/calculator';
 import {
   formatPeriodText,
@@ -26,9 +26,11 @@ import type {
   Shift,
   StaffMember,
   Supplier,
+  SupplierPurchase,
   Transaction,
 } from '../types/models';
-import { inputCls, secondaryBtnCls } from '../components/UI';
+import { DateRangePickerModal } from '../components/DateRangePickerModal';
+import { ReportCharts } from '../components/ReportCharts';
 
 const ALL_REPORT_PRESETS: readonly DateRangePreset[] = [
   '7d',
@@ -48,6 +50,7 @@ export const ReportsView: React.FC<{
   suppliers: Supplier[];
   transactions: Transaction[];
   movements: InventoryMovement[];
+  purchases?: SupplierPurchase[];
   expenses: Expense[];
   shifts: Shift[];
   staff: StaffMember[];
@@ -60,6 +63,7 @@ export const ReportsView: React.FC<{
   suppliers,
   transactions,
   movements,
+  purchases = [],
   expenses,
   shifts,
   staff,
@@ -79,6 +83,31 @@ export const ReportsView: React.FC<{
   const [dateTo, setDateTo] = useState<string>(() =>
     readStoredString(VIEW_STATE_KEYS.reportsDateTo)
   );
+  const [rangePickerOpen, setRangePickerOpen] = useState(false);
+  const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
+  const pickerAnchorRef = useRef<HTMLDivElement>(null);
+  const downloadAnchorRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!downloadMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (downloadAnchorRef.current && downloadAnchorRef.current.contains(target)) return;
+      setDownloadMenuOpen(false);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDownloadMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [downloadMenuOpen]);
 
   const handleSelectPreset = (preset: Exclude<DateRangePreset, 'custom'>) => {
     setRangePreset(preset);
@@ -92,17 +121,12 @@ export const ReportsView: React.FC<{
     writeStoredValue(VIEW_STATE_KEYS.reportsDateTo, nextTo);
   };
 
-  const handleChangeDateFrom = (val: string) => {
-    setDateFrom(val);
+  const handleApplyCustomRange = (from: string, to: string) => {
+    setDateFrom(from);
+    setDateTo(to);
     setRangePreset('custom');
-    writeStoredValue(VIEW_STATE_KEYS.reportsDateFrom, val);
-    writeStoredValue(VIEW_STATE_KEYS.reportsRangePreset, 'custom');
-  };
-
-  const handleChangeDateTo = (val: string) => {
-    setDateTo(val);
-    setRangePreset('custom');
-    writeStoredValue(VIEW_STATE_KEYS.reportsDateTo, val);
+    writeStoredValue(VIEW_STATE_KEYS.reportsDateFrom, from);
+    writeStoredValue(VIEW_STATE_KEYS.reportsDateTo, to);
     writeStoredValue(VIEW_STATE_KEYS.reportsRangePreset, 'custom');
   };
 
@@ -157,7 +181,9 @@ export const ReportsView: React.FC<{
 
     return {
       filteredTransactions,
+      filteredExpenses,
       filteredExpensesCount: filteredExpenses.length,
+      validTransactions: valid,
       validCount: valid.length,
       voided,
       grossSales,
@@ -177,6 +203,11 @@ export const ReportsView: React.FC<{
       byMethod: Array.from(byMethod.entries()),
     };
   }, [transactions, expenses, activeBounds]);
+
+  const totalSupplierPayables = useMemo(
+    () => purchases.reduce((s, p) => s + Math.max(0, p.balanceDue || 0), 0),
+    [purchases]
+  );
 
   const handleExportCsv = () => {
     const headers = [
@@ -218,7 +249,7 @@ export const ReportsView: React.FC<{
 
   const handleBackupJson = () => {
     const blob = new Blob(
-      [JSON.stringify({ business, items, customers, suppliers, transactions, expenses, movements, shifts, staff }, null, 2)],
+      [JSON.stringify({ business, items, customers, suppliers, purchases, transactions, expenses, movements, shifts, staff }, null, 2)],
       { type: 'application/json' }
     );
     const url = URL.createObjectURL(blob);
@@ -232,30 +263,18 @@ export const ReportsView: React.FC<{
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-end md:justify-between gap-4">
-        <div className="hidden md:block">
-          <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Laporan Keuangan</h1>
-          <p className="text-xs text-[#556b68] mt-1">
-            Ringkasan laba rugi, pajak, arus bayar, dan piutang.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={handleExportCsv} className={secondaryBtnCls}>
-            <Download className="w-4 h-4" strokeWidth={1.75} />
-            <span>Export CSV</span>
-          </button>
-          <button type="button" onClick={handleBackupJson} className={secondaryBtnCls}>
-            <Download className="w-4 h-4" strokeWidth={1.75} />
-            <span>Backup JSON</span>
-          </button>
-        </div>
+      <div className="hidden md:block">
+        <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Laporan Keuangan</h1>
+        <p className="text-xs text-[#556b68] mt-1">
+          Ringkasan laba rugi, pajak, arus bayar, dan piutang.
+        </p>
       </div>
 
       {/* Period Filter Bar */}
-      <div className="solid-card rounded-2xl p-4 space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      <div className="solid-card relative z-20 rounded-2xl p-4 space-y-3">
+        <div className="flex flex-nowrap items-center justify-between gap-2">
           <div
-            className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 overflow-x-auto no-scrollbar max-w-full self-start h-[44px]"
+            className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 overflow-x-auto no-scrollbar min-w-0 h-[44px]"
             role="group"
             aria-label="Filter periode laporan"
           >
@@ -264,7 +283,7 @@ export const ReportsView: React.FC<{
                 key={opt.key}
                 type="button"
                 onClick={() => handleSelectPreset(opt.key)}
-                className={`h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                className={`h-[36px] px-2 sm:px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                   rangePreset === opt.key
                     ? 'bg-white text-[#102120] shadow-xs'
                     : 'text-[#556b68] hover:text-[#102120]'
@@ -275,44 +294,108 @@ export const ReportsView: React.FC<{
             ))}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 lg:w-auto">
-            <div className="flex items-center gap-2">
-              <label htmlFor="report-date-from" className="text-xs font-medium text-[#556b68] whitespace-nowrap shrink-0">
-                Dari
-              </label>
-              <input
-                id="report-date-from"
-                type="date"
-                value={dateFrom}
-                onChange={(e) => handleChangeDateFrom(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              <label htmlFor="report-date-to" className="text-xs font-medium text-[#556b68] whitespace-nowrap shrink-0">
-                Sampai
-              </label>
-              <input
-                id="report-date-to"
-                type="date"
-                value={dateTo}
-                onChange={(e) => handleChangeDateTo(e.target.value)}
-                className={inputCls}
-              />
-            </div>
+          <div ref={pickerAnchorRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setDownloadMenuOpen(false);
+                setRangePickerOpen((prev) => !prev);
+              }}
+              aria-label="Pilih rentang tanggal"
+              aria-expanded={rangePickerOpen}
+              title={rangePreset === 'custom' ? periodLabel : 'Pilih rentang tanggal'}
+              className={`h-[44px] w-[44px] rounded-xl border inline-flex items-center justify-center shrink-0 transition-colors ${
+                rangePreset === 'custom'
+                  ? 'bg-[#0F766E] border-[#0F766E] text-white shadow-xs'
+                  : 'bg-white border-[#102120]/12 text-[#102120] hover:bg-[#f4f8f7]'
+              }`}
+            >
+              <Calendar className="w-4 h-4" strokeWidth={1.75} />
+            </button>
+
+            <DateRangePickerModal
+              open={rangePickerOpen}
+              onClose={() => setRangePickerOpen(false)}
+              initialFrom={dateFrom}
+              initialTo={dateTo}
+              onApply={handleApplyCustomRange}
+              onReset={() => handleSelectPreset('all')}
+              anchorRef={pickerAnchorRef}
+            />
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#556b68] tabular-nums">
-          <div className="inline-flex items-center gap-2">
-            <Calendar className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-            <span>
-              Periode: <span className="font-medium text-[#102120]">{periodLabel}</span>
+        <div className="flex flex-nowrap items-center justify-between gap-2 text-xs text-[#556b68] tabular-nums">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 min-w-0">
+            <div className="inline-flex items-center gap-2 min-w-0">
+              <Calendar className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+              <span className="truncate">
+                Periode: <span className="font-medium text-[#102120]">{periodLabel}</span>
+              </span>
+            </div>
+            <span className="text-[11px] sm:text-xs text-[#556b68] truncate">
+              {report.validCount} transaksi aktif · {report.filteredExpensesCount} pengeluaran
             </span>
           </div>
-          <span>
-            {report.validCount} transaksi aktif · {report.filteredExpensesCount} pengeluaran
-          </span>
+
+          <div ref={downloadAnchorRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setRangePickerOpen(false);
+                setDownloadMenuOpen((prev) => !prev);
+              }}
+              aria-label="Unduh laporan atau backup"
+              aria-expanded={downloadMenuOpen}
+              title="Export CSV / Backup JSON"
+              className={`h-[44px] w-[44px] rounded-xl border inline-flex items-center justify-center shrink-0 transition-colors ${
+                downloadMenuOpen
+                  ? 'bg-[#f2f6f5] border-[#0F766E]/40 text-[#0F766E]'
+                  : 'bg-white border-[#102120]/12 text-[#102120] hover:bg-[#f4f8f7]'
+              }`}
+            >
+              <Download className="w-4 h-4" strokeWidth={1.75} />
+            </button>
+
+            {downloadMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Pilihan unduhan"
+                className="absolute right-0 top-full mt-2 z-40 w-[200px] rounded-2xl bg-white border border-[#102120]/12 shadow-xl p-2 space-y-1"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setDownloadMenuOpen(false);
+                    handleExportCsv();
+                  }}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl flex items-center gap-2 text-left hover:bg-[#f2f6f5] transition-colors"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-[#0F766E] shrink-0" strokeWidth={1.75} />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-[#102120]">Export CSV</div>
+                    <div className="text-[11px] text-[#556b68] truncate">Laporan periode ini</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setDownloadMenuOpen(false);
+                    handleBackupJson();
+                  }}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl flex items-center gap-2 text-left hover:bg-[#f2f6f5] transition-colors"
+                >
+                  <FileJson className="w-4 h-4 text-[#0284c7] shrink-0" strokeWidth={1.75} />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-[#102120]">Backup JSON</div>
+                    <div className="text-[11px] text-[#556b68] truncate">Semua data usaha</div>
+                  </div>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -383,6 +466,10 @@ export const ReportsView: React.FC<{
             <span>Piutang Belum Lunas</span>
             <span>{formatRupiah(report.totalReceivables)}</span>
           </div>
+          <div className="flex justify-between text-rose-700 font-semibold">
+            <span>Hutang Supplier Aktif</span>
+            <span>{formatRupiah(totalSupplierPayables)}</span>
+          </div>
           <div className="flex justify-between text-xs text-[#697f7c]">
             <span>Transaksi Void</span>
             <span>{report.voided.length} nota</span>
@@ -391,6 +478,21 @@ export const ReportsView: React.FC<{
       </div>
         );
       })()}
+
+      <ReportCharts
+        validTransactions={report.validTransactions}
+        filteredExpenses={report.filteredExpenses}
+        catalogItems={items}
+        canViewHpp={canViewHpp}
+        grossSales={report.grossSales}
+        discounts={report.discounts}
+        netRevenue={report.netRevenue}
+        hpp={report.hpp}
+        opex={report.opex}
+        netProfit={report.netProfit}
+        byMethod={report.byMethod}
+        totalReceivables={report.totalReceivables}
+      />
     </div>
   );
 };

@@ -68,6 +68,22 @@ export interface Business {
   updatedAt?: unknown;
 }
 
+export interface StockCostBatch {
+  id: string;
+  qtyRemaining: number;
+  unitCost: number;
+  receivedAt: string;
+  supplierId?: string;
+  supplierName?: string;
+  referenceDoc?: string;
+}
+
+export interface BatchAllocation {
+  batchId?: string;
+  qty: number;
+  unitCost: number;
+}
+
 export interface ItemVariant {
   id: string;
   name: string;
@@ -78,6 +94,9 @@ export interface ItemVariant {
   hpp?: number;
   stock?: number;
   minStock?: number;
+  costBatches?: StockCostBatch[];
+  lastPurchaseCost?: number;
+  previousPurchaseCost?: number;
   channelPrices?: ChannelPrices;
   priceTiers?: PriceTier[];
   stockItemId?: string;
@@ -127,6 +146,9 @@ export interface CatalogItem {
   manualHpp?: boolean;
   stock?: number;
   minStock?: number;
+  costBatches?: StockCostBatch[];
+  lastPurchaseCost?: number;
+  previousPurchaseCost?: number;
   yieldPercent?: number;
   directCost?: number;
   taxable?: boolean;
@@ -193,6 +215,7 @@ export interface BillingLine {
   variantName?: string;
   unitPrice: number;
   unitHpp: number;
+  batchAllocations?: BatchAllocation[];
   discountType: DiscountType;
   discountValue: number;
   taxable: boolean;
@@ -273,6 +296,7 @@ export interface PaymentEntry {
   amount: number;
   paidAt: string;
   reference?: string;
+  note?: string;
 }
 
 export interface Quotation {
@@ -349,6 +373,36 @@ export interface InventoryMovement {
   notes?: string;
   createdBy?: string;
   createdAt?: unknown;
+}
+
+export interface PurchaseLine {
+  itemId: string;
+  variantId?: string;
+  itemName: string;
+  qty: number;
+  unit?: string;
+  unitCost: number;
+  totalCost: number;
+}
+
+export interface SupplierPurchase {
+  id: string;
+  businessId: string;
+  ownerId: string;
+  purchaseNumber: string;
+  supplierId?: string;
+  supplierName?: string;
+  lines: PurchaseLine[];
+  totalAmount: number;
+  paidTotal: number;
+  balanceDue: number;
+  paymentStatus: PaymentStatus;
+  payments: PaymentEntry[];
+  dueDate?: string;
+  notes?: string;
+  createdBy?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export interface Expense {

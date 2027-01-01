@@ -2,6 +2,7 @@ import { signInWithPopup, signInWithRedirect, signOut } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 import { signInStaffWithCredentials } from '../staffAuth';
 import {
+  addPurchasePayment,
   addShiftCashLog,
   addTransactionPayment,
   closeShift,
@@ -17,6 +18,7 @@ import {
   deleteShift,
   deleteStaffMemberAndMembership,
   deleteSupplier,
+  deleteSupplierPurchase,
   deleteTransactionAtomic,
   ensureUserProfile,
   fetchBusinessBundle,
@@ -25,6 +27,7 @@ import {
   getStaffMembership,
   markQuotationConverted,
   openShift,
+  receiveSupplierPurchaseAtomic,
   recordInventoryAdjustment,
   saveCatalogItem,
   saveCustomer,
@@ -70,6 +73,9 @@ export const firebaseBackendAdapter: BackendAdapter = {
   saveSupplier,
   deleteSupplier,
   recordInventoryAdjustment,
+  receiveSupplierPurchaseAtomic,
+  addPurchasePayment,
+  deleteSupplierPurchase,
   saveQuotation,
   markQuotationConverted,
   deleteQuotation,

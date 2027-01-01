@@ -87,6 +87,9 @@
         "manualHpp": { "type": "boolean" },
         "stock": { "type": "number" },
         "minStock": { "type": "number" },
+        "costBatches": { "type": "array" },
+        "lastPurchaseCost": { "type": "number" },
+        "previousPurchaseCost": { "type": "number" },
         "yieldPercent": { "type": "number" },
         "directCost": { "type": "number" },
         "taxable": { "type": "boolean" },
@@ -98,6 +101,8 @@
         "priceTiers": { "type": "array" },
         "channelPrices": { "type": "object" },
         "recipe": { "type": "array" },
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "supplierName": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -124,7 +129,7 @@
     },
     "Supplier": {
       "title": "Supplier",
-      "description": "Supplier profile for restock and Moving Average HPP tracking.",
+      "description": "Supplier profile for restock and FIFO HPP batch tracking.",
       "type": "object",
       "properties": {
         "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -225,6 +230,30 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["businessId", "ownerId", "itemId", "itemName", "type", "qtyDelta", "newStock", "createdAt"]
+    },
+    "SupplierPurchase": {
+      "title": "SupplierPurchase",
+      "description": "Supplier stock-in purchase invoice with cash/DP/credit payment tracking and due date.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "purchaseNumber": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "supplierName": { "type": "string", "maxLength": 120 },
+        "lines": { "type": "array" },
+        "totalAmount": { "type": "number" },
+        "paidTotal": { "type": "number" },
+        "balanceDue": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["unpaid", "partial", "paid"] },
+        "payments": { "type": "array" },
+        "dueDate": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "purchaseNumber", "lines", "totalAmount", "paidTotal", "balanceDue", "paymentStatus", "payments", "createdAt", "updatedAt"]
     },
     "Expense": {
       "title": "Expense",
@@ -342,7 +371,11 @@
     },
     "/businesses/{businessId}/inventoryMovements/{movementId}": {
       "schema": { "$ref": "#/entities/InventoryMovement" },
-      "description": "Stock audit logs and Moving Average HPP history."
+      "description": "Stock audit logs and FIFO HPP cost batch history."
+    },
+    "/businesses/{businessId}/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/SupplierPurchase" },
+      "description": "Supplier stock-in purchase records and supplier debt/due-date tracking."
     },
     "/businesses/{businessId}/expenses/{expenseId}": {
       "schema": { "$ref": "#/entities/Expense" },

@@ -11,11 +11,12 @@ import type {
   StaffMembership,
   StaffRole,
   Supplier,
+  SupplierPurchase,
   Transaction,
   UserProfile,
 } from '../../types/models';
 import type { SampleSeedTemplate } from '../sampleData';
-import type { BusinessBundle } from '../store';
+import type { BusinessBundle, RestockPaymentInput } from '../store';
 
 export interface BackendAuthSession {
   uid: string;
@@ -101,7 +102,29 @@ export interface BackendAdapter {
     supplierName?: string;
     notes?: string;
     createdBy: string;
+    purchasePayment?: RestockPaymentInput;
   }): Promise<{ newStock: number; newAvgHpp: number }>;
+  receiveSupplierPurchaseAtomic(params: {
+    uid: string;
+    businessId: string;
+    lines: {
+      item: CatalogItem;
+      variantId?: string;
+      qty: number;
+      unitCost: number;
+    }[];
+    supplierId?: string;
+    supplierName?: string;
+    notes?: string;
+    createdBy: string;
+    purchasePayment: RestockPaymentInput;
+  }): Promise<{ purchaseId: string; purchaseNumber: string }>;
+  addPurchasePayment(params: {
+    businessId: string;
+    purchase: SupplierPurchase;
+    payment: PaymentEntry;
+  }): Promise<void>;
+  deleteSupplierPurchase(businessId: string, purchaseId: string): Promise<void>;
   saveQuotation(
     ownerId: string,
     businessId: string,

@@ -1,4 +1,5 @@
 import type {
+  BatchAllocation,
   BillingLine,
   BillingSettings,
   BillingSummary,
@@ -11,6 +12,7 @@ import type {
   CustomerTier,
   ItemVariant,
   RecipeComponent,
+  StockCostBatch,
 } from '../types/models';
 
 export function roundMoney(value: number): number {
@@ -107,7 +109,7 @@ export function calcRecipeHpp(recipe: RecipeComponent[] = [], directCost = 0, it
 }
 
 /**
- * Moving Average Cost recalculation on restock.
+ * Moving Average Cost recalculation on restock (kept for legacy fallback/compatibility).
  */
 export function calcMovingAverageHpp(
   currentStock: number,
@@ -122,6 +124,418 @@ export function calcMovingAverageHpp(
   if (totalQty <= 0) return roundMoney(incomingUnitCost);
   const totalValue = safeStock * Math.max(0, currentHpp || 0) + safeQty * Math.max(0, incomingUnitCost || 0);
   return roundMoney(totalValue / totalQty);
+}
+
+const MAX_FIFO_BATCHES = 50;
+
+function makeBatchId(): string {
+  return `bat_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function compactFifoBatches(
+  batches: StockCostBatch[],
+  maxBatches = MAX_FIFO_BATCHES
+): StockCostBatch[] {
+  if (batches.length <= maxBatches) return batches;
+  const overflowCount = batches.length - maxBatches + 1;
+  const overflow = batches.slice(0, overflowCount);
+  const tail = batches.slice(overflowCount);
+  const sumQty = roundQty(overflow.reduce((s, b) => s + Math.max(0, b.qtyRemaining || 0), 0));
+  if (sumQty <= 0) return tail;
+  const sumVal = overflow.reduce(
+    (s, b) => s + Math.max(0, b.qtyRemaining || 0) * Math.max(0, b.unitCost || 0),
+    0
+  );
+  const merged: StockCostBatch = {
+    id: overflow[0]?.id || makeBatchId(),
+    qtyRemaining: sumQty,
+    unitCost: roundMoney(sumVal / sumQty),
+    receivedAt: overflow[0]?.receivedAt || '',
+    ...(overflow[0]?.supplierId ? { supplierId: overflow[0].supplierId } : {}),
+    ...(overflow[0]?.supplierName ? { supplierName: overflow[0].supplierName } : {}),
+    ...(overflow[0]?.referenceDoc ? { referenceDoc: overflow[0].referenceDoc } : {}),
+  };
+  return [merged, ...tail];
+}
+
+export function normalizeFifoBatches(
+  batches: StockCostBatch[] | undefined,
+  currentStock: number,
+  fallbackHpp: number
+): StockCostBatch[] {
+  const safeStock = roundQty(Math.max(0, Number(currentStock) || 0));
+  const safeFallback = Math.max(0, roundMoney(Number(fallbackHpp) || 0));
+  if (safeStock <= 0) return [];
+
+  const cleaned: StockCostBatch[] = (Array.isArray(batches) ? batches : [])
+    .filter((b) => b && Number.isFinite(Number(b.qtyRemaining)) && Number(b.qtyRemaining) > 0.0005)
+    .map((b) => ({
+      id: b.id || makeBatchId(),
+      qtyRemaining: roundQty(Number(b.qtyRemaining)),
+      unitCost: Math.max(0, roundMoney(Number(b.unitCost) || 0)),
+      receivedAt: typeof b.receivedAt === 'string' ? b.receivedAt : '',
+      ...(b.supplierId ? { supplierId: b.supplierId } : {}),
+      ...(b.supplierName ? { supplierName: b.supplierName } : {}),
+      ...(b.referenceDoc ? { referenceDoc: b.referenceDoc } : {}),
+    }));
+
+  if (cleaned.length === 0) {
+    return [
+      {
+        id: 'bat_init',
+        qtyRemaining: safeStock,
+        unitCost: safeFallback,
+        receivedAt: '',
+      },
+    ];
+  }
+
+  const sumBatches = roundQty(cleaned.reduce((s, b) => s + b.qtyRemaining, 0));
+  if (sumBatches > safeStock + 0.0005) {
+    // Trim excess from oldest batches so newest purchase layers stay accurate
+    let excess = roundQty(sumBatches - safeStock);
+    const trimmed: StockCostBatch[] = [];
+    for (const b of cleaned) {
+      if (excess <= 0.0005) {
+        trimmed.push(b);
+        continue;
+      }
+      if (b.qtyRemaining <= excess + 0.0005) {
+        excess = roundQty(excess - b.qtyRemaining);
+      } else {
+        trimmed.push({ ...b, qtyRemaining: roundQty(b.qtyRemaining - excess) });
+        excess = 0;
+      }
+    }
+    return compactFifoBatches(trimmed);
+  }
+
+  if (sumBatches < safeStock - 0.0005) {
+    const missing = roundQty(safeStock - sumBatches);
+    const last = cleaned[cleaned.length - 1];
+    if (last && last.unitCost === safeFallback && !last.supplierId && !last.referenceDoc) {
+      last.qtyRemaining = roundQty(last.qtyRemaining + missing);
+    } else {
+      cleaned.push({
+        id: makeBatchId(),
+        qtyRemaining: missing,
+        unitCost: safeFallback,
+        receivedAt: '',
+      });
+    }
+  }
+
+  return compactFifoBatches(cleaned);
+}
+
+export function appendFifoBatch(params: {
+  batches?: StockCostBatch[];
+  currentStock: number;
+  currentHpp: number;
+  incomingQty: number;
+  unitCost: number;
+  batchId?: string;
+  receivedAt?: string;
+  supplierId?: string;
+  supplierName?: string;
+  referenceDoc?: string;
+  manualHpp?: boolean;
+  previousLastPurchaseCost?: number;
+}): {
+  nextStock: number;
+  nextBatches: StockCostBatch[];
+  nextActiveHpp: number;
+  lastPurchaseCost: number;
+  previousPurchaseCost?: number;
+} {
+  const safeStock = roundQty(Math.max(0, Number(params.currentStock) || 0));
+  const safeHpp = Math.max(0, roundMoney(Number(params.currentHpp) || 0));
+  const safeQty = roundQty(Math.max(0, Number(params.incomingQty) || 0));
+  const safeCost = Math.max(0, roundMoney(Number(params.unitCost) || 0));
+
+  const base = normalizeFifoBatches(params.batches, safeStock, safeHpp);
+  const prevCost =
+    typeof params.previousLastPurchaseCost === 'number' && Number.isFinite(params.previousLastPurchaseCost)
+      ? Math.max(0, roundMoney(params.previousLastPurchaseCost))
+      : base.length > 0
+      ? base[base.length - 1].unitCost
+      : safeHpp > 0
+      ? safeHpp
+      : undefined;
+
+  if (safeQty <= 0) {
+    return {
+      nextStock: safeStock,
+      nextBatches: base,
+      nextActiveHpp: params.manualHpp ? safeHpp : base[0]?.unitCost ?? safeHpp,
+      lastPurchaseCost: prevCost ?? safeCost,
+      previousPurchaseCost: prevCost,
+    };
+  }
+
+  const newBatch: StockCostBatch = {
+    id: params.batchId || makeBatchId(),
+    qtyRemaining: safeQty,
+    unitCost: safeCost,
+    receivedAt: params.receivedAt || new Date().toISOString(),
+    ...(params.supplierId ? { supplierId: params.supplierId } : {}),
+    ...(params.supplierName ? { supplierName: params.supplierName } : {}),
+    ...(params.referenceDoc ? { referenceDoc: params.referenceDoc } : {}),
+  };
+  const nextBatches = compactFifoBatches([...base, newBatch]);
+  const nextStock = roundQty(safeStock + safeQty);
+  const nextActiveHpp = params.manualHpp ? safeHpp : nextBatches[0]?.unitCost ?? safeCost;
+
+  return {
+    nextStock,
+    nextBatches,
+    nextActiveHpp,
+    lastPurchaseCost: safeCost,
+    previousPurchaseCost: prevCost,
+  };
+}
+
+export function consumeFifoBatches(params: {
+  batches?: StockCostBatch[];
+  currentStock: number;
+  fallbackHpp: number;
+  qtyNeeded: number;
+  manualHpp?: boolean;
+}): {
+  nextStock: number;
+  nextBatches: StockCostBatch[];
+  allocations: BatchAllocation[];
+  totalCost: number;
+  weightedUnitHpp: number;
+  nextActiveHpp: number;
+} {
+  const safeStock = roundQty(Math.max(0, Number(params.currentStock) || 0));
+  const safeFallback = Math.max(0, roundMoney(Number(params.fallbackHpp) || 0));
+  const safeQty = roundQty(Math.max(0, Number(params.qtyNeeded) || 0));
+  const base = normalizeFifoBatches(params.batches, safeStock, safeFallback);
+  const lastCost = base.length > 0 ? base[base.length - 1].unitCost : safeFallback;
+
+  if (safeQty <= 0) {
+    return {
+      nextStock: safeStock,
+      nextBatches: base,
+      allocations: [],
+      totalCost: 0,
+      weightedUnitHpp: params.manualHpp ? safeFallback : base[0]?.unitCost ?? safeFallback,
+      nextActiveHpp: params.manualHpp ? safeFallback : base[0]?.unitCost ?? safeFallback,
+    };
+  }
+
+  let remaining = safeQty;
+  let rawCost = 0;
+  const allocations: BatchAllocation[] = [];
+  const nextBatches: StockCostBatch[] = [];
+
+  for (const b of base) {
+    if (remaining <= 0.0005) {
+      nextBatches.push(b);
+      continue;
+    }
+    const take = roundQty(Math.min(b.qtyRemaining, remaining));
+    const effUnitCost = params.manualHpp ? safeFallback : b.unitCost;
+    if (take > 0) {
+      allocations.push({ batchId: b.id, qty: take, unitCost: effUnitCost });
+      rawCost += take * effUnitCost;
+    }
+    const left = roundQty(b.qtyRemaining - take);
+    remaining = roundQty(remaining - take);
+    if (left > 0.0005) {
+      nextBatches.push({ ...b, qtyRemaining: left });
+    }
+  }
+
+  if (remaining > 0.0005) {
+    const shortCost = params.manualHpp ? safeFallback : lastCost;
+    allocations.push({ qty: remaining, unitCost: shortCost });
+    rawCost += remaining * shortCost;
+  }
+
+  const totalCost = roundMoney(rawCost);
+  const weightedUnitHpp = safeQty > 0 ? roundMoney(rawCost / safeQty) : safeFallback;
+  const nextStock = Math.max(0, roundQty(safeStock - safeQty));
+  const nextActiveHpp = params.manualHpp
+    ? safeFallback
+    : nextBatches[0]?.unitCost ?? lastCost ?? safeFallback;
+
+  return {
+    nextStock,
+    nextBatches,
+    allocations,
+    totalCost,
+    weightedUnitHpp,
+    nextActiveHpp,
+  };
+}
+
+export function restoreFifoBatches(params: {
+  batches?: StockCostBatch[];
+  currentStock: number;
+  fallbackHpp: number;
+  qtyToRestore: number;
+  allocations?: BatchAllocation[];
+  fallbackUnitCost?: number;
+  manualHpp?: boolean;
+}): {
+  nextStock: number;
+  nextBatches: StockCostBatch[];
+  nextActiveHpp: number;
+} {
+  const safeStock = roundQty(Math.max(0, Number(params.currentStock) || 0));
+  const safeFallback = Math.max(0, roundMoney(Number(params.fallbackHpp) || 0));
+  const safeRestore = roundQty(Math.max(0, Number(params.qtyToRestore) || 0));
+  const nextBatches = normalizeFifoBatches(params.batches, safeStock, safeFallback).map((b) => ({
+    ...b,
+  }));
+
+  if (safeRestore <= 0) {
+    return {
+      nextStock: safeStock,
+      nextBatches,
+      nextActiveHpp: params.manualHpp ? safeFallback : nextBatches[0]?.unitCost ?? safeFallback,
+    };
+  }
+
+  const prepended: StockCostBatch[] = [];
+  if (Array.isArray(params.allocations) && params.allocations.length > 0) {
+    for (const alloc of params.allocations) {
+      const q = roundQty(Math.max(0, Number(alloc.qty) || 0));
+      const uc = Math.max(0, roundMoney(Number(alloc.unitCost) ?? safeFallback));
+      if (q <= 0) continue;
+      if (alloc.batchId) {
+        const existingInTail = nextBatches.find((b) => b.id === alloc.batchId);
+        if (existingInTail) {
+          existingInTail.qtyRemaining = roundQty(existingInTail.qtyRemaining + q);
+          continue;
+        }
+        const existingInPrep = prepended.find((b) => b.id === alloc.batchId);
+        if (existingInPrep) {
+          existingInPrep.qtyRemaining = roundQty(existingInPrep.qtyRemaining + q);
+          continue;
+        }
+        prepended.push({ id: alloc.batchId, qtyRemaining: q, unitCost: uc, receivedAt: '' });
+      } else {
+        prepended.push({ id: makeBatchId(), qtyRemaining: q, unitCost: uc, receivedAt: '' });
+      }
+    }
+  } else {
+    const restoreCost = Math.max(0, roundMoney(params.fallbackUnitCost ?? safeFallback));
+    prepended.push({
+      id: makeBatchId(),
+      qtyRemaining: safeRestore,
+      unitCost: restoreCost,
+      receivedAt: '',
+    });
+  }
+
+  const combined = compactFifoBatches([...prepended, ...nextBatches]);
+  const nextStock = roundQty(safeStock + safeRestore);
+  const nextActiveHpp = params.manualHpp ? safeFallback : combined[0]?.unitCost ?? safeFallback;
+
+  return {
+    nextStock,
+    nextBatches: combined,
+    nextActiveHpp,
+  };
+}
+
+export function adjustFifoStockToTarget(params: {
+  batches?: StockCostBatch[];
+  currentStock: number;
+  currentHpp: number;
+  targetStock: number;
+  manualHpp?: boolean;
+}): {
+  nextStock: number;
+  nextBatches: StockCostBatch[];
+  nextActiveHpp: number;
+  consumedCost: number;
+} {
+  const safeCurrent = roundQty(Math.max(0, Number(params.currentStock) || 0));
+  const safeHpp = Math.max(0, roundMoney(Number(params.currentHpp) || 0));
+  const safeTarget = roundQty(Math.max(0, Number(params.targetStock) || 0));
+
+  if (safeTarget < safeCurrent - 0.0005) {
+    const diff = roundQty(safeCurrent - safeTarget);
+    const res = consumeFifoBatches({
+      batches: params.batches,
+      currentStock: safeCurrent,
+      fallbackHpp: safeHpp,
+      qtyNeeded: diff,
+      manualHpp: params.manualHpp,
+    });
+    return {
+      nextStock: safeTarget,
+      nextBatches: res.nextBatches,
+      nextActiveHpp: res.nextActiveHpp,
+      consumedCost: res.totalCost,
+    };
+  }
+
+  if (safeTarget > safeCurrent + 0.0005) {
+    const diff = roundQty(safeTarget - safeCurrent);
+    const base = normalizeFifoBatches(params.batches, safeCurrent, safeHpp);
+    const addCost = base[base.length - 1]?.unitCost ?? safeHpp;
+    const nextBatches = compactFifoBatches([
+      ...base,
+      {
+        id: makeBatchId(),
+        qtyRemaining: diff,
+        unitCost: addCost,
+        receivedAt: new Date().toISOString(),
+      },
+    ]);
+    return {
+      nextStock: safeTarget,
+      nextBatches,
+      nextActiveHpp: params.manualHpp ? safeHpp : nextBatches[0]?.unitCost ?? safeHpp,
+      consumedCost: roundMoney(diff * addCost),
+    };
+  }
+
+  const normalized = normalizeFifoBatches(params.batches, safeTarget, safeHpp);
+  return {
+    nextStock: safeTarget,
+    nextBatches: normalized,
+    nextActiveHpp: params.manualHpp ? safeHpp : normalized[0]?.unitCost ?? safeHpp,
+    consumedCost: 0,
+  };
+}
+
+export function getFifoCostTrend(target?: {
+  lastPurchaseCost?: number;
+  previousPurchaseCost?: number;
+}): {
+  lastCost: number;
+  prevCost: number;
+  diff: number;
+  pct: number;
+  direction: 'up' | 'down' | 'same';
+} | null {
+  if (
+    !target ||
+    typeof target.lastPurchaseCost !== 'number' ||
+    typeof target.previousPurchaseCost !== 'number' ||
+    !Number.isFinite(target.lastPurchaseCost) ||
+    !Number.isFinite(target.previousPurchaseCost)
+  ) {
+    return null;
+  }
+  const lastCost = Math.max(0, roundMoney(target.lastPurchaseCost));
+  const prevCost = Math.max(0, roundMoney(target.previousPurchaseCost));
+  const diff = lastCost - prevCost;
+  const pct = prevCost > 0 ? Math.round((diff / prevCost) * 1000) / 10 : 0;
+  return {
+    lastCost,
+    prevCost,
+    diff,
+    pct,
+    direction: diff > 0 ? 'up' : diff < 0 ? 'down' : 'same',
+  };
 }
 
 /**
@@ -168,12 +582,360 @@ export function resolveEffectiveUnitPrice(
 }
 
 export function resolveEffectiveUnitHpp(item: CatalogItem, variant?: ItemVariant | null): number {
-  if (variant && typeof variant.hpp === 'number' && Number.isFinite(variant.hpp)) {
-    return Math.max(0, roundMoney(variant.hpp));
+  if (variant) {
+    if (
+      item.mode === 'direct' &&
+      !item.manualHpp &&
+      Array.isArray(variant.costBatches) &&
+      variant.costBatches.length > 0 &&
+      (variant.stock ?? 0) > 0
+    ) {
+      const firstBatch = variant.costBatches.find((b) => (b.qtyRemaining ?? 0) > 0);
+      if (firstBatch) return Math.max(0, roundMoney(firstBatch.unitCost));
+    }
+    if (typeof variant.hpp === 'number' && Number.isFinite(variant.hpp)) {
+      return Math.max(0, roundMoney(variant.hpp));
+    }
+  }
+  if (
+    item.mode === 'direct' &&
+    !item.manualHpp &&
+    !variant &&
+    Array.isArray(item.costBatches) &&
+    item.costBatches.length > 0 &&
+    (item.stock ?? 0) > 0
+  ) {
+    const firstBatch = item.costBatches.find((b) => (b.qtyRemaining ?? 0) > 0);
+    if (firstBatch) return Math.max(0, roundMoney(firstBatch.unitCost));
   }
   const baseHpp = Math.max(0, Number(item.hpp) || 0);
   const delta = variant ? Number(variant.hppDelta) || 0 : 0;
   return Math.max(0, roundMoney(baseHpp + delta));
+}
+
+export function previewLineFifoHpp(
+  item: CatalogItem,
+  variant: ItemVariant | null | undefined,
+  qty: number
+): { unitHpp: number; batchAllocations?: BatchAllocation[] } {
+  const fallbackHpp = resolveEffectiveUnitHpp(item, variant);
+  const safeQty = roundQty(Math.max(0, qty || 0));
+  if (item.mode !== 'direct' || item.manualHpp || safeQty <= 0) {
+    return { unitHpp: fallbackHpp };
+  }
+  const tracksVariant = !!variant && typeof variant.stock === 'number';
+  const stock = tracksVariant ? Number(variant?.stock ?? 0) : Number(item.stock ?? 0);
+  const batches = tracksVariant ? variant?.costBatches : item.costBatches;
+  if (!Array.isArray(batches) || batches.length === 0) {
+    return { unitHpp: fallbackHpp };
+  }
+  const res = consumeFifoBatches({
+    batches,
+    currentStock: stock,
+    fallbackHpp,
+    qtyNeeded: safeQty,
+    manualHpp: item.manualHpp,
+  });
+  return {
+    unitHpp: res.weightedUnitHpp,
+    batchAllocations: res.allocations,
+  };
+}
+
+export interface FifoMovementEntry {
+  itemId: string;
+  variantId?: string;
+  itemName: string;
+  qty: number;
+  unit: string;
+  unitCost: number;
+  totalCost: number;
+  newActiveHpp: number;
+  newStock: number;
+}
+
+function cloneCatalogItemForFifo(item: CatalogItem): CatalogItem {
+  return {
+    ...item,
+    costBatches: Array.isArray(item.costBatches)
+      ? item.costBatches.map((b) => ({ ...b }))
+      : undefined,
+    variants: Array.isArray(item.variants)
+      ? item.variants.map((v) => ({
+          ...v,
+          costBatches: Array.isArray(v.costBatches)
+            ? v.costBatches.map((b) => ({ ...b }))
+            : undefined,
+        }))
+      : undefined,
+  };
+}
+
+export function applyFifoSaleToItems(
+  catalogItems: CatalogItem[],
+  lines: BillingLine[]
+): {
+  updatedLines: BillingLine[];
+  touchedItems: CatalogItem[];
+  movements: FifoMovementEntry[];
+} {
+  const workMap = new Map<string, CatalogItem>();
+  const movMap = new Map<string, FifoMovementEntry>();
+  const updatedLines: BillingLine[] = [];
+
+  const getWorkItem = (itemId: string): CatalogItem | undefined => {
+    const existing = workMap.get(itemId);
+    if (existing) return existing;
+    const src = catalogItems.find((i) => i.id === itemId);
+    if (!src) return undefined;
+    const cloned = cloneCatalogItemForFifo(src);
+    workMap.set(itemId, cloned);
+    return cloned;
+  };
+
+  for (const line of lines) {
+    if (!line.itemId || line.isPassThrough) {
+      updatedLines.push(line);
+      continue;
+    }
+    const it = getWorkItem(line.itemId);
+    if (!it || it.mode !== 'direct') {
+      updatedLines.push(line);
+      continue;
+    }
+
+    const safeQty = roundQty(Math.max(0, Number(line.effectiveQty) || 0));
+    const matchedVar =
+      line.variantId && Array.isArray(it.variants)
+        ? it.variants.find((v) => v.id === line.variantId)
+        : undefined;
+    const tracksVariant = !!matchedVar && typeof matchedVar.stock === 'number';
+
+    if (tracksVariant && matchedVar) {
+      const fallbackHpp =
+        typeof matchedVar.hpp === 'number' && Number.isFinite(matchedVar.hpp)
+          ? Math.max(0, roundMoney(matchedVar.hpp))
+          : Math.max(0, roundMoney((Number(it.hpp) || 0) + (Number(matchedVar.hppDelta) || 0)));
+      const res = consumeFifoBatches({
+        batches: matchedVar.costBatches,
+        currentStock: Number(matchedVar.stock ?? 0),
+        fallbackHpp,
+        qtyNeeded: safeQty,
+        manualHpp: it.manualHpp,
+      });
+      matchedVar.stock = res.nextStock;
+      matchedVar.costBatches = res.nextBatches;
+      matchedVar.hpp = res.nextActiveHpp;
+      matchedVar.hppDelta = Math.round(res.nextActiveHpp - (Number(it.hpp) || 0));
+      it.stock = roundQty(
+        (it.variants ?? []).reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0)
+      );
+
+      updatedLines.push({
+        ...line,
+        unitHpp: res.weightedUnitHpp,
+        batchAllocations: res.allocations,
+      });
+
+      if (safeQty > 0) {
+        const key = `${it.id}::${matchedVar.id}`;
+        const prevMov = movMap.get(key);
+        const totalQty = roundQty((prevMov?.qty ?? 0) + safeQty);
+        const totalCost = roundMoney((prevMov?.totalCost ?? 0) + res.totalCost);
+        movMap.set(key, {
+          itemId: it.id,
+          variantId: matchedVar.id,
+          itemName: `${it.name} (${matchedVar.name})`,
+          qty: totalQty,
+          unit: it.unit,
+          unitCost: totalQty > 0 ? roundMoney(totalCost / totalQty) : res.weightedUnitHpp,
+          totalCost,
+          newActiveHpp: res.nextActiveHpp,
+          newStock: res.nextStock,
+        });
+      }
+    } else {
+      const fallbackHpp = Math.max(0, roundMoney(Number(it.hpp) || 0));
+      const res = consumeFifoBatches({
+        batches: it.costBatches,
+        currentStock: Number(it.stock ?? 0),
+        fallbackHpp,
+        qtyNeeded: safeQty,
+        manualHpp: it.manualHpp,
+      });
+      it.stock = res.nextStock;
+      it.costBatches = res.nextBatches;
+      it.hpp = res.nextActiveHpp;
+
+      updatedLines.push({
+        ...line,
+        unitHpp: res.weightedUnitHpp,
+        batchAllocations: res.allocations,
+      });
+
+      if (safeQty > 0) {
+        const key = `${it.id}::`;
+        const prevMov = movMap.get(key);
+        const totalQty = roundQty((prevMov?.qty ?? 0) + safeQty);
+        const totalCost = roundMoney((prevMov?.totalCost ?? 0) + res.totalCost);
+        movMap.set(key, {
+          itemId: it.id,
+          itemName: it.name,
+          qty: totalQty,
+          unit: it.unit,
+          unitCost: totalQty > 0 ? roundMoney(totalCost / totalQty) : res.weightedUnitHpp,
+          totalCost,
+          newActiveHpp: res.nextActiveHpp,
+          newStock: res.nextStock,
+        });
+      }
+    }
+  }
+
+  return {
+    updatedLines,
+    touchedItems: Array.from(workMap.values()),
+    movements: Array.from(movMap.values()),
+  };
+}
+
+export function restoreFifoSaleToItems(
+  catalogItems: CatalogItem[],
+  lines: BillingLine[]
+): {
+  touchedItems: CatalogItem[];
+  movements: FifoMovementEntry[];
+} {
+  const workMap = new Map<string, CatalogItem>();
+  const movMap = new Map<string, FifoMovementEntry>();
+
+  const getWorkItem = (itemId: string): CatalogItem | undefined => {
+    const existing = workMap.get(itemId);
+    if (existing) return existing;
+    const src = catalogItems.find((i) => i.id === itemId);
+    if (!src) return undefined;
+    const cloned = cloneCatalogItemForFifo(src);
+    workMap.set(itemId, cloned);
+    return cloned;
+  };
+
+  for (const line of lines) {
+    if (!line.itemId || line.isPassThrough) continue;
+    const it = getWorkItem(line.itemId);
+    if (!it || it.mode !== 'direct') continue;
+
+    const safeQty = roundQty(Math.max(0, Number(line.effectiveQty) || 0));
+    if (safeQty <= 0) continue;
+
+    const matchedVar =
+      line.variantId && Array.isArray(it.variants)
+        ? it.variants.find((v) => v.id === line.variantId)
+        : undefined;
+    const tracksVariant = !!matchedVar && typeof matchedVar.stock === 'number';
+    const lineCostTotal =
+      Array.isArray(line.batchAllocations) && line.batchAllocations.length > 0
+        ? roundMoney(
+            line.batchAllocations.reduce(
+              (s, a) => s + Math.max(0, Number(a.qty) || 0) * Math.max(0, Number(a.unitCost) || 0),
+              0
+            )
+          )
+        : roundMoney(safeQty * Math.max(0, Number(line.unitHpp) || 0));
+
+    if (tracksVariant && matchedVar) {
+      const fallbackHpp =
+        typeof matchedVar.hpp === 'number' && Number.isFinite(matchedVar.hpp)
+          ? Math.max(0, roundMoney(matchedVar.hpp))
+          : Math.max(0, roundMoney((Number(it.hpp) || 0) + (Number(matchedVar.hppDelta) || 0)));
+      const res = restoreFifoBatches({
+        batches: matchedVar.costBatches,
+        currentStock: Number(matchedVar.stock ?? 0),
+        fallbackHpp,
+        qtyToRestore: safeQty,
+        allocations: line.batchAllocations,
+        fallbackUnitCost: line.unitHpp,
+        manualHpp: it.manualHpp,
+      });
+      matchedVar.stock = res.nextStock;
+      matchedVar.costBatches = res.nextBatches;
+      matchedVar.hpp = res.nextActiveHpp;
+      matchedVar.hppDelta = Math.round(res.nextActiveHpp - (Number(it.hpp) || 0));
+      it.stock = roundQty(
+        (it.variants ?? []).reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0)
+      );
+
+      const key = `${it.id}::${matchedVar.id}`;
+      const prevMov = movMap.get(key);
+      const totalQty = roundQty((prevMov?.qty ?? 0) + safeQty);
+      const totalCost = roundMoney((prevMov?.totalCost ?? 0) + lineCostTotal);
+      movMap.set(key, {
+        itemId: it.id,
+        variantId: matchedVar.id,
+        itemName: `${it.name} (${matchedVar.name})`,
+        qty: totalQty,
+        unit: it.unit,
+        unitCost: totalQty > 0 ? roundMoney(totalCost / totalQty) : res.nextActiveHpp,
+        totalCost,
+        newActiveHpp: res.nextActiveHpp,
+        newStock: res.nextStock,
+      });
+    } else {
+      const fallbackHpp = Math.max(0, roundMoney(Number(it.hpp) || 0));
+      const res = restoreFifoBatches({
+        batches: it.costBatches,
+        currentStock: Number(it.stock ?? 0),
+        fallbackHpp,
+        qtyToRestore: safeQty,
+        allocations: line.batchAllocations,
+        fallbackUnitCost: line.unitHpp,
+        manualHpp: it.manualHpp,
+      });
+      it.stock = res.nextStock;
+      it.costBatches = res.nextBatches;
+      it.hpp = res.nextActiveHpp;
+
+      const key = `${it.id}::`;
+      const prevMov = movMap.get(key);
+      const totalQty = roundQty((prevMov?.qty ?? 0) + safeQty);
+      const totalCost = roundMoney((prevMov?.totalCost ?? 0) + lineCostTotal);
+      movMap.set(key, {
+        itemId: it.id,
+        itemName: it.name,
+        qty: totalQty,
+        unit: it.unit,
+        unitCost: totalQty > 0 ? roundMoney(totalCost / totalQty) : res.nextActiveHpp,
+        totalCost,
+        newActiveHpp: res.nextActiveHpp,
+        newStock: res.nextStock,
+      });
+    }
+  }
+
+  return {
+    touchedItems: Array.from(workMap.values()),
+    movements: Array.from(movMap.values()),
+  };
+}
+
+export function reconcileFifoEditToItems(
+  catalogItems: CatalogItem[],
+  oldLines: BillingLine[],
+  newLines: BillingLine[]
+): {
+  updatedNewLines: BillingLine[];
+  touchedItems: CatalogItem[];
+} {
+  const restored = restoreFifoSaleToItems(catalogItems, oldLines);
+  const restoredMap = new Map(restored.touchedItems.map((it) => [it.id, it]));
+  const workingCatalog = catalogItems.map((it) => restoredMap.get(it.id) || it);
+  const applied = applyFifoSaleToItems(workingCatalog, newLines);
+  const finalMap = new Map<string, CatalogItem>();
+  restored.touchedItems.forEach((it) => finalMap.set(it.id, it));
+  applied.touchedItems.forEach((it) => finalMap.set(it.id, it));
+  return {
+    updatedNewLines: applied.updatedLines,
+    touchedItems: Array.from(finalMap.values()),
+  };
 }
 
 export function hasVariantStock(item: CatalogItem): boolean {
@@ -260,7 +1022,26 @@ export function calculateBilling(
     }
 
     const netAfterItemDiscount = Math.max(0, grossTotal - itemDiscountAmount);
-    const lineHppTotal = line.isPassThrough ? 0 : roundMoney(unitHpp * effectiveQty);
+    let lineHppTotal = 0;
+    if (!line.isPassThrough) {
+      if (Array.isArray(line.batchAllocations) && line.batchAllocations.length > 0) {
+        const allocQty = roundQty(
+          line.batchAllocations.reduce((s, a) => s + Math.max(0, Number(a.qty) || 0), 0)
+        );
+        if (Math.abs(allocQty - effectiveQty) <= 0.002) {
+          lineHppTotal = roundMoney(
+            line.batchAllocations.reduce(
+              (s, a) => s + Math.max(0, Number(a.qty) || 0) * Math.max(0, Number(a.unitCost) || 0),
+              0
+            )
+          );
+        } else {
+          lineHppTotal = roundMoney(unitHpp * effectiveQty);
+        }
+      } else {
+        lineHppTotal = roundMoney(unitHpp * effectiveQty);
+      }
+    }
 
     grossSubtotal += grossTotal;
     if (line.isPassThrough) passThroughSubtotal += grossTotal;

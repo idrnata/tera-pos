@@ -425,6 +425,7 @@ export function buildTesterDataset(): TesterDataset {
         createdAt: daysAgoIso(0, 10, 5),
       },
     ],
+    purchases: [],
     expenses: [
       {
         id: 'exp_cof_1',
@@ -591,6 +592,7 @@ export function buildTesterDataset(): TesterDataset {
     movements: [
       { id: 'mov_mat_1', businessId: bizMaterial.id, ownerId: uid, itemId: mItem3.id, itemName: mItem3.name, type: 'void_return', qtyDelta: 5, unit: 'sak', unitCost: 59000, totalCost: 295000, newAvgHpp: 59000, newStock: 84, referenceDoc: 'MJ/2026/0003', notes: 'Void: Salah sebut jumlah', createdBy: 'Tester Owner', createdAt: daysAgoIso(4, 13, 12) },
     ],
+    purchases: [],
     expenses: [
       { id: 'exp_mat_1', businessId: bizMaterial.id, ownerId: uid, title: 'BBM Armada Antar', category: 'Operasional', amount: 320000, date: daysAgoIso(1).slice(0, 10), createdAt: daysAgoIso(1), updatedAt: daysAgoIso(1) },
     ],
@@ -702,6 +704,7 @@ export function buildTesterDataset(): TesterDataset {
     quotations: [],
     transactions: [lTx1, lTx2],
     movements: [],
+    purchases: [],
     expenses: [
       { id: 'exp_lnd_1', businessId: bizLaundry.id, ownerId: uid, title: 'Gas Elpiji Pengering', category: 'Operasional', amount: 185000, date: daysAgoIso(3).slice(0, 10), createdAt: daysAgoIso(3), updatedAt: daysAgoIso(3) },
     ],
@@ -833,6 +836,7 @@ export function buildTesterDataset(): TesterDataset {
     quotations: [nQuo],
     transactions: [nTx2, nTx1],
     movements: [],
+    purchases: [],
     expenses: [
       { id: 'exp_ntr_1', businessId: bizNotary.id, ownerId: uid, title: 'Gaji Asisten / Paralegal', category: 'Gaji Tetap', amount: 4500000, date: daysAgoIso(5).slice(0, 10), createdAt: daysAgoIso(5), updatedAt: daysAgoIso(5) },
     ],

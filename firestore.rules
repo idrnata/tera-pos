@@ -189,7 +189,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'businessId', 'ownerId', 'name', 'category', 'mode', 'unit', 'allowDecimal', 'minOrder',
           'buyUnit', 'buyToBaseFactor', 'barcode', 'price', 'hpp', 'manualHpp',
-          'stock', 'minStock', 'yieldPercent', 'directCost',
+          'stock', 'minStock', 'costBatches', 'lastPurchaseCost', 'previousPurchaseCost', 'yieldPercent', 'directCost',
           'taxable', 'discountable', 'pphApplicable', 'isPassThrough', 'active',
           'variants', 'priceTiers', 'channelPrices', 'recipe', 'supplierId', 'supplierName', 'createdAt', 'updatedAt'
         ]) &&
@@ -210,6 +210,9 @@ service cloud.firestore {
         isOptBool(data, 'manualHpp') &&
         isOptNumber(data, 'stock') &&
         isOptNumber(data, 'minStock') &&
+        isOptBoundedList(data, 'costBatches', 80) &&
+        isOptNumber(data, 'lastPurchaseCost') &&
+        isOptNumber(data, 'previousPurchaseCost') &&
         isOptNumber(data, 'yieldPercent') &&
         isOptNumber(data, 'directCost') &&
         isOptBool(data, 'taxable') &&
@@ -245,6 +248,9 @@ service cloud.firestore {
         (!( 'manualHpp' in affected ) || isOptBool(data, 'manualHpp')) &&
         (!( 'stock' in affected ) || isOptNumber(data, 'stock')) &&
         (!( 'minStock' in affected ) || isOptNumber(data, 'minStock')) &&
+        (!( 'costBatches' in affected ) || isOptBoundedList(data, 'costBatches', 80)) &&
+        (!( 'lastPurchaseCost' in affected ) || isOptNumber(data, 'lastPurchaseCost')) &&
+        (!( 'previousPurchaseCost' in affected ) || isOptNumber(data, 'previousPurchaseCost')) &&
         (!( 'yieldPercent' in affected ) || isOptNumber(data, 'yieldPercent')) &&
         (!( 'directCost' in affected ) || isOptNumber(data, 'directCost')) &&
         (!( 'taxable' in affected ) || isOptBool(data, 'taxable')) &&
@@ -434,6 +440,48 @@ service cloud.firestore {
         isOptString(data, 'notes', 300) &&
         isOptString(data, 'createdBy', 120) &&
         data.createdAt is timestamp;
+    }
+
+    function isValidSupplierPurchase(data, businessId) {
+      return data.keys().hasAll([
+          'businessId', 'ownerId', 'purchaseNumber', 'lines',
+          'totalAmount', 'paidTotal', 'balanceDue', 'paymentStatus', 'payments', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'businessId', 'ownerId', 'purchaseNumber', 'supplierId', 'supplierName',
+          'lines', 'totalAmount', 'paidTotal', 'balanceDue', 'paymentStatus', 'payments',
+          'dueDate', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isOptString(data, 'id', 128) &&
+        data.businessId is string && data.businessId == businessId &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.purchaseNumber is string && data.purchaseNumber.size() >= 1 && data.purchaseNumber.size() <= 80 &&
+        isOptString(data, 'supplierId', 128) &&
+        isOptString(data, 'supplierName', 120) &&
+        data.lines is list && data.lines.size() >= 1 && data.lines.size() <= 50 && data.lines[0] is map &&
+        data.totalAmount is number && data.totalAmount >= 0 &&
+        data.paidTotal is number && data.paidTotal >= 0 &&
+        data.balanceDue is number && data.balanceDue >= 0 &&
+        data.paymentStatus in ['unpaid', 'partial', 'paid'] &&
+        data.payments is list && data.payments.size() <= 50 &&
+        (data.payments.size() == 0 || data.payments[0] is map) &&
+        isOptString(data, 'dueDate', 40) &&
+        isOptString(data, 'notes', 300) &&
+        isOptString(data, 'createdBy', 120) &&
+        (!( 'createdAt' in data ) || data.createdAt is timestamp) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupplierPurchaseUpdate(data, businessId, affected) {
+      return (!( 'businessId' in data ) || (data.businessId is string && data.businessId == businessId)) &&
+        (!( 'ownerId' in data ) || (data.ownerId is string && isValidId(data.ownerId))) &&
+        (!( 'payments' in affected ) || (data.payments is list && data.payments.size() <= 50 && (data.payments.size() == 0 || data.payments[0] is map))) &&
+        (!( 'paidTotal' in affected ) || (data.paidTotal is number && data.paidTotal >= 0)) &&
+        (!( 'balanceDue' in affected ) || (data.balanceDue is number && data.balanceDue >= 0)) &&
+        (!( 'paymentStatus' in affected ) || (data.paymentStatus in ['unpaid', 'partial', 'paid'])) &&
+        (!( 'dueDate' in affected ) || isOptString(data, 'dueDate', 40)) &&
+        (!( 'notes' in affected ) || isOptString(data, 'notes', 300)) &&
+        data.updatedAt is timestamp;
     }
 
     function isValidExpense(data, businessId) {
@@ -668,14 +716,15 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           (
             (
-              incoming().diff(existing()).affectedKeys().hasOnly(['id', 'stock', 'variants', 'updatedAt']) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['id', 'stock', 'hpp', 'costBatches', 'variants', 'updatedAt']) &&
               canUpdateBusinessChild(businessId, ('ownerId' in existing() ? existing().ownerId : ''), ['owner', 'admin', 'cashier'])
             ) ||
             (
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'id', 'name', 'category', 'mode', 'unit', 'allowDecimal', 'minOrder',
                 'buyUnit', 'buyToBaseFactor', 'barcode', 'price', 'hpp', 'manualHpp',
-                'stock', 'minStock', 'yieldPercent', 'directCost',
+                'stock', 'minStock', 'costBatches', 'lastPurchaseCost', 'previousPurchaseCost',
+                'yieldPercent', 'directCost',
                 'taxable', 'discountable', 'pphApplicable', 'isPassThrough', 'active',
                 'variants', 'priceTiers', 'channelPrices', 'recipe', 'supplierId', 'supplierName', 'updatedAt'
               ]) &&
@@ -827,6 +876,29 @@ service cloud.firestore {
           canCreateForBusiness(businessId, ['owner', 'admin', 'cashier']) &&
           incoming().createdAt == request.time;
         allow delete: if isVerified() && isValidId(businessId) && isValidId(movementId) &&
+          existing().ownerId == request.auth.uid && ownsBusiness(businessId);
+      }
+
+      match /purchases/{purchaseId} {
+        allow get: if isValidId(businessId) && isValidId(purchaseId) &&
+          canReadBusinessChild(businessId, existing().ownerId, ['owner', 'admin']);
+        allow list: if canReadBusinessChild(businessId, existing().ownerId, ['owner', 'admin']);
+        allow create: if isValidId(businessId) && isValidId(purchaseId) &&
+          isValidSupplierPurchase(incoming(), businessId) &&
+          canCreateForBusiness(businessId, ['owner', 'admin']) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(businessId) && isValidId(purchaseId) &&
+          isValidSupplierPurchaseUpdate(incoming(), businessId, incoming().diff(existing()).affectedKeys()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().businessId == existing().businessId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'payments', 'paidTotal', 'balanceDue', 'paymentStatus', 'dueDate', 'notes', 'updatedAt'
+          ]) &&
+          canUpdateBusinessChild(businessId, existing().ownerId, ['owner', 'admin']);
+        allow delete: if isVerified() && isValidId(businessId) && isValidId(purchaseId) &&
           existing().ownerId == request.auth.uid && ownsBusiness(businessId);
       }
 

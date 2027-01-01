@@ -21,16 +21,29 @@ import type {
   Expense,
   InventoryMovement,
   PaymentEntry,
+  PaymentStatus,
+  PurchaseLine,
   Quotation,
   Shift,
   StaffMember,
   StaffMembership,
   StaffRole,
+  StockCostBatch,
   Supplier,
+  SupplierPurchase,
   Transaction,
   UserProfile,
 } from '../types/models';
-import { calcMovingAverageHpp, roundQty } from './calculator';
+import {
+  adjustFifoStockToTarget,
+  appendFifoBatch,
+  applyFifoSaleToItems,
+  calculateBilling,
+  consumeFifoBatches,
+  reconcileFifoEditToItems,
+  restoreFifoSaleToItems,
+  roundQty,
+} from './calculator';
 import { makeId } from './crypto';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
@@ -89,7 +102,7 @@ function safeNum(value: unknown, fallback = 0): number {
 const ALLOWED_ITEM_KEYS = new Set([
   'id', 'businessId', 'ownerId', 'name', 'category', 'mode', 'unit', 'allowDecimal', 'minOrder',
   'buyUnit', 'buyToBaseFactor', 'barcode', 'price', 'hpp', 'manualHpp',
-  'stock', 'minStock', 'yieldPercent', 'directCost',
+  'stock', 'minStock', 'costBatches', 'lastPurchaseCost', 'previousPurchaseCost', 'yieldPercent', 'directCost',
   'taxable', 'discountable', 'pphApplicable', 'isPassThrough', 'active',
   'variants', 'priceTiers', 'channelPrices', 'recipe', 'supplierId', 'supplierName', 'createdAt', 'updatedAt',
 ]);
@@ -412,7 +425,7 @@ export async function deleteBusiness(uid: string, businessId: string): Promise<v
   try {
     // Delete client-deletable subcollections in batches before removing the parent business doc.
     // Immutable audit collections (transactions, inventoryMovements, shifts) are kept protected by rules.
-    const deletableCols = ['items', 'customers', 'suppliers', 'expenses', 'staff'] as const;
+    const deletableCols = ['items', 'customers', 'suppliers', 'purchases', 'expenses', 'staff'] as const;
     const refsToDelete = [];
 
     for (const sub of deletableCols) {
@@ -538,6 +551,7 @@ export interface BusinessBundle {
   quotations: Quotation[];
   transactions: Transaction[];
   movements: InventoryMovement[];
+  purchases: SupplierPurchase[];
   expenses: Expense[];
   shifts: Shift[];
   staff: StaffMember[];
@@ -581,7 +595,7 @@ export async function fetchBusinessBundle(
   const canReadCashier = canReadFull || role === 'cashier';
   const canReadStaff = canReadCashier || role === 'staff';
 
-  const [items, customers, suppliers, quotations, transactions, movements, expenses, shifts, staff] =
+  const [items, customers, suppliers, quotations, transactions, movements, purchases, expenses, shifts, staff] =
     await Promise.all([
       loadCol<CatalogItem>('items', 200),
       canReadCashier ? loadCol<Customer>('customers', 150) : Promise.resolve([]),
@@ -589,6 +603,7 @@ export async function fetchBusinessBundle(
       canReadCashier ? loadCol<Quotation>('quotations', 100) : Promise.resolve([]),
       canReadStaff ? loadCol<Transaction>('transactions', 150) : Promise.resolve([]),
       canReadFull ? loadCol<InventoryMovement>('inventoryMovements', 120) : Promise.resolve([]),
+      canReadFull ? loadCol<SupplierPurchase>('purchases', 120) : Promise.resolve([]),
       canReadFull ? loadCol<Expense>('expenses', 120) : Promise.resolve([]),
       canReadCashier ? loadCol<Shift>('shifts', 60) : Promise.resolve([]),
       canReadFull ? loadCol<StaffMember>('staff', 50) : Promise.resolve([]),
@@ -616,6 +631,7 @@ export async function fetchBusinessBundle(
     quotations: byCreatedDesc(quotations),
     transactions: byCreatedDesc(transactions),
     movements: byCreatedDesc(movements),
+    purchases: byCreatedDesc(purchases),
     expenses: byCreatedDesc(expenses),
     shifts: byCreatedDesc(shifts),
     staff: byCreatedDesc(staff),
@@ -748,7 +764,86 @@ export async function deleteSupplier(businessId: string, supplierId: string): Pr
   }
 }
 
-// ---- Inventory Movements (Restock w/ Moving Average, Opname, Waste) ----
+// ---- Inventory Movements & Supplier Purchases ----
+export interface RestockPaymentInput {
+  paymentStatus: PaymentStatus;
+  paidAmount?: number;
+  paymentMethod?: string;
+  dueDate?: string;
+  purchaseNumber?: string;
+}
+
+function buildPurchasePaymentSummary(
+  totalAmount: number,
+  payment?: RestockPaymentInput
+): {
+  paymentStatus: PaymentStatus;
+  paidTotal: number;
+  balanceDue: number;
+  payments: PaymentEntry[];
+  dueDate?: string;
+} {
+  const cleanTotal = Math.max(0, Math.round(totalAmount));
+  if (cleanTotal === 0) {
+    return {
+      paymentStatus: 'paid',
+      paidTotal: 0,
+      balanceDue: 0,
+      payments: [],
+      dueDate: undefined,
+    };
+  }
+  const reqStatus = payment?.paymentStatus || 'paid';
+  const method = clampText(payment?.paymentMethod || 'Tunai', 40) || 'Tunai';
+  const nowIso = new Date().toISOString();
+  const cleanDue = payment?.dueDate ? clampText(payment.dueDate, 40) : undefined;
+
+  if (reqStatus === 'paid') {
+    return {
+      paymentStatus: 'paid',
+      paidTotal: cleanTotal,
+      balanceDue: 0,
+      payments: [{ id: makeId('ppay'), method, amount: cleanTotal, paidAt: nowIso }],
+      dueDate: undefined,
+    };
+  }
+  if (reqStatus === 'partial') {
+    const dp = Math.min(cleanTotal, Math.max(0, Math.round(Number(payment?.paidAmount) || 0)));
+    if (dp >= cleanTotal) {
+      return {
+        paymentStatus: 'paid',
+        paidTotal: cleanTotal,
+        balanceDue: 0,
+        payments: [{ id: makeId('ppay'), method, amount: cleanTotal, paidAt: nowIso }],
+        dueDate: undefined,
+      };
+    }
+    if (dp <= 0) {
+      return {
+        paymentStatus: 'unpaid',
+        paidTotal: 0,
+        balanceDue: cleanTotal,
+        payments: [],
+        dueDate: cleanDue,
+      };
+    }
+    return {
+      paymentStatus: 'partial',
+      paidTotal: dp,
+      balanceDue: cleanTotal - dp,
+      payments: [{ id: makeId('ppay'), method, amount: dp, paidAt: nowIso, note: 'DP' }],
+      dueDate: cleanDue,
+    };
+  }
+  return {
+    paymentStatus: 'unpaid',
+    paidTotal: 0,
+    balanceDue: cleanTotal,
+    payments: [],
+    dueDate: cleanDue,
+  };
+}
+
 export async function recordInventoryAdjustment(params: {
   uid: string;
   businessId: string;
@@ -761,8 +856,22 @@ export async function recordInventoryAdjustment(params: {
   supplierName?: string;
   notes?: string;
   createdBy: string;
+  purchasePayment?: RestockPaymentInput;
 }): Promise<{ newStock: number; newAvgHpp: number }> {
-  const { uid, businessId, item, variantId, type, qtyInput, unitCost, supplierId, supplierName, notes, createdBy } = params;
+  const {
+    uid,
+    businessId,
+    item,
+    variantId,
+    type,
+    qtyInput,
+    unitCost,
+    supplierId,
+    supplierName,
+    notes,
+    createdBy,
+    purchasePayment,
+  } = params;
   const targetVariant =
     variantId && Array.isArray(item.variants)
       ? item.variants.find((v) => v.id === variantId) || null
@@ -774,30 +883,90 @@ export async function recordInventoryAdjustment(params: {
   const currentHpp = targetVariant
     ? Number(typeof targetVariant.hpp === 'number' ? targetVariant.hpp : item.hpp + (targetVariant.hppDelta || 0))
     : Number(item.hpp ?? 0);
+  const currentBatches = targetVariant ? targetVariant.costBatches : item.costBatches;
+  const currentLastPurchaseCost = targetVariant
+    ? targetVariant.lastPurchaseCost
+    : item.lastPurchaseCost;
+
+  const nowIso = new Date().toISOString();
+  const restockQty = type === 'restock' ? Math.max(0, qtyInput) : 0;
+  const restockCost = type === 'restock' ? Math.max(0, Math.round(unitCost ?? currentHpp)) : currentHpp;
+  const estimatedRestockTotal = type === 'restock' ? Math.round(restockQty * restockCost) : 0;
+
+  const shouldCreatePurchase =
+    type === 'restock' &&
+    (estimatedRestockTotal > 0 || (purchasePayment && purchasePayment.paymentStatus !== 'paid'));
+  const purchaseNumber = shouldCreatePurchase
+    ? clampText(
+        purchasePayment?.purchaseNumber?.trim() || `PB-${makeId('n').slice(-6).toUpperCase()}`,
+        80
+      )
+    : undefined;
 
   let qtyDelta = 0;
   let newStock = currentStock;
   let newAvgHpp = currentHpp;
   let totalCost = 0;
+  let effectiveLogUnitCost = Math.max(0, Math.round(unitCost ?? currentHpp));
+  let nextBatches: StockCostBatch[] = [];
+  let nextLastPurchaseCost: number | undefined;
+  let nextPreviousPurchaseCost: number | undefined;
 
   if (type === 'restock') {
-    const qty = Math.max(0, qtyInput);
-    const cost = Math.max(0, unitCost ?? currentHpp);
-    qtyDelta = qty;
-    newStock = roundQty(currentStock + qty);
-    newAvgHpp = item.manualHpp ? currentHpp : calcMovingAverageHpp(currentStock, currentHpp, qty, cost);
-    totalCost = Math.round(qty * cost);
+    qtyDelta = restockQty;
+    const fifoRes = appendFifoBatch({
+      batches: currentBatches,
+      currentStock,
+      currentHpp,
+      incomingQty: restockQty,
+      unitCost: restockCost,
+      batchId: makeId('bat'),
+      receivedAt: nowIso,
+      supplierId,
+      supplierName,
+      referenceDoc: purchaseNumber,
+      manualHpp: item.manualHpp,
+      previousLastPurchaseCost: currentLastPurchaseCost,
+    });
+    newStock = fifoRes.nextStock;
+    newAvgHpp = fifoRes.nextActiveHpp;
+    nextBatches = fifoRes.nextBatches;
+    nextLastPurchaseCost = fifoRes.lastPurchaseCost;
+    nextPreviousPurchaseCost = fifoRes.previousPurchaseCost;
+    totalCost = Math.round(restockQty * restockCost);
+    effectiveLogUnitCost = restockCost;
   } else if (type === 'waste') {
     const qty = Math.max(0, qtyInput);
     qtyDelta = -qty;
-    newStock = Math.max(0, roundQty(currentStock - qty));
-    totalCost = Math.round(qty * currentHpp);
+    const fifoRes = consumeFifoBatches({
+      batches: currentBatches,
+      currentStock,
+      fallbackHpp: currentHpp,
+      qtyNeeded: qty,
+      manualHpp: item.manualHpp,
+    });
+    newStock = fifoRes.nextStock;
+    newAvgHpp = fifoRes.nextActiveHpp;
+    nextBatches = fifoRes.nextBatches;
+    totalCost = fifoRes.totalCost;
+    effectiveLogUnitCost = qty > 0 ? fifoRes.weightedUnitHpp : currentHpp;
   } else {
     // opname: set stock to actual count
     const actual = Math.max(0, qtyInput);
     qtyDelta = roundQty(actual - currentStock);
-    newStock = roundQty(actual);
-    totalCost = Math.round(Math.abs(qtyDelta) * currentHpp);
+    const fifoRes = adjustFifoStockToTarget({
+      batches: currentBatches,
+      currentStock,
+      currentHpp,
+      targetStock: actual,
+      manualHpp: item.manualHpp,
+    });
+    newStock = fifoRes.nextStock;
+    newAvgHpp = fifoRes.nextActiveHpp;
+    nextBatches = fifoRes.nextBatches;
+    totalCost = fifoRes.consumedCost;
+    effectiveLogUnitCost =
+      Math.abs(qtyDelta) > 0 ? Math.round(totalCost / Math.abs(qtyDelta)) : currentHpp;
   }
 
   const batch = writeBatch(db);
@@ -810,6 +979,15 @@ export async function recordInventoryAdjustment(params: {
             stock: newStock,
             hpp: newAvgHpp,
             hppDelta: Math.round(newAvgHpp - (item.hpp || 0)),
+            costBatches: nextBatches,
+            ...(type === 'restock'
+              ? {
+                  lastPurchaseCost: nextLastPurchaseCost,
+                  ...(nextPreviousPurchaseCost !== undefined
+                    ? { previousPurchaseCost: nextPreviousPurchaseCost }
+                    : {}),
+                }
+              : {}),
           }
         : v
     );
@@ -830,11 +1008,19 @@ export async function recordInventoryAdjustment(params: {
       clean({
         stock: newStock,
         hpp: newAvgHpp,
+        costBatches: nextBatches,
+        ...(type === 'restock'
+          ? {
+              lastPurchaseCost: nextLastPurchaseCost,
+              previousPurchaseCost: nextPreviousPurchaseCost,
+            }
+          : {}),
         updatedAt: serverTimestamp(),
       })
     );
   }
 
+  const displayName = targetVariant ? `${item.name} (${targetVariant.name})` : item.name;
   const movId = makeId('mov');
   batch.set(
     doc(db, 'businesses', businessId, 'inventoryMovements', movId),
@@ -842,27 +1028,328 @@ export async function recordInventoryAdjustment(params: {
       businessId,
       ownerId: uid,
       itemId: clampText(item.id, 128),
-      itemName: clampText(targetVariant ? `${item.name} (${targetVariant.name})` : item.name, 140),
+      itemName: clampText(displayName, 140),
       type,
       qtyDelta: safeNum(qtyDelta),
       unit: clampText(item.unit, 24),
-      unitCost: safeNum(unitCost ?? currentHpp),
+      unitCost: safeNum(effectiveLogUnitCost),
       totalCost: safeNum(totalCost),
       newAvgHpp: safeNum(newAvgHpp),
       newStock: safeNum(newStock),
       supplierId: supplierId ? clampText(supplierId, 128) : undefined,
       supplierName: supplierName ? clampText(supplierName, 120) : undefined,
+      referenceDoc: purchaseNumber,
       notes: notes ? clampText(notes, 300) : undefined,
       createdBy: clampText(createdBy || 'Owner', 120),
       createdAt: serverTimestamp(),
     })
   );
 
+  if (shouldCreatePurchase && purchaseNumber) {
+    const paySummary = buildPurchasePaymentSummary(totalCost, purchasePayment);
+    const purId = makeId('pur');
+    const purLine: PurchaseLine = {
+      itemId: clampText(item.id, 128),
+      ...(targetVariant ? { variantId: clampText(targetVariant.id, 128) } : {}),
+      itemName: clampText(displayName, 140),
+      qty: safeNum(qtyDelta),
+      unit: clampText(item.unit, 24),
+      unitCost: safeNum(restockCost),
+      totalCost: safeNum(totalCost),
+    };
+    batch.set(
+      doc(db, 'businesses', businessId, 'purchases', purId),
+      clean({
+        businessId,
+        ownerId: uid,
+        purchaseNumber,
+        supplierId: supplierId ? clampText(supplierId, 128) : undefined,
+        supplierName: supplierName ? clampText(supplierName, 120) : undefined,
+        lines: [purLine],
+        totalAmount: safeNum(totalCost),
+        paidTotal: safeNum(paySummary.paidTotal),
+        balanceDue: safeNum(paySummary.balanceDue),
+        paymentStatus: paySummary.paymentStatus,
+        payments: paySummary.payments,
+        dueDate: paySummary.dueDate,
+        notes: notes ? clampText(notes, 300) : undefined,
+        createdBy: clampText(createdBy || 'Owner', 120),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  }
+
   try {
     await batch.commit();
     return { newStock, newAvgHpp };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `businesses/${businessId}/inventoryMovements`);
+  }
+}
+
+export async function receiveSupplierPurchaseAtomic(params: {
+  uid: string;
+  businessId: string;
+  lines: {
+    item: CatalogItem;
+    variantId?: string;
+    qty: number;
+    unitCost: number;
+  }[];
+  supplierId?: string;
+  supplierName?: string;
+  notes?: string;
+  createdBy: string;
+  purchasePayment: RestockPaymentInput;
+}): Promise<{ purchaseId: string; purchaseNumber: string }> {
+  const {
+    uid,
+    businessId,
+    lines,
+    supplierId,
+    supplierName,
+    notes,
+    createdBy,
+    purchasePayment,
+  } = params;
+  const batch = writeBatch(db);
+  const nowIso = new Date().toISOString();
+  const purchaseNumber = clampText(
+    purchasePayment.purchaseNumber?.trim() || `PB-${makeId('n').slice(-6).toUpperCase()}`,
+    80
+  );
+
+  // Group updates by itemId so multiple variants of the same item share one write
+  const itemState = new Map<
+    string,
+    {
+      item: CatalogItem;
+      stock: number;
+      hpp: number;
+      costBatches?: StockCostBatch[];
+      lastPurchaseCost?: number;
+      previousPurchaseCost?: number;
+      variants?: NonNullable<CatalogItem['variants']>;
+    }
+  >();
+
+  const purchaseLines: PurchaseLine[] = [];
+  let grandTotal = 0;
+
+  for (const row of lines) {
+    const qty = Math.max(0, roundQty(row.qty));
+    if (qty <= 0) continue;
+    const cost = Math.max(0, Math.round(row.unitCost));
+    const lineTotal = Math.round(qty * cost);
+    grandTotal += lineTotal;
+
+    const existingState = itemState.get(row.item.id) || {
+      item: row.item,
+      stock: Number(row.item.stock ?? 0),
+      hpp: Number(row.item.hpp ?? 0),
+      costBatches: Array.isArray(row.item.costBatches)
+        ? row.item.costBatches.map((b) => ({ ...b }))
+        : undefined,
+      lastPurchaseCost: row.item.lastPurchaseCost,
+      previousPurchaseCost: row.item.previousPurchaseCost,
+      variants: Array.isArray(row.item.variants)
+        ? row.item.variants.map((v) => ({
+            ...v,
+            costBatches: Array.isArray(v.costBatches)
+              ? v.costBatches.map((b) => ({ ...b }))
+              : undefined,
+          }))
+        : undefined,
+    };
+
+    const targetVar =
+      row.variantId && existingState.variants
+        ? existingState.variants.find((v) => v.id === row.variantId) || null
+        : null;
+
+    const currentStock = targetVar ? Number(targetVar.stock ?? 0) : existingState.stock;
+    const currentHpp = targetVar
+      ? Number(typeof targetVar.hpp === 'number' ? targetVar.hpp : existingState.hpp + (targetVar.hppDelta || 0))
+      : existingState.hpp;
+
+    const fifoRes = appendFifoBatch({
+      batches: targetVar ? targetVar.costBatches : existingState.costBatches,
+      currentStock,
+      currentHpp,
+      incomingQty: qty,
+      unitCost: cost,
+      batchId: makeId('bat'),
+      receivedAt: nowIso,
+      supplierId,
+      supplierName,
+      referenceDoc: purchaseNumber,
+      manualHpp: row.item.manualHpp,
+      previousLastPurchaseCost: targetVar
+        ? targetVar.lastPurchaseCost
+        : existingState.lastPurchaseCost,
+    });
+
+    const newStock = fifoRes.nextStock;
+    const newAvgHpp = fifoRes.nextActiveHpp;
+
+    if (targetVar && existingState.variants) {
+      targetVar.stock = newStock;
+      targetVar.hpp = newAvgHpp;
+      targetVar.hppDelta = Math.round(newAvgHpp - (existingState.hpp || 0));
+      targetVar.costBatches = fifoRes.nextBatches;
+      targetVar.lastPurchaseCost = fifoRes.lastPurchaseCost;
+      if (fifoRes.previousPurchaseCost !== undefined) {
+        targetVar.previousPurchaseCost = fifoRes.previousPurchaseCost;
+      }
+      existingState.stock = roundQty(
+        existingState.variants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0)
+      );
+    } else {
+      existingState.stock = newStock;
+      existingState.hpp = newAvgHpp;
+      existingState.costBatches = fifoRes.nextBatches;
+      existingState.lastPurchaseCost = fifoRes.lastPurchaseCost;
+      existingState.previousPurchaseCost = fifoRes.previousPurchaseCost;
+    }
+    itemState.set(row.item.id, existingState);
+
+    const displayName = targetVar ? `${row.item.name} (${targetVar.name})` : row.item.name;
+    purchaseLines.push({
+      itemId: clampText(row.item.id, 128),
+      ...(targetVar ? { variantId: clampText(targetVar.id, 128) } : {}),
+      itemName: clampText(displayName, 140),
+      qty: safeNum(qty),
+      unit: clampText(row.item.unit, 24),
+      unitCost: safeNum(cost),
+      totalCost: safeNum(lineTotal),
+    });
+
+    const movId = makeId('mov');
+    batch.set(
+      doc(db, 'businesses', businessId, 'inventoryMovements', movId),
+      clean({
+        businessId,
+        ownerId: uid,
+        itemId: clampText(row.item.id, 128),
+        itemName: clampText(displayName, 140),
+        type: 'restock',
+        qtyDelta: safeNum(qty),
+        unit: clampText(row.item.unit, 24),
+        unitCost: safeNum(cost),
+        totalCost: safeNum(lineTotal),
+        newAvgHpp: safeNum(newAvgHpp),
+        newStock: safeNum(newStock),
+        supplierId: supplierId ? clampText(supplierId, 128) : undefined,
+        supplierName: supplierName ? clampText(supplierName, 120) : undefined,
+        referenceDoc: purchaseNumber,
+        notes: notes ? clampText(notes, 300) : undefined,
+        createdBy: clampText(createdBy || 'Owner', 120),
+        createdAt: serverTimestamp(),
+      })
+    );
+  }
+
+  itemState.forEach((st, itemId) => {
+    const itemRef = doc(db, 'businesses', businessId, 'items', itemId);
+    if (st.variants) {
+      batch.update(
+        itemRef,
+        clean({
+          variants: st.variants,
+          stock: st.stock,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } else {
+      batch.update(
+        itemRef,
+        clean({
+          stock: st.stock,
+          hpp: st.hpp,
+          costBatches: st.costBatches ?? [],
+          lastPurchaseCost: st.lastPurchaseCost,
+          previousPurchaseCost: st.previousPurchaseCost,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  });
+
+  const paySummary = buildPurchasePaymentSummary(grandTotal, purchasePayment);
+  const purchaseId = makeId('pur');
+  batch.set(
+    doc(db, 'businesses', businessId, 'purchases', purchaseId),
+    clean({
+      businessId,
+      ownerId: uid,
+      purchaseNumber,
+      supplierId: supplierId ? clampText(supplierId, 128) : undefined,
+      supplierName: supplierName ? clampText(supplierName, 120) : undefined,
+      lines: purchaseLines,
+      totalAmount: safeNum(grandTotal),
+      paidTotal: safeNum(paySummary.paidTotal),
+      balanceDue: safeNum(paySummary.balanceDue),
+      paymentStatus: paySummary.paymentStatus,
+      payments: paySummary.payments,
+      dueDate: paySummary.dueDate,
+      notes: notes ? clampText(notes, 300) : undefined,
+      createdBy: clampText(createdBy || 'Owner', 120),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  try {
+    await batch.commit();
+    return { purchaseId, purchaseNumber };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `businesses/${businessId}/purchases/${purchaseId}`);
+  }
+}
+
+export async function addPurchasePayment(params: {
+  businessId: string;
+  purchase: SupplierPurchase;
+  payment: PaymentEntry;
+}): Promise<void> {
+  const { businessId, purchase, payment } = params;
+  const path = `businesses/${businessId}/purchases/${purchase.id}`;
+  const cleanAmt = Math.max(0, Math.round(payment.amount));
+  const nextPayments = [
+    ...(purchase.payments || []),
+    {
+      id: payment.id,
+      method: clampText(payment.method || 'Tunai', 40) || 'Tunai',
+      amount: cleanAmt,
+      paidAt: clampText(payment.paidAt || new Date().toISOString(), 60),
+      ...(payment.note ? { note: clampText(payment.note, 200) } : {}),
+    },
+  ].slice(-50);
+  const nextPaid = Math.min(purchase.totalAmount, Math.round((purchase.paidTotal || 0) + cleanAmt));
+  const nextBalance = Math.max(0, Math.round(purchase.totalAmount - nextPaid));
+  const nextStatus: PaymentStatus =
+    nextBalance <= 0 ? 'paid' : nextPaid > 0 ? 'partial' : 'unpaid';
+
+  try {
+    await updateDoc(doc(db, 'businesses', businessId, 'purchases', purchase.id), {
+      payments: nextPayments,
+      paidTotal: nextPaid,
+      balanceDue: nextBalance,
+      paymentStatus: nextStatus,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSupplierPurchase(businessId: string, purchaseId: string): Promise<void> {
+  const path = `businesses/${businessId}/purchases/${purchaseId}`;
+  try {
+    await deleteDoc(doc(db, 'businesses', businessId, 'purchases', purchaseId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 
@@ -951,10 +1438,15 @@ export async function createTransactionAtomic(params: {
   const txId = makeId('trx');
   const batch = writeBatch(db);
 
+  const fifoSale = applyFifoSaleToItems(catalogItems, payload.lines);
+  const finalSummary = calculateBilling(fifoSale.updatedLines, payload.charges, payload.settings);
+
   batch.set(
     doc(db, 'businesses', business.id, 'transactions', txId),
     clean({
       ...payload,
+      lines: fifoSale.updatedLines,
+      summary: finalSummary,
       docNumber: clampText(payload.docNumber, 64),
       customerName: payload.customerName !== undefined ? clampText(payload.customerName, 120) : undefined,
       customerPhone: payload.customerPhone !== undefined ? clampText(payload.customerPhone, 40) : undefined,
@@ -981,104 +1473,53 @@ export async function createTransactionAtomic(params: {
     updatedAt: serverTimestamp(),
   });
 
-  // Deduct stock for direct items (per-variant when variant tracks its own stock) and create audit movement
-  const stockAgg = new Map<
-    string,
-    { item: CatalogItem; totalQty: number; variantQty: Map<string, number>; variantHpp: Map<string, number> }
-  >();
-  for (const line of payload.lines) {
-    if (!line.itemId || line.isPassThrough) continue;
-    const item = catalogItems.find((i) => i.id === line.itemId);
-    if (!item || item.mode !== 'direct') continue;
-    const entry =
-      stockAgg.get(item.id) || {
-        item,
-        totalQty: 0,
-        variantQty: new Map<string, number>(),
-        variantHpp: new Map<string, number>(),
-      };
-    const matchedVar =
-      line.variantId && Array.isArray(item.variants)
-        ? item.variants.find((v) => v.id === line.variantId)
-        : undefined;
-    if (matchedVar && typeof matchedVar.stock === 'number') {
-      entry.variantQty.set(
-        matchedVar.id,
-        roundQty((entry.variantQty.get(matchedVar.id) ?? 0) + line.effectiveQty)
-      );
-      entry.variantHpp.set(matchedVar.id, line.unitHpp);
-    } else {
-      entry.totalQty = roundQty(entry.totalQty + line.effectiveQty);
-    }
-    stockAgg.set(item.id, entry);
-  }
-  stockAgg.forEach(({ item, totalQty, variantQty, variantHpp }) => {
-    if (variantQty.size > 0 && Array.isArray(item.variants)) {
-      const nextVariants = item.variants.map((v) => {
-        const used = variantQty.get(v.id) ?? 0;
-        if (used <= 0) return v;
-        return { ...v, stock: Math.max(0, roundQty((v.stock ?? 0) - used)) };
-      });
-      const sumStock = roundQty(
-        nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0)
-      );
-      const nextItemStock = totalQty > 0 ? Math.max(0, roundQty(sumStock - totalQty)) : sumStock;
+  // Deduct stock & FIFO cost batches for direct items and create audit movements
+  for (const it of fifoSale.touchedItems) {
+    const itemRef = doc(db, 'businesses', business.id, 'items', it.id);
+    if (Array.isArray(it.variants) && it.variants.some((v) => typeof v.stock === 'number')) {
       batch.update(
-        doc(db, 'businesses', business.id, 'items', item.id),
-        clean({ variants: nextVariants, stock: nextItemStock, updatedAt: serverTimestamp() })
-      );
-      variantQty.forEach((used, vId) => {
-        const vObj = nextVariants.find((v) => v.id === vId);
-        const unitCost = variantHpp.get(vId) ?? item.hpp;
-        const movId = makeId('mov');
-        batch.set(
-          doc(db, 'businesses', business.id, 'inventoryMovements', movId),
-          clean({
-            businessId: business.id,
-            ownerId: uid,
-            itemId: clampText(item.id, 128),
-            itemName: clampText(vObj ? `${item.name} (${vObj.name})` : item.name, 140),
-            type: 'sale',
-            qtyDelta: -safeNum(used),
-            unit: clampText(item.unit, 24),
-            unitCost: safeNum(unitCost),
-            totalCost: Math.round(safeNum(used) * safeNum(unitCost)),
-            newAvgHpp: safeNum(unitCost),
-            newStock: safeNum(vObj?.stock ?? nextItemStock),
-            referenceDoc: clampText(payload.docNumber, 80),
-            createdBy: clampText(payload.cashierName || 'Owner', 120),
-            createdAt: serverTimestamp(),
-          })
-        );
-      });
-    } else if (totalQty > 0) {
-      const newStock = Math.max(0, roundQty(safeNum(item.stock) - totalQty));
-      batch.update(doc(db, 'businesses', business.id, 'items', item.id), {
-        stock: newStock,
-        updatedAt: serverTimestamp(),
-      });
-      const movId = makeId('mov');
-      batch.set(
-        doc(db, 'businesses', business.id, 'inventoryMovements', movId),
+        itemRef,
         clean({
-          businessId: business.id,
-          ownerId: uid,
-          itemId: clampText(item.id, 128),
-          itemName: clampText(item.name, 140),
-          type: 'sale',
-          qtyDelta: -safeNum(totalQty),
-          unit: clampText(item.unit, 24),
-          unitCost: safeNum(item.hpp),
-          totalCost: Math.round(safeNum(totalQty) * safeNum(item.hpp)),
-          newAvgHpp: safeNum(item.hpp),
-          newStock: safeNum(newStock),
-          referenceDoc: clampText(payload.docNumber, 80),
-          createdBy: clampText(payload.cashierName || 'Owner', 120),
-          createdAt: serverTimestamp(),
+          variants: it.variants,
+          stock: safeNum(it.stock),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } else {
+      batch.update(
+        itemRef,
+        clean({
+          stock: safeNum(it.stock),
+          hpp: safeNum(it.hpp),
+          costBatches: it.costBatches ?? [],
+          updatedAt: serverTimestamp(),
         })
       );
     }
-  });
+  }
+
+  for (const mov of fifoSale.movements) {
+    const movId = makeId('mov');
+    batch.set(
+      doc(db, 'businesses', business.id, 'inventoryMovements', movId),
+      clean({
+        businessId: business.id,
+        ownerId: uid,
+        itemId: clampText(mov.itemId, 128),
+        itemName: clampText(mov.itemName, 140),
+        type: 'sale',
+        qtyDelta: -safeNum(mov.qty),
+        unit: clampText(mov.unit, 24),
+        unitCost: safeNum(mov.unitCost),
+        totalCost: safeNum(mov.totalCost),
+        newAvgHpp: safeNum(mov.newActiveHpp),
+        newStock: safeNum(mov.newStock),
+        referenceDoc: clampText(payload.docNumber, 80),
+        createdBy: clampText(payload.cashierName || 'Owner', 120),
+        createdAt: serverTimestamp(),
+      })
+    );
+  }
 
   // Update customer receivable balance if unpaid / partial
   if (customer && payload.balanceDue > 0) {
@@ -1094,7 +1535,7 @@ export async function createTransactionAtomic(params: {
       .filter((p) => p.method.toLowerCase().includes('tunai') || p.method.toLowerCase().includes('cash'))
       .reduce((s, p) => s + p.amount, 0);
     const nextCashSales = Math.round((activeShift.cashSales ?? 0) + cashPaid);
-    const nextRounding = Math.round((activeShift.roundingDiff ?? 0) + (payload.summary.roundingDiff ?? 0));
+    const nextRounding = Math.round((activeShift.roundingDiff ?? 0) + (finalSummary.roundingDiff ?? 0));
     const expected = Math.round(
       activeShift.openingCash + nextCashSales + (activeShift.cashIn ?? 0) - (activeShift.cashOut ?? 0)
     );
@@ -1110,7 +1551,7 @@ export async function createTransactionAtomic(params: {
     await batch.commit();
     return txId;
   } catch (err) {
-    const itemIds = Array.from(stockAgg.keys());
+    const itemIds = fifoSale.touchedItems.map((it) => it.id);
     const customerIds = customer && payload.balanceDue > 0 ? [customer.id] : [];
     await reportBatchError(err, OperationType.WRITE, `businesses/${business.id}/transactions`, {
       businessId: business.id,
@@ -1118,7 +1559,7 @@ export async function createTransactionAtomic(params: {
       itemIds,
       customerIds,
       shiftId: activeShift && activeShift.status === 'open' ? activeShift.id : null,
-      movementCount: itemIds.length,
+      movementCount: fifoSale.movements.length,
       updatesBusinessSeq: true,
     });
     throw err;
@@ -1203,119 +1644,58 @@ export async function voidTransactionAtomic(params: {
     updatedAt: serverTimestamp(),
   });
 
-  // Restore direct item stock (per-variant when variant tracks its own stock)
-  const restoreAgg = new Map<
-    string,
-    { item: CatalogItem; totalQty: number; variantQty: Map<string, number>; variantHpp: Map<string, number> }
-  >();
-  for (const line of tx.lines) {
-    if (!line.itemId || line.isPassThrough) continue;
-    const item = catalogItems.find((i) => i.id === line.itemId);
-    if (!item || item.mode !== 'direct') continue;
-    const entry =
-      restoreAgg.get(item.id) || {
-        item,
-        totalQty: 0,
-        variantQty: new Map<string, number>(),
-        variantHpp: new Map<string, number>(),
-      };
-    const matchedVar =
-      line.variantId && Array.isArray(item.variants)
-        ? item.variants.find((v) => v.id === line.variantId)
-        : undefined;
-    if (matchedVar && typeof matchedVar.stock === 'number') {
-      entry.variantQty.set(
-        matchedVar.id,
-        roundQty((entry.variantQty.get(matchedVar.id) ?? 0) + safeNum(line.effectiveQty))
-      );
-      entry.variantHpp.set(matchedVar.id, safeNum(line.unitHpp));
-    } else {
-      entry.totalQty = roundQty(entry.totalQty + safeNum(line.effectiveQty));
-    }
-    restoreAgg.set(item.id, entry);
-  }
-  const movDebug: Record<string, unknown>[] = [];
-  restoreAgg.forEach(({ item, totalQty, variantQty, variantHpp }) => {
-    if (variantQty.size > 0 && Array.isArray(item.variants)) {
-      const nextVariants = item.variants.map((v) => {
-        const ret = variantQty.get(v.id) ?? 0;
-        if (ret <= 0) return v;
-        return { ...v, stock: roundQty(safeNum(v.stock) + safeNum(ret)) };
-      });
-      const sumStock = roundQty(
-        nextVariants.reduce((sum, v) => sum + Math.max(0, safeNum(v.stock)), 0)
-      );
-      const nextItemStock = totalQty > 0 ? roundQty(sumStock + totalQty) : sumStock;
+  // Restore direct item stock & FIFO batches (per-variant when variant tracks its own stock)
+  const fifoRestore = restoreFifoSaleToItems(catalogItems, tx.lines);
+  for (const it of fifoRestore.touchedItems) {
+    const itemRef = doc(db, 'businesses', businessId, 'items', it.id);
+    if (Array.isArray(it.variants) && it.variants.some((v) => typeof v.stock === 'number')) {
       batch.update(
-        doc(db, 'businesses', businessId, 'items', item.id),
-        clean({ variants: nextVariants, stock: nextItemStock, updatedAt: serverTimestamp() })
+        itemRef,
+        clean({ variants: it.variants, stock: safeNum(it.stock), updatedAt: serverTimestamp() })
       );
-      variantQty.forEach((ret, vId) => {
-        const vObj = nextVariants.find((v) => v.id === vId);
-        const unitCost = safeNum(variantHpp.get(vId) ?? item.hpp);
-        const movId = makeId('mov');
-        const movPayload = clean({
-          businessId,
-          ownerId: uid,
-          itemId: clampText(item.id, 128),
-          itemName: clampText(vObj ? `${item.name} (${vObj.name})` : item.name, 140),
-          type: 'void_return',
-          qtyDelta: safeNum(ret),
-          unit: clampText(item.unit, 24),
-          unitCost,
-          totalCost: Math.round(safeNum(ret) * unitCost),
-          newAvgHpp: unitCost,
-          newStock: safeNum(vObj?.stock ?? nextItemStock),
-          referenceDoc: clampText(tx.docNumber, 80),
-          notes: clampText(`Void: ${reason}`, 300),
-          createdBy: clampText(voidedBy || 'Owner', 120),
-          createdAt: serverTimestamp(),
-        });
-        const movBad = Object.keys(movPayload).filter((k) => !ALLOWED_MOV_KEYS.has(k));
-        movDebug.push({
-          id: String(movPayload.itemId || '').slice(-6),
-          d: movPayload.qtyDelta,
-          s: movPayload.newStock,
-          c: movPayload.unitCost,
-          bad: movBad.length ? movBad : undefined,
-        });
-        batch.set(doc(db, 'businesses', businessId, 'inventoryMovements', movId), movPayload);
-      });
-    } else if (totalQty > 0) {
-      const restored = roundQty(safeNum(item.stock) + totalQty);
-      batch.update(doc(db, 'businesses', businessId, 'items', item.id), {
-        stock: restored,
-        updatedAt: serverTimestamp(),
-      });
-      const movId = makeId('mov');
-      const movPayload = clean({
-        businessId,
-        ownerId: uid,
-        itemId: clampText(item.id, 128),
-        itemName: clampText(item.name, 140),
-        type: 'void_return',
-        qtyDelta: safeNum(totalQty),
-        unit: clampText(item.unit, 24),
-        unitCost: safeNum(item.hpp),
-        totalCost: Math.round(safeNum(totalQty) * safeNum(item.hpp)),
-        newAvgHpp: safeNum(item.hpp),
-        newStock: safeNum(restored),
-        referenceDoc: clampText(tx.docNumber, 80),
-        notes: clampText(`Void: ${reason}`, 300),
-        createdBy: clampText(voidedBy || 'Owner', 120),
-        createdAt: serverTimestamp(),
-      });
-      const movBad = Object.keys(movPayload).filter((k) => !ALLOWED_MOV_KEYS.has(k));
-      movDebug.push({
-        id: String(movPayload.itemId || '').slice(-6),
-        d: movPayload.qtyDelta,
-        s: movPayload.newStock,
-        c: movPayload.unitCost,
-        bad: movBad.length ? movBad : undefined,
-      });
-      batch.set(doc(db, 'businesses', businessId, 'inventoryMovements', movId), movPayload);
+    } else {
+      batch.update(
+        itemRef,
+        clean({
+          stock: safeNum(it.stock),
+          hpp: safeNum(it.hpp),
+          costBatches: it.costBatches ?? [],
+          updatedAt: serverTimestamp(),
+        })
+      );
     }
-  });
+  }
+
+  const movDebug: Record<string, unknown>[] = [];
+  for (const mov of fifoRestore.movements) {
+    const movId = makeId('mov');
+    const movPayload = clean({
+      businessId,
+      ownerId: uid,
+      itemId: clampText(mov.itemId, 128),
+      itemName: clampText(mov.itemName, 140),
+      type: 'void_return',
+      qtyDelta: safeNum(mov.qty),
+      unit: clampText(mov.unit, 24),
+      unitCost: safeNum(mov.unitCost),
+      totalCost: safeNum(mov.totalCost),
+      newAvgHpp: safeNum(mov.newActiveHpp),
+      newStock: safeNum(mov.newStock),
+      referenceDoc: clampText(tx.docNumber, 80),
+      notes: clampText(`Void: ${reason}`, 300),
+      createdBy: clampText(voidedBy || 'Owner', 120),
+      createdAt: serverTimestamp(),
+    });
+    const movBad = Object.keys(movPayload).filter((k) => !ALLOWED_MOV_KEYS.has(k));
+    movDebug.push({
+      id: String(movPayload.itemId || '').slice(-6),
+      d: movPayload.qtyDelta,
+      s: movPayload.newStock,
+      c: movPayload.unitCost,
+      bad: movBad.length ? movBad : undefined,
+    });
+    batch.set(doc(db, 'businesses', businessId, 'inventoryMovements', movId), movPayload);
+  }
 
   // Reverse remaining receivable on customer
   if (customer && safeNum(tx.balanceDue) > 0) {
@@ -1332,7 +1712,7 @@ export async function voidTransactionAtomic(params: {
       businessId,
       ownerId: uid,
       txId: tx.id,
-      itemIds: Array.from(restoreAgg.keys()),
+      itemIds: fifoRestore.touchedItems.map((it) => it.id),
       customerIds: customer && safeNum(tx.balanceDue) > 0 ? [customer.id] : [],
       movementCount: movDebug.length,
       writeDebug: {
@@ -1357,60 +1737,28 @@ export async function deleteTransactionAtomic(params: {
   const batch = writeBatch(db);
   batch.delete(doc(db, 'businesses', businessId, 'transactions', tx.id));
 
-  // Reverse stock, receivable, and open shift totals only if not already voided
+  // Reverse stock, FIFO batches, receivable, and open shift totals only if not already voided
   if (!tx.voided) {
-    const restoreAgg = new Map<
-      string,
-      { item: CatalogItem; totalQty: number; variantQty: Map<string, number> }
-    >();
-    for (const line of tx.lines) {
-      if (!line.itemId || line.isPassThrough) continue;
-      const item = catalogItems.find((i) => i.id === line.itemId);
-      if (!item || item.mode !== 'direct') continue;
-      const entry =
-        restoreAgg.get(item.id) || {
-          item,
-          totalQty: 0,
-          variantQty: new Map<string, number>(),
-        };
-      const matchedVar =
-        line.variantId && Array.isArray(item.variants)
-          ? item.variants.find((v) => v.id === line.variantId)
-          : undefined;
-      if (matchedVar && typeof matchedVar.stock === 'number') {
-        entry.variantQty.set(
-          matchedVar.id,
-          roundQty((entry.variantQty.get(matchedVar.id) ?? 0) + line.effectiveQty)
+    const fifoRestore = restoreFifoSaleToItems(catalogItems, tx.lines);
+    for (const it of fifoRestore.touchedItems) {
+      const itemRef = doc(db, 'businesses', businessId, 'items', it.id);
+      if (Array.isArray(it.variants) && it.variants.some((v) => typeof v.stock === 'number')) {
+        batch.update(
+          itemRef,
+          clean({ variants: it.variants, stock: safeNum(it.stock), updatedAt: serverTimestamp() })
         );
       } else {
-        entry.totalQty = roundQty(entry.totalQty + line.effectiveQty);
-      }
-      restoreAgg.set(item.id, entry);
-    }
-
-    restoreAgg.forEach(({ item, totalQty, variantQty }) => {
-      if (variantQty.size > 0 && Array.isArray(item.variants)) {
-        const nextVariants = item.variants.map((v) => {
-          const ret = variantQty.get(v.id) ?? 0;
-          if (ret <= 0) return v;
-          return { ...v, stock: roundQty((v.stock ?? 0) + ret) };
-        });
-        const sumStock = roundQty(
-          nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0)
-        );
-        const nextItemStock = totalQty > 0 ? roundQty(sumStock + totalQty) : sumStock;
         batch.update(
-          doc(db, 'businesses', businessId, 'items', item.id),
-          clean({ variants: nextVariants, stock: nextItemStock, updatedAt: serverTimestamp() })
+          itemRef,
+          clean({
+            stock: safeNum(it.stock),
+            hpp: safeNum(it.hpp),
+            costBatches: it.costBatches ?? [],
+            updatedAt: serverTimestamp(),
+          })
         );
-      } else if (totalQty > 0) {
-        const restored = roundQty((item.stock ?? 0) + totalQty);
-        batch.update(doc(db, 'businesses', businessId, 'items', item.id), {
-          stock: restored,
-          updatedAt: serverTimestamp(),
-        });
       }
-    });
+    }
 
     if (customer && tx.balanceDue > 0) {
       batch.update(doc(db, 'businesses', businessId, 'customers', customer.id), {
@@ -1437,8 +1785,70 @@ export async function deleteTransactionAtomic(params: {
     }
   }
 
+  // Collect stock movement & void return logs tied to this transaction
+  const ownerId = tx.ownerId || auth.currentUser?.uid || '';
+  const refDoc = clampText(tx.docNumber || '', 80);
+  const movPath = `businesses/${businessId}/inventoryMovements`;
+  let matchingMovementRefs: ReturnType<typeof doc>[] = [];
+  if (ownerId && refDoc) {
+    try {
+      const snap = await getDocs(
+        query(
+          collection(db, 'businesses', businessId, 'inventoryMovements'),
+          where('ownerId', '==', ownerId),
+          where('referenceDoc', '==', refDoc),
+          limit(200)
+        )
+      );
+      matchingMovementRefs = snap.docs
+        .filter((d) => {
+          const data = d.data() as { referenceDoc?: string; type?: string };
+          return (
+            data.referenceDoc === refDoc &&
+            (data.type === 'sale' || data.type === 'void_return')
+          );
+        })
+        .map((d) => d.ref);
+    } catch {
+      try {
+        const fallbackSnap = await getDocs(
+          query(
+            collection(db, 'businesses', businessId, 'inventoryMovements'),
+            where('ownerId', '==', ownerId),
+            limit(500)
+          )
+        );
+        matchingMovementRefs = fallbackSnap.docs
+          .filter((d) => {
+            const data = d.data() as { referenceDoc?: string; type?: string };
+            return (
+              data.referenceDoc === refDoc &&
+              (data.type === 'sale' || data.type === 'void_return')
+            );
+          })
+          .map((d) => d.ref);
+      } catch (listErr) {
+        handleFirestoreError(listErr, OperationType.LIST, movPath);
+      }
+    }
+  }
+
+  // Delete matching logs inside the same atomic batch when within Firestore's 500-write limit
+  const primaryDeletes = matchingMovementRefs.slice(0, 350);
+  const overflowDeletes = matchingMovementRefs.slice(350);
+  for (const ref of primaryDeletes) {
+    batch.delete(ref);
+  }
+
   try {
     await batch.commit();
+    for (let i = 0; i < overflowDeletes.length; i += 400) {
+      const extraBatch = writeBatch(db);
+      for (const ref of overflowDeletes.slice(i, i + 400)) {
+        extraBatch.delete(ref);
+      }
+      await extraBatch.commit();
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `businesses/${businessId}/transactions/${tx.id}`);
   }
@@ -1476,6 +1886,10 @@ export async function updateTransactionAtomic(params: {
   const { businessId, oldTx, patch, catalogItems, oldCustomer, newCustomer, activeShift } = params;
   const batch = writeBatch(db);
 
+  // Reconcile stock & FIFO cost batches (restore old lines, consume new lines)
+  const fifoEdit = reconcileFifoEditToItems(catalogItems, oldTx.lines, patch.lines);
+  const finalSummary = calculateBilling(fifoEdit.updatedNewLines, patch.charges, patch.settings);
+
   batch.update(
     doc(db, 'businesses', businessId, 'transactions', oldTx.id),
     clean({
@@ -1489,10 +1903,10 @@ export async function updateTransactionAtomic(params: {
       orderStatus: clampText(patch.orderStatus ?? '', 60),
       estimatedFinish: clampText(patch.estimatedFinish ?? '', 40),
       dueDate: clampText(patch.dueDate ?? '', 40),
-      lines: patch.lines,
+      lines: fifoEdit.updatedNewLines,
       charges: patch.charges,
       settings: patch.settings,
-      summary: patch.summary,
+      summary: finalSummary,
       payments: patch.payments,
       paidTotal: Math.max(0, Math.round(safeNum(patch.paidTotal))),
       balanceDue: Math.round(safeNum(patch.balanceDue)),
@@ -1502,64 +1916,25 @@ export async function updateTransactionAtomic(params: {
     })
   );
 
-  // Reconcile stock delta (restore old lines, deduct new lines)
-  const stockAgg = new Map<
-    string,
-    { item: CatalogItem; totalDelta: number; variantDelta: Map<string, number> }
-  >();
-  const applyLineDelta = (line: Transaction['lines'][number], sign: 1 | -1) => {
-    if (!line.itemId || line.isPassThrough) return;
-    const item = catalogItems.find((i) => i.id === line.itemId);
-    if (!item || item.mode !== 'direct') return;
-    const entry =
-      stockAgg.get(item.id) || {
-        item,
-        totalDelta: 0,
-        variantDelta: new Map<string, number>(),
-      };
-    const matchedVar =
-      line.variantId && Array.isArray(item.variants)
-        ? item.variants.find((v) => v.id === line.variantId)
-        : undefined;
-    const delta = sign * line.effectiveQty;
-    if (matchedVar && typeof matchedVar.stock === 'number') {
-      entry.variantDelta.set(
-        matchedVar.id,
-        roundQty((entry.variantDelta.get(matchedVar.id) ?? 0) + delta)
+  for (const it of fifoEdit.touchedItems) {
+    const itemRef = doc(db, 'businesses', businessId, 'items', it.id);
+    if (Array.isArray(it.variants) && it.variants.some((v) => typeof v.stock === 'number')) {
+      batch.update(
+        itemRef,
+        clean({ variants: it.variants, stock: safeNum(it.stock), updatedAt: serverTimestamp() })
       );
     } else {
-      entry.totalDelta = roundQty(entry.totalDelta + delta);
-    }
-    stockAgg.set(item.id, entry);
-  };
-
-  for (const line of oldTx.lines) applyLineDelta(line, 1);
-  for (const line of patch.lines) applyLineDelta(line, -1);
-
-  stockAgg.forEach(({ item, totalDelta, variantDelta }) => {
-    const hasVarChange = Array.from(variantDelta.values()).some((d) => d !== 0);
-    if (variantDelta.size > 0 && Array.isArray(item.variants) && (hasVarChange || totalDelta !== 0)) {
-      const nextVariants = item.variants.map((v) => {
-        const d = variantDelta.get(v.id) ?? 0;
-        if (d === 0) return v;
-        return { ...v, stock: Math.max(0, roundQty(safeNum(v.stock) + d)) };
-      });
-      const sumStock = roundQty(
-        nextVariants.reduce((sum, v) => sum + Math.max(0, safeNum(v.stock)), 0)
-      );
-      const nextItemStock =
-        totalDelta !== 0 ? roundQty(Math.max(0, sumStock + totalDelta)) : sumStock;
       batch.update(
-        doc(db, 'businesses', businessId, 'items', item.id),
-        clean({ variants: nextVariants, stock: nextItemStock, updatedAt: serverTimestamp() })
+        itemRef,
+        clean({
+          stock: safeNum(it.stock),
+          hpp: safeNum(it.hpp),
+          costBatches: it.costBatches ?? [],
+          updatedAt: serverTimestamp(),
+        })
       );
-    } else if (totalDelta !== 0) {
-      batch.update(doc(db, 'businesses', businessId, 'items', item.id), {
-        stock: Math.max(0, roundQty(safeNum(item.stock) + totalDelta)),
-        updatedAt: serverTimestamp(),
-      });
     }
-  });
+  }
 
   // Reconcile customer receivable balance
   const oldDue = Math.max(0, Math.round(oldTx.balanceDue || 0));
@@ -1628,7 +2003,7 @@ export async function updateTransactionAtomic(params: {
       businessId,
       ownerId: oldTx.ownerId,
       txId: oldTx.id,
-      itemIds: Array.from(stockAgg.keys()),
+      itemIds: fifoEdit.touchedItems.map((it) => it.id),
       customerIds: touchedCustomers,
       shiftId: touchedShift,
     });

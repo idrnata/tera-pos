@@ -8,32 +8,42 @@ import {
   List,
   MoreVertical,
   Package,
+  PackagePlus,
   Plus,
   Search,
   Trash2,
+  TrendingDown,
+  TrendingUp,
   Wrench,
 } from 'lucide-react';
 import {
+  adjustFifoStockToTarget,
   calcRecipeHpp,
   formatQty,
   formatRupiah,
+  getFifoCostTrend,
   getItemPriceRange,
   getItemTotalStock,
   isItemLowStock,
+  normalizeFifoBatches,
 } from '../lib/calculator';
 import { makeId } from '../lib/crypto';
+import type { RestockPaymentInput } from '../lib/store';
 import type {
   Business,
   CatalogItem,
   ItemMode,
   ItemVariant,
+  PaymentStatus,
   PriceTier,
   RecipeComponent,
+  StockCostBatch,
   Supplier,
 } from '../types/models';
 import { readStoredEnum, VIEW_STATE_KEYS, writeStoredValue } from '../lib/viewState';
 import { NumericInput } from '../components/NumericInput';
 import { PriceMarkupInput } from '../components/PriceMarkupInput';
+import { SearchableSelect } from '../components/SearchableSelect';
 import {
   dangerBtnCls,
   EmptyState,
@@ -45,6 +55,17 @@ import {
   selectCls,
   SwitchRow,
 } from '../components/UI';
+
+const PURCHASE_PAY_METHODS = ['Tunai', 'Transfer', 'QRIS', 'Debit/Kredit'];
+
+function defaultDueDateInput(daysAhead = 7): string {
+  const d = new Date();
+  d.setDate(d.getDate() + daysAhead);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 
 const MODE_LABEL: Record<ItemMode, string> = {
   direct: 'Barang',
@@ -75,6 +96,19 @@ export const CatalogView: React.FC<{
     supplierId?: string;
     supplierName?: string;
     notes?: string;
+    purchasePayment?: RestockPaymentInput;
+  }) => Promise<void>;
+  onReceivePurchase?: (params: {
+    lines: {
+      item: CatalogItem;
+      variantId?: string;
+      qty: number;
+      unitCost: number;
+    }[];
+    supplierId?: string;
+    supplierName?: string;
+    notes?: string;
+    purchasePayment: RestockPaymentInput;
   }) => Promise<void>;
 }> = ({
   business,
@@ -86,6 +120,7 @@ export const CatalogView: React.FC<{
   onSaveItem,
   onDeleteItem,
   onAdjustStock,
+  onReceivePurchase,
 }) => {
   const [search, setSearch] = useState('');
   const [modeFilter, setModeFilter] = useState<'all' | ItemMode>(() =>
@@ -172,7 +207,7 @@ export const CatalogView: React.FC<{
   const [supplierId, setSupplierId] = useState('');
 
   // Quick-add supplier modal state
-  const [quickSupTarget, setQuickSupTarget] = useState<'item' | 'stock' | { variantIdx: number } | null>(null);
+  const [quickSupTarget, setQuickSupTarget] = useState<'item' | 'stock' | 'receive' | { variantIdx: number } | null>(null);
   const [quickSupName, setQuickSupName] = useState('');
   const [quickSupPhone, setQuickSupPhone] = useState('');
   const [savingQuickSup, setSavingQuickSup] = useState(false);
@@ -184,6 +219,26 @@ export const CatalogView: React.FC<{
   const [adjCost, setAdjCost] = useState('');
   const [adjSupplierId, setAdjSupplierId] = useState('');
   const [adjNotes, setAdjNotes] = useState('');
+  const [adjPayStatus, setAdjPayStatus] = useState<PaymentStatus>('paid');
+  const [adjPayMethod, setAdjPayMethod] = useState('Tunai');
+  const [adjDpAmount, setAdjDpAmount] = useState('');
+  const [adjDueDate, setAdjDueDate] = useState(() => defaultDueDateInput(7));
+  const [adjDocRef, setAdjDocRef] = useState('');
+  const [adjError, setAdjError] = useState('');
+
+  // Multi-item Receive Goods ("Terima Barang") modal state
+  const [receiveOpen, setReceiveOpen] = useState(false);
+  const [recSupplierId, setRecSupplierId] = useState('');
+  const [recDocRef, setRecDocRef] = useState('');
+  const [recNotes, setRecNotes] = useState('');
+  const [recPayStatus, setRecPayStatus] = useState<PaymentStatus>('paid');
+  const [recPayMethod, setRecPayMethod] = useState('Tunai');
+  const [recDpAmount, setRecDpAmount] = useState('');
+  const [recDueDate, setRecDueDate] = useState(() => defaultDueDateInput(7));
+  const [recLines, setRecLines] = useState<
+    { rowId: string; itemId: string; variantId: string; qty: string; unitCost: string }[]
+  >([]);
+  const [recError, setRecError] = useState('');
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -296,11 +351,42 @@ export const CatalogView: React.FC<{
         mode === 'recipe' && recipe.length > 0 && !manualHpp
           ? computedRecipeHpp
           : Math.max(0, Number(hpp) || 0);
+      const nowIso = new Date().toISOString();
       const cleanedVariants = variants
         .filter((v) => v.name.trim())
         .map((v) => {
+          const origVar = editing?.variants?.find((ov) => ov.id === v.id);
           const vPrice = typeof v.price === 'number' ? Math.max(0, v.price) : Math.max(0, basePrice + (v.priceDelta || 0));
           const vHpp = typeof v.hpp === 'number' ? Math.max(0, v.hpp) : Math.max(0, baseHpp + (v.hppDelta || 0));
+          const vStock = mode === 'direct' ? Math.max(0, Number(v.stock) || 0) : undefined;
+          let vBatches: StockCostBatch[] | undefined;
+          if (mode === 'direct' && typeof vStock === 'number') {
+            if (origVar?.costBatches && origVar.costBatches.length > 0) {
+              if (vStock !== (origVar.stock ?? 0)) {
+                vBatches = adjustFifoStockToTarget({
+                  batches: origVar.costBatches,
+                  currentStock: Number(origVar.stock ?? 0),
+                  currentHpp: vHpp,
+                  targetStock: vStock,
+                  manualHpp,
+                }).nextBatches;
+              } else if (origVar.costBatches.length === 1 && vHpp !== (origVar.hpp ?? 0)) {
+                vBatches = [{ ...origVar.costBatches[0], unitCost: vHpp }];
+              } else {
+                vBatches = origVar.costBatches;
+              }
+            } else {
+              vBatches =
+                vStock > 0
+                  ? [{ id: makeId('bat'), qtyRemaining: vStock, unitCost: vHpp, receivedAt: nowIso }]
+                  : [];
+            }
+          }
+          const vLastCost =
+            mode === 'direct'
+              ? origVar?.lastPurchaseCost ?? (vStock && vStock > 0 && vHpp > 0 ? vHpp : undefined)
+              : undefined;
+          const vPrevCost = mode === 'direct' ? origVar?.previousPurchaseCost : undefined;
           const rawCp = v.channelPrices;
           const cleanedCp = rawCp
             ? {
@@ -324,8 +410,11 @@ export const CatalogView: React.FC<{
             hpp: vHpp,
             priceDelta: Math.round(vPrice - basePrice),
             hppDelta: Math.round(vHpp - baseHpp),
-            stock: mode === 'direct' ? Math.max(0, Number(v.stock) || 0) : undefined,
+            stock: vStock,
             minStock: mode === 'direct' ? Math.max(0, Number(v.minStock) || 0) : undefined,
+            costBatches: vBatches,
+            lastPurchaseCost: vLastCost,
+            previousPurchaseCost: vPrevCost,
             supplierId: vSup?.id || (mode === 'direct' ? v.supplierId || undefined : undefined),
             supplierName: vSup?.name || (mode === 'direct' ? v.supplierName || undefined : undefined),
             channelPrices: hasAnyCp ? cleanedCp : undefined,
@@ -352,6 +441,35 @@ export const CatalogView: React.FC<{
         hppDelta: Math.round(v.hpp - effectiveBaseHpp),
       }));
 
+      let itemCostBatches: StockCostBatch[] | undefined;
+      let itemLastPurchaseCost: number | undefined;
+      let itemPreviousPurchaseCost: number | undefined;
+      if (mode === 'direct' && syncedVariants.length === 0) {
+        if (editing && editing.costBatches && editing.costBatches.length > 0) {
+          if (finalStock !== (editing.stock ?? 0)) {
+            itemCostBatches = adjustFifoStockToTarget({
+              batches: editing.costBatches,
+              currentStock: Number(editing.stock ?? 0),
+              currentHpp: effectiveBaseHpp,
+              targetStock: finalStock,
+              manualHpp,
+            }).nextBatches;
+          } else if (editing.costBatches.length === 1 && effectiveBaseHpp !== (editing.hpp ?? 0)) {
+            itemCostBatches = [{ ...editing.costBatches[0], unitCost: effectiveBaseHpp }];
+          } else {
+            itemCostBatches = editing.costBatches;
+          }
+        } else {
+          itemCostBatches =
+            finalStock > 0
+              ? [{ id: makeId('bat'), qtyRemaining: finalStock, unitCost: effectiveBaseHpp, receivedAt: nowIso }]
+              : [];
+        }
+        itemLastPurchaseCost =
+          editing?.lastPurchaseCost ?? (finalStock > 0 && effectiveBaseHpp > 0 ? effectiveBaseHpp : undefined);
+        itemPreviousPurchaseCost = editing?.previousPurchaseCost;
+      }
+
       const effectivePassThrough = !!business.enablePassThrough && isPassThrough;
 
       await onSaveItem(
@@ -370,6 +488,9 @@ export const CatalogView: React.FC<{
           manualHpp,
           stock: finalStock,
           minStock: finalMinStock,
+          costBatches: itemCostBatches,
+          lastPurchaseCost: itemLastPurchaseCost,
+          previousPurchaseCost: itemPreviousPurchaseCost,
           yieldPercent: Math.min(100, Math.max(1, Number(yieldPercent) || 100)),
           directCost: Math.max(0, Number(directCost) || 0),
           taxable: effectivePassThrough ? false : taxable,
@@ -401,27 +522,152 @@ export const CatalogView: React.FC<{
     }
   };
 
+  const directItems = useMemo(
+    () => items.filter((it) => it.mode === 'direct'),
+    [items]
+  );
+
+  const openReceiveModal = () => {
+    const firstItem = directItems[0];
+    const firstVar = firstItem?.variants?.[0];
+    const initCost = firstVar
+      ? typeof firstVar.hpp === 'number'
+        ? firstVar.hpp
+        : (firstItem?.hpp ?? 0) + (firstVar.hppDelta || 0)
+      : firstItem?.hpp ?? 0;
+    setRecSupplierId(firstVar?.supplierId || firstItem?.supplierId || '');
+    setRecDocRef('');
+    setRecNotes('');
+    setRecPayStatus('paid');
+    setRecPayMethod('Tunai');
+    setRecDpAmount('');
+    setRecDueDate(defaultDueDateInput(7));
+    setRecError('');
+    setRecLines(
+      firstItem
+        ? [
+            {
+              rowId: makeId('rl'),
+              itemId: firstItem.id,
+              variantId: firstVar ? firstVar.id : '',
+              qty: '1',
+              unitCost: String(initCost),
+            },
+          ]
+        : []
+    );
+    setReceiveOpen(true);
+  };
+
   const handleStockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!stockItem) return;
     const val = Number(adjQty);
     if (!Number.isFinite(val) || val < 0) return;
+
+    const sup = suppliers.find((s) => s.id === adjSupplierId);
+    const resolvedUnitCost = adjType === 'restock' ? Math.max(0, Number(adjCost) || 0) : undefined;
+    const totalCost = adjType === 'restock' ? Math.round(val * (resolvedUnitCost ?? 0)) : 0;
+
+    if (adjType === 'restock' && totalCost > 0 && adjPayStatus !== 'paid') {
+      if (!sup) {
+        setAdjError('Pilih atau tambahkan Supplier terlebih dahulu untuk mencatat DP/Hutang.');
+        return;
+      }
+      if (adjPayStatus === 'partial') {
+        const dpVal = Math.round(Number(adjDpAmount) || 0);
+        if (dpVal <= 0) {
+          setAdjError('Masukkan nominal DP yang dibayar (atau pilih Hutang jika belum bayar).');
+          return;
+        }
+      }
+    }
+
+    setAdjError('');
     setSaving(true);
     try {
-      const sup = suppliers.find((s) => s.id === adjSupplierId);
       await onAdjustStock({
         item: stockItem,
         variantId: adjVariantId || undefined,
         type: adjType,
         qtyInput: val,
-        unitCost: adjType === 'restock' ? Number(adjCost) || stockItem.hpp : undefined,
+        unitCost: resolvedUnitCost,
         supplierId: sup?.id,
         supplierName: sup?.name,
         notes: adjNotes.trim(),
+        purchasePayment:
+          adjType === 'restock'
+            ? {
+                paymentStatus: adjPayStatus,
+                paidAmount: adjPayStatus === 'partial' ? Math.round(Number(adjDpAmount) || 0) : undefined,
+                paymentMethod: adjPayMethod,
+                dueDate: adjPayStatus !== 'paid' ? adjDueDate : undefined,
+                purchaseNumber: adjDocRef.trim() || undefined,
+              }
+            : undefined,
       });
       setStockItem(null);
       setAdjQty('');
       setAdjNotes('');
+      setAdjDpAmount('');
+      setAdjDocRef('');
+      setAdjError('');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReceiveSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onReceivePurchase) return;
+    const validRows = recLines
+      .map((r) => {
+        const item = directItems.find((it) => it.id === r.itemId);
+        const qty = Number(r.qty) || 0;
+        const unitCost = Math.max(0, Number(r.unitCost) || 0);
+        return { item, variantId: r.variantId || undefined, qty, unitCost };
+      })
+      .filter((r): r is { item: CatalogItem; variantId: string | undefined; qty: number; unitCost: number } => Boolean(r.item && r.qty > 0));
+
+    if (validRows.length === 0) {
+      setRecError('Tambahkan minimal satu barang dengan qty lebih dari 0.');
+      return;
+    }
+
+    const totalCost = validRows.reduce((s, r) => s + Math.round(r.qty * r.unitCost), 0);
+    const sup = suppliers.find((s) => s.id === recSupplierId);
+
+    if (totalCost > 0 && recPayStatus !== 'paid') {
+      if (!sup) {
+        setRecError('Pilih atau tambahkan Supplier terlebih dahulu untuk mencatat DP/Hutang.');
+        return;
+      }
+      if (recPayStatus === 'partial') {
+        const dpVal = Math.round(Number(recDpAmount) || 0);
+        if (dpVal <= 0) {
+          setRecError('Masukkan nominal DP yang dibayar (atau pilih Hutang jika belum bayar).');
+          return;
+        }
+      }
+    }
+
+    setRecError('');
+    setSaving(true);
+    try {
+      await onReceivePurchase({
+        lines: validRows,
+        supplierId: sup?.id,
+        supplierName: sup?.name,
+        notes: recNotes.trim(),
+        purchasePayment: {
+          paymentStatus: recPayStatus,
+          paidAmount: recPayStatus === 'partial' ? Math.round(Number(recDpAmount) || 0) : undefined,
+          paymentMethod: recPayMethod,
+          dueDate: recPayStatus !== 'paid' ? recDueDate : undefined,
+          purchaseNumber: recDocRef.trim() || undefined,
+        },
+      });
+      setReceiveOpen(false);
     } finally {
       setSaving(false);
     }
@@ -441,6 +687,8 @@ export const CatalogView: React.FC<{
         setSupplierId(newId);
       } else if (quickSupTarget === 'stock') {
         setAdjSupplierId(newId);
+      } else if (quickSupTarget === 'receive') {
+        setRecSupplierId(newId);
       } else if (quickSupTarget && typeof quickSupTarget === 'object') {
         const targetIdx = quickSupTarget.variantIdx;
         setVariants((arr) =>
@@ -523,6 +771,18 @@ export const CatalogView: React.FC<{
               <List className="w-4 h-4" strokeWidth={1.75} />
             </button>
           </div>
+          {canManageCatalog && onReceivePurchase && directItems.length > 0 && (
+            <button
+              type="button"
+              onClick={openReceiveModal}
+              aria-label="Terima barang dari supplier"
+              title="Terima Barang (Stok Masuk Multi-Item)"
+              className="h-[44px] px-3 rounded-xl bg-white border border-[#102120]/12 text-[#102120] hover:bg-[#f4f8f7] text-xs font-semibold inline-flex items-center gap-2 shrink-0 transition-colors whitespace-nowrap"
+            >
+              <PackagePlus className="w-4 h-4 text-[#0F766E] shrink-0" strokeWidth={1.75} />
+              <span className="hidden sm:inline">Terima Barang</span>
+            </button>
+          )}
           {canManageCatalog && (
             <button
               type="button"
@@ -566,6 +826,15 @@ export const CatalogView: React.FC<{
                 ? Math.round(((item.price - item.hpp) / item.price) * 1000) / 10
                 : 0;
             const hasVars = (item.variants?.length ?? 0) > 0;
+            const trend =
+              canViewHpp && item.mode === 'direct'
+                ? hasVars
+                  ? (item.variants ?? [])
+                      .map((v) => getFifoCostTrend(v))
+                      .filter((t): t is NonNullable<typeof t> => !!t && t.diff !== 0)
+                      .sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff))[0] || null
+                  : getFifoCostTrend(item)
+                : null;
             return (
               <div
                 key={item.id}
@@ -611,6 +880,23 @@ export const CatalogView: React.FC<{
                     {canViewHpp && !item.isPassThrough && !range.isRange && (
                       <span className="shrink-0 text-[#0F766E] font-medium">
                         · {margin}% <span className="hidden sm:inline text-[#556b68] font-normal">(HPP {formatRupiah(item.hpp)})</span>
+                      </span>
+                    )}
+                    {trend && trend.diff !== 0 && (
+                      <span
+                        className={`inline-flex items-center gap-1 shrink-0 font-medium ${
+                          trend.diff > 0 ? 'text-amber-700' : 'text-[#0F766E]'
+                        }`}
+                      >
+                        <span>·</span>
+                        {trend.diff > 0 ? (
+                          <TrendingUp className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                        ) : (
+                          <TrendingDown className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                        )}
+                        <span>
+                          {trend.diff > 0 ? '+' : '-'}{formatRupiah(Math.abs(trend.diff))}
+                        </span>
                       </span>
                     )}
                     {item.mode === 'direct' && !hasVars && item.supplierName && (
@@ -669,6 +955,15 @@ export const CatalogView: React.FC<{
                 ? Math.round(((item.price - item.hpp) / item.price) * 1000) / 10
                 : 0;
             const hasVars = (item.variants?.length ?? 0) > 0;
+            const trend =
+              canViewHpp && item.mode === 'direct'
+                ? hasVars
+                  ? (item.variants ?? [])
+                      .map((v) => getFifoCostTrend(v))
+                      .filter((t): t is NonNullable<typeof t> => !!t && t.diff !== 0)
+                      .sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff))[0] || null
+                  : getFifoCostTrend(item)
+                : null;
             return (
               <div
                 key={item.id}
@@ -717,6 +1012,22 @@ export const CatalogView: React.FC<{
                       <span className="text-[#0F766E] font-medium"> · {margin}%</span>
                     )}
                   </div>
+                  {trend && trend.diff !== 0 && (
+                    <div
+                      className={`inline-flex items-center gap-1 text-[11px] font-medium tabular-nums truncate max-w-full ${
+                        trend.diff > 0 ? 'text-amber-700' : 'text-[#0F766E]'
+                      }`}
+                    >
+                      {trend.diff > 0 ? (
+                        <TrendingUp className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                      ) : (
+                        <TrendingDown className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                      )}
+                      <span className="truncate">
+                        HPP {trend.diff > 0 ? `+${formatRupiah(trend.diff)}` : `-${formatRupiah(Math.abs(trend.diff))}`}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {canManageCatalog && (
@@ -809,6 +1120,12 @@ export const CatalogView: React.FC<{
                     setAdjCost(String(firstVar?.hpp ?? it.hpp ?? 0));
                     setAdjSupplierId(firstVar?.supplierId || it.supplierId || '');
                     setAdjNotes('');
+                    setAdjPayStatus('paid');
+                    setAdjPayMethod('Tunai');
+                    setAdjDpAmount('');
+                    setAdjDueDate(defaultDueDateInput(7));
+                    setAdjDocRef('');
+                    setAdjError('');
                   }}
                   className="w-full min-h-[44px] px-3 rounded-xl text-sm font-medium text-[#0F766E] flex items-center gap-3 hover:bg-[#0F766E]/8 transition-colors text-left"
                 >
@@ -1048,40 +1365,106 @@ export const CatalogView: React.FC<{
                 )}
 
                 {mode === 'direct' && variants.length === 0 && (
-                  <div className="pt-2 border-t border-[#102120]/7 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-[#3c524f]">Supplier (Opsional)</span>
-                      {onSaveSupplier && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setQuickSupName('');
-                            setQuickSupPhone('');
-                            setQuickSupTarget('item');
-                          }}
-                          className="text-xs font-semibold text-[#0F766E] hover:underline whitespace-nowrap shrink-0"
-                        >
-                          + Supplier Baru
-                        </button>
-                      )}
+                  <>
+                    {canViewHpp && editing && editing.mode === 'direct' && (() => {
+                      const activeBatches = normalizeFifoBatches(
+                        editing.costBatches,
+                        Number(stock) || 0,
+                        Number(hpp) || 0
+                      );
+                      const trend = getFifoCostTrend(editing);
+                      if (activeBatches.length <= 1 && (!trend || trend.diff === 0)) return null;
+                      return (
+                        <div className="bg-white border border-[#102120]/10 rounded-xl p-3 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-[#102120]">
+                              Antrean Batch Modal (FIFO)
+                            </span>
+                            {trend && trend.diff !== 0 && (
+                              <span
+                                className={`inline-flex items-center gap-1 text-xs font-medium tabular-nums ${
+                                  trend.diff > 0 ? 'text-amber-700' : 'text-[#0F766E]'
+                                }`}
+                              >
+                                {trend.diff > 0 ? (
+                                  <TrendingUp className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                                ) : (
+                                  <TrendingDown className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                                )}
+                                <span>
+                                  Beli terakhir {trend.diff > 0 ? 'naik' : 'turun'} {trend.diff > 0 ? '+' : '-'}
+                                  {formatRupiah(Math.abs(trend.diff))} ({trend.diff > 0 ? '+' : ''}{trend.pct}%)
+                                </span>
+                              </span>
+                            )}
+                          </div>
+                          {activeBatches.length > 0 && (
+                            <div className="space-y-1">
+                              {activeBatches.map((b, bIdx) => (
+                                <div
+                                  key={b.id}
+                                  className="flex items-center justify-between gap-2 text-xs tabular-nums"
+                                >
+                                  <span className="text-[#556b68] truncate">
+                                    {bIdx === 0 ? 'Aktif (Dipakai dulu)' : `Antrean #${bIdx + 1}`}
+                                    {b.supplierName ? ` · ${b.supplierName}` : ''}
+                                  </span>
+                                  <span className="font-medium text-[#102120] whitespace-nowrap shrink-0">
+                                    {formatQty(b.qtyRemaining, allowDecimal)} {unit} × {formatRupiah(b.unitCost)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+                    <div className="pt-2 border-t border-[#102120]/7 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-[#3c524f]">Supplier (Opsional)</span>
+                        {onSaveSupplier && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQuickSupName('');
+                              setQuickSupPhone('');
+                              setQuickSupTarget('item');
+                            }}
+                            className="text-xs font-semibold text-[#0F766E] hover:underline whitespace-nowrap shrink-0"
+                          >
+                            + Supplier Baru
+                          </button>
+                        )}
+                      </div>
+                      <SearchableSelect
+                        value={supplierId}
+                        onChange={setSupplierId}
+                        emptyOptionLabel="Tanpa supplier"
+                        searchPlaceholder="Cari supplier..."
+                        ariaLabel="Supplier default barang"
+                        options={suppliers.map((s) => ({
+                          value: s.id,
+                          label: s.name,
+                          sublabel: s.phone || undefined,
+                        }))}
+                        quickAction={
+                          onSaveSupplier
+                            ? {
+                                label: 'Supplier Baru',
+                                onSelect: () => {
+                                  setQuickSupName('');
+                                  setQuickSupPhone('');
+                                  setQuickSupTarget('item');
+                                },
+                              }
+                            : undefined
+                        }
+                      />
+                      <p className="text-xs text-[#697f7c]">
+                        Otomatis dipilih saat Stok Masuk.
+                      </p>
                     </div>
-                    <select
-                      value={supplierId}
-                      onChange={(e) => setSupplierId(e.target.value)}
-                      className={selectCls}
-                      aria-label="Supplier default barang"
-                    >
-                      <option value="">Tanpa supplier</option>
-                      {suppliers.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </select>
-                    <p className="text-xs text-[#697f7c]">
-                      Otomatis dipilih saat Stok Masuk.
-                    </p>
-                  </div>
+                  </>
                 )}
 
                 {mode === 'recipe' && (
@@ -1333,6 +1716,59 @@ export const CatalogView: React.FC<{
                                 />
                               </Field>
                             </div>
+                            {canViewHpp && (() => {
+                              const vBatches = normalizeFifoBatches(
+                                v.costBatches,
+                                Number(v.stock) || 0,
+                                Number(v.hpp) || 0
+                              );
+                              const vTrend = getFifoCostTrend(v);
+                              if (vBatches.length <= 1 && (!vTrend || vTrend.diff === 0)) return null;
+                              return (
+                                <div className="inset-surface rounded-xl p-3 space-y-2">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-xs font-semibold text-[#102120]">
+                                      Antrean Batch Modal (FIFO)
+                                    </span>
+                                    {vTrend && vTrend.diff !== 0 && (
+                                      <span
+                                        className={`inline-flex items-center gap-1 text-xs font-medium tabular-nums ${
+                                          vTrend.diff > 0 ? 'text-amber-700' : 'text-[#0F766E]'
+                                        }`}
+                                      >
+                                        {vTrend.diff > 0 ? (
+                                          <TrendingUp className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                                        ) : (
+                                          <TrendingDown className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                                        )}
+                                        <span>
+                                          {vTrend.diff > 0 ? '+' : '-'}
+                                          {formatRupiah(Math.abs(vTrend.diff))} ({vTrend.diff > 0 ? '+' : ''}{vTrend.pct}%)
+                                        </span>
+                                      </span>
+                                    )}
+                                  </div>
+                                  {vBatches.length > 0 && (
+                                    <div className="space-y-1">
+                                      {vBatches.map((b, bIdx) => (
+                                        <div
+                                          key={b.id}
+                                          className="flex items-center justify-between gap-2 text-xs tabular-nums"
+                                        >
+                                          <span className="text-[#556b68] truncate">
+                                            {bIdx === 0 ? 'Aktif (Dipakai dulu)' : `Antrean #${bIdx + 1}`}
+                                            {b.supplierName ? ` · ${b.supplierName}` : ''}
+                                          </span>
+                                          <span className="font-medium text-[#102120] whitespace-nowrap shrink-0">
+                                            {formatQty(b.qtyRemaining, allowDecimal)} {unit} × {formatRupiah(b.unitCost)}
+                                          </span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
                             <div className="space-y-1">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-xs font-medium text-[#3c524f]">Supplier (Opsional)</span>
@@ -1350,10 +1786,9 @@ export const CatalogView: React.FC<{
                                   </button>
                                 )}
                               </div>
-                              <select
+                              <SearchableSelect
                                 value={v.supplierId ?? ''}
-                                onChange={(e) => {
-                                  const nextSupId = e.target.value;
+                                onChange={(nextSupId) => {
                                   const nextSupName = suppliers.find((s) => s.id === nextSupId)?.name;
                                   setVariants((arr) =>
                                     arr.map((x, i) =>
@@ -1367,16 +1802,27 @@ export const CatalogView: React.FC<{
                                     )
                                   );
                                 }}
-                                className={selectCls}
-                                aria-label={`Supplier ${v.name || `Varian ${idx + 1}`}`}
-                              >
-                                <option value="">Tanpa supplier</option>
-                                {suppliers.map((s) => (
-                                  <option key={s.id} value={s.id}>
-                                    {s.name}
-                                  </option>
-                                ))}
-                              </select>
+                                emptyOptionLabel="Tanpa supplier"
+                                searchPlaceholder="Cari supplier..."
+                                ariaLabel={`Supplier ${v.name || `Varian ${idx + 1}`}`}
+                                options={suppliers.map((s) => ({
+                                  value: s.id,
+                                  label: s.name,
+                                  sublabel: s.phone || undefined,
+                                }))}
+                                quickAction={
+                                  onSaveSupplier
+                                    ? {
+                                        label: 'Supplier Baru',
+                                        onSelect: () => {
+                                          setQuickSupName('');
+                                          setQuickSupPhone('');
+                                          setQuickSupTarget({ variantIdx: idx });
+                                        },
+                                      }
+                                    : undefined
+                                }
+                              />
                             </div>
                           </>
                         )}
@@ -1735,10 +2181,9 @@ export const CatalogView: React.FC<{
         <form onSubmit={handleStockSubmit} className="space-y-4">
           {stockItem?.variants && stockItem.variants.length > 0 && (
             <Field label="Pilih Varian">
-              <select
+              <SearchableSelect
                 value={adjVariantId}
-                onChange={(e) => {
-                  const nextId = e.target.value;
+                onChange={(nextId) => {
                   setAdjVariantId(nextId);
                   const matched = stockItem.variants?.find((v) => v.id === nextId);
                   if (matched) {
@@ -1750,14 +2195,13 @@ export const CatalogView: React.FC<{
                     setAdjSupplierId(matched.supplierId || stockItem.supplierId || '');
                   }
                 }}
-                className={selectCls}
-              >
-                {stockItem.variants.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name} (Stok {formatQty(v.stock ?? 0, !!stockItem.allowDecimal)})
-                  </option>
-                ))}
-              </select>
+                searchPlaceholder="Cari varian..."
+                ariaLabel="Pilih Varian"
+                options={stockItem.variants.map((v) => ({
+                  value: v.id,
+                  label: `${v.name} (Stok ${formatQty(v.stock ?? 0, !!stockItem.allowDecimal)})`,
+                }))}
+              />
             </Field>
           )}
           <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#102120]/6 h-[44px]">
@@ -1796,7 +2240,10 @@ export const CatalogView: React.FC<{
 
           {adjType === 'restock' && (
             <>
-              <Field label={`Harga Beli per ${stockItem?.unit} (Rp)`} hint="Otomatis hitung ulang HPP rata-rata.">
+              <Field
+                label={`Harga Beli per ${stockItem?.unit} (Rp)`}
+                hint="Menambah batch FIFO baru. Penjualan memakai modal batch tertua dulu."
+              >
                 <NumericInput
                   min={0}
                   value={adjCost}
@@ -1804,9 +2251,37 @@ export const CatalogView: React.FC<{
                   calcTitle={`Harga Beli / ${stockItem?.unit || 'unit'} (Rp)`}
                 />
               </Field>
+              {canViewHpp && stockItem && (() => {
+                const refCost = activeVar
+                  ? activeVar.lastPurchaseCost ?? shownHpp
+                  : stockItem.lastPurchaseCost ?? shownHpp;
+                const enteredCost = Math.max(0, Math.round(Number(adjCost) || 0));
+                if (refCost <= 0 || enteredCost <= 0 || enteredCost === refCost) return null;
+                const diff = enteredCost - refCost;
+                const pct = Math.round((diff / refCost) * 1000) / 10;
+                return (
+                  <div
+                    className={`inline-flex items-center gap-1 text-xs font-medium tabular-nums ${
+                      diff > 0 ? 'text-amber-700' : 'text-[#0F766E]'
+                    }`}
+                  >
+                    {diff > 0 ? (
+                      <TrendingUp className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                    ) : (
+                      <TrendingDown className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                    )}
+                    <span>
+                      HPP {diff > 0 ? 'naik' : 'turun'} {diff > 0 ? '+' : '-'}
+                      {formatRupiah(Math.abs(diff))} ({diff > 0 ? '+' : ''}{pct}%) dari modal terakhir {formatRupiah(refCost)}
+                    </span>
+                  </div>
+                );
+              })()}
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-[#3c524f]">Supplier (Opsional)</span>
+                  <span className="text-xs font-medium text-[#3c524f]">
+                    Supplier {adjPayStatus === 'paid' ? '(Opsional)' : '(Wajib untuk DP/Hutang)'}
+                  </span>
                   {onSaveSupplier && (
                     <button
                       type="button"
@@ -1821,22 +2296,177 @@ export const CatalogView: React.FC<{
                     </button>
                   )}
                 </div>
-                <select
+                <SearchableSelect
                   value={adjSupplierId}
-                  onChange={(e) => setAdjSupplierId(e.target.value)}
-                  className={selectCls}
-                  aria-label="Supplier stok masuk"
-                >
-                  <option value="">Tanpa supplier</option>
-                  {suppliers.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => {
+                    setAdjSupplierId(val);
+                    if (adjError) setAdjError('');
+                  }}
+                  emptyOptionLabel="Tanpa supplier"
+                  searchPlaceholder="Cari supplier..."
+                  ariaLabel="Supplier stok masuk"
+                  options={suppliers.map((s) => ({
+                    value: s.id,
+                    label: s.name,
+                    sublabel: s.phone || undefined,
+                  }))}
+                  quickAction={
+                    onSaveSupplier
+                      ? {
+                          label: 'Supplier Baru',
+                          onSelect: () => {
+                            setQuickSupName('');
+                            setQuickSupPhone('');
+                            setQuickSupTarget('stock');
+                          },
+                        }
+                      : undefined
+                  }
+                />
               </div>
+
+              {/* Payment & Due Date Tracking */}
+              {(() => {
+                const qtyNum = Math.max(0, Number(adjQty) || 0);
+                const costNum = Math.max(0, Number(adjCost) || 0);
+                const totalTagihan = Math.round(qtyNum * costNum);
+                const dpNum = adjPayStatus === 'partial' ? Math.min(totalTagihan, Math.max(0, Math.round(Number(adjDpAmount) || 0))) : 0;
+                const sisaHutang =
+                  adjPayStatus === 'paid'
+                    ? 0
+                    : adjPayStatus === 'partial'
+                    ? Math.max(0, totalTagihan - dpNum)
+                    : totalTagihan;
+                return (
+                  <div className="inset-surface rounded-2xl p-3 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#102120]">Pembayaran Pembelian</span>
+                      <span className="text-xs font-bold text-[#0F766E] tabular-nums">
+                        Total: {formatRupiah(totalTagihan)}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#102120]/6 h-[44px]">
+                      {(
+                        [
+                          ['paid', 'Lunas'],
+                          ['partial', 'DP'],
+                          ['unpaid', 'Hutang'],
+                        ] as const
+                      ).map(([st, lbl]) => (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => {
+                            setAdjPayStatus(st);
+                            setAdjError('');
+                          }}
+                          className={`h-[36px] rounded-lg text-xs font-medium transition-colors ${
+                            adjPayStatus === st
+                              ? 'bg-white text-[#102120] shadow-xs'
+                              : 'text-[#556b68] hover:text-[#102120]'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+
+                    {adjPayStatus !== 'unpaid' && (
+                      <div className={`grid gap-3 ${adjPayStatus === 'partial' ? 'sm:grid-cols-2' : 'grid-cols-1'}`}>
+                        {adjPayStatus === 'partial' && (
+                          <Field label="Nominal DP (Rp)">
+                            <NumericInput
+                              min={0}
+                              value={adjDpAmount}
+                              onValueChange={(_, raw) => {
+                                setAdjDpAmount(raw);
+                                if (adjError) setAdjError('');
+                              }}
+                              calcTitle="Nominal DP (Rp)"
+                            />
+                          </Field>
+                        )}
+                        <Field label="Metode Pembayaran">
+                          <select
+                            value={adjPayMethod}
+                            onChange={(e) => setAdjPayMethod(e.target.value)}
+                            className={selectCls}
+                          >
+                            {PURCHASE_PAY_METHODS.map((m) => (
+                              <option key={m} value={m}>
+                                {m}
+                              </option>
+                            ))}
+                          </select>
+                        </Field>
+                      </div>
+                    )}
+
+                    <div className={`grid gap-3 ${adjPayStatus !== 'paid' ? 'sm:grid-cols-2' : 'grid-cols-1'}`}>
+                      {adjPayStatus !== 'paid' && (
+                        <Field label="Jatuh Tempo">
+                          <input
+                            type="date"
+                            value={adjDueDate}
+                            onChange={(e) => setAdjDueDate(e.target.value)}
+                            className={inputCls}
+                          />
+                        </Field>
+                      )}
+                      <Field label="No. Nota / Surat Jalan">
+                        <input
+                          type="text"
+                          value={adjDocRef}
+                          onChange={(e) => setAdjDocRef(e.target.value)}
+                          placeholder="Otomatis jika kosong"
+                          className={inputCls}
+                        />
+                      </Field>
+                    </div>
+
+                    {adjPayStatus !== 'paid' && totalTagihan > 0 && (
+                      <div className="flex items-center justify-between text-xs pt-2 border-t border-[#102120]/10 tabular-nums">
+                        <span className="text-[#556b68]">Sisa Hutang ke Supplier</span>
+                        <span className="font-bold text-amber-800">{formatRupiah(sisaHutang)}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </>
           )}
+
+          {canViewHpp && stockItem && shownStock > 0 && (() => {
+            const modalBatches = normalizeFifoBatches(
+              activeVar ? activeVar.costBatches : stockItem.costBatches,
+              shownStock,
+              shownHpp
+            );
+            if (modalBatches.length === 0) return null;
+            return (
+              <div className="inset-surface rounded-xl p-3 space-y-2">
+                <div className="text-xs font-semibold text-[#102120]">Antrean Batch Modal (FIFO)</div>
+                <div className="space-y-1">
+                  {modalBatches.map((b, bIdx) => (
+                    <div
+                      key={b.id}
+                      className="flex items-center justify-between gap-2 text-xs tabular-nums"
+                    >
+                      <span className="text-[#556b68] truncate">
+                        {bIdx === 0 ? 'Aktif (Dipakai dulu)' : `Antrean #${bIdx + 1}`}
+                        {b.supplierName ? ` · ${b.supplierName}` : ''}
+                        {b.referenceDoc ? ` · ${b.referenceDoc}` : ''}
+                      </span>
+                      <span className="font-medium text-[#102120] whitespace-nowrap shrink-0">
+                        {formatQty(b.qtyRemaining, !!stockItem.allowDecimal)} {stockItem.unit} × {formatRupiah(b.unitCost)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           <Field label="Catatan">
             <input
@@ -1847,6 +2477,12 @@ export const CatalogView: React.FC<{
               className={inputCls}
             />
           </Field>
+
+          {adjError && (
+            <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700">
+              {adjError}
+            </div>
+          )}
 
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setStockItem(null)} className={secondaryBtnCls}>
@@ -1860,6 +2496,385 @@ export const CatalogView: React.FC<{
       </Modal>
         );
       })()}
+
+      {/* Multi-item Receive Goods Modal */}
+      <Modal
+        open={receiveOpen}
+        onClose={() => setReceiveOpen(false)}
+        title="Terima Barang dari Supplier"
+        subtitle="Catat beberapa barang datang sekaligus beserta status lunas, DP, atau hutang."
+        maxWidth="max-w-2xl"
+      >
+        <form onSubmit={handleReceiveSubmit} className="space-y-4">
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[#3c524f]">
+                  Supplier {recPayStatus === 'paid' ? '(Opsional)' : '(Wajib untuk DP/Hutang)'}
+                </span>
+                {onSaveSupplier && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickSupName('');
+                      setQuickSupPhone('');
+                      setQuickSupTarget('receive');
+                    }}
+                    className="text-xs font-semibold text-[#0F766E] hover:underline whitespace-nowrap shrink-0"
+                  >
+                    + Supplier Baru
+                  </button>
+                )}
+              </div>
+              <SearchableSelect
+                value={recSupplierId}
+                onChange={(val) => {
+                  setRecSupplierId(val);
+                  if (recError) setRecError('');
+                }}
+                emptyOptionLabel="Tanpa supplier"
+                searchPlaceholder="Cari supplier..."
+                ariaLabel="Supplier penerimaan barang"
+                options={suppliers.map((s) => ({
+                  value: s.id,
+                  label: s.name,
+                  sublabel: s.phone || undefined,
+                }))}
+                quickAction={
+                  onSaveSupplier
+                    ? {
+                        label: 'Supplier Baru',
+                        onSelect: () => {
+                          setQuickSupName('');
+                          setQuickSupPhone('');
+                          setQuickSupTarget('receive');
+                        },
+                      }
+                    : undefined
+                }
+              />
+            </div>
+            <Field label="No. Nota / Surat Jalan">
+              <input
+                type="text"
+                value={recDocRef}
+                onChange={(e) => setRecDocRef(e.target.value)}
+                placeholder="Otomatis jika kosong"
+                className={inputCls}
+              />
+            </Field>
+          </div>
+
+          <div className="inset-surface rounded-2xl p-3 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#102120]">Daftar Barang Masuk</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const first = directItems[0];
+                  if (!first) return;
+                  const firstVar = first.variants?.[0];
+                  const initCost = firstVar
+                    ? typeof firstVar.hpp === 'number'
+                      ? firstVar.hpp
+                      : (first.hpp ?? 0) + (firstVar.hppDelta || 0)
+                    : first.hpp ?? 0;
+                  setRecLines((prev) => [
+                    ...prev,
+                    {
+                      rowId: makeId('rl'),
+                      itemId: first.id,
+                      variantId: firstVar ? firstVar.id : '',
+                      qty: '1',
+                      unitCost: String(initCost),
+                    },
+                  ]);
+                }}
+                className="text-xs font-semibold text-[#0F766E] hover:underline inline-flex items-center gap-1"
+              >
+                <Plus className="w-4 h-4" strokeWidth={1.75} />
+                <span>Tambah Baris</span>
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {recLines.map((row) => {
+                const it = directItems.find((x) => x.id === row.itemId);
+                const vars = it?.variants ?? [];
+                const lineTotal = Math.round((Number(row.qty) || 0) * (Number(row.unitCost) || 0));
+                return (
+                  <div
+                    key={row.rowId}
+                    className="bg-white border border-[#102120]/10 rounded-xl p-3 space-y-2"
+                  >
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1 min-w-0 grid sm:grid-cols-2 gap-2">
+                        <SearchableSelect
+                          value={row.itemId}
+                          onChange={(nextItemId) => {
+                            const nextIt = directItems.find((x) => x.id === nextItemId);
+                            const nextVar = nextIt?.variants?.[0];
+                            const nextCost = nextVar
+                              ? typeof nextVar.hpp === 'number'
+                                ? nextVar.hpp
+                                : (nextIt?.hpp ?? 0) + (nextVar.hppDelta || 0)
+                              : nextIt?.hpp ?? 0;
+                            setRecLines((prev) =>
+                              prev.map((x) =>
+                                x.rowId === row.rowId
+                                  ? {
+                                      ...x,
+                                      itemId: nextItemId,
+                                      variantId: nextVar ? nextVar.id : '',
+                                      unitCost: String(nextCost),
+                                    }
+                                  : x
+                              )
+                            );
+                          }}
+                          searchPlaceholder="Cari barang..."
+                          ariaLabel="Pilih barang"
+                          options={directItems.map((d) => ({
+                            value: d.id,
+                            label: `${d.name} (${d.unit})`,
+                            sublabel: d.category || undefined,
+                          }))}
+                        />
+                        {vars.length > 0 && (
+                          <SearchableSelect
+                            value={row.variantId}
+                            onChange={(nextVarId) => {
+                              const nextVar = vars.find((v) => v.id === nextVarId);
+                              const nextCost = nextVar
+                                ? typeof nextVar.hpp === 'number'
+                                  ? nextVar.hpp
+                                  : (it?.hpp ?? 0) + (nextVar.hppDelta || 0)
+                                : it?.hpp ?? 0;
+                              setRecLines((prev) =>
+                                prev.map((x) =>
+                                  x.rowId === row.rowId
+                                    ? { ...x, variantId: nextVarId, unitCost: String(nextCost) }
+                                    : x
+                                )
+                              );
+                            }}
+                            searchPlaceholder="Cari varian..."
+                            ariaLabel="Pilih varian barang"
+                            options={vars.map((v) => ({
+                              value: v.id,
+                              label: `${v.name} (Stok ${formatQty(v.stock ?? 0, !!it?.allowDecimal)})`,
+                            }))}
+                          />
+                        )}
+                      </div>
+                      {recLines.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setRecLines((prev) => prev.filter((x) => x.rowId !== row.rowId))}
+                          aria-label="Hapus baris barang"
+                          className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-rose-600 hover:bg-rose-50 transition-colors shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 items-end">
+                      <Field label={`Qty (${it?.unit || 'unit'})`}>
+                        <NumericInput
+                          allowDecimal
+                          min={0}
+                          value={row.qty}
+                          onValueChange={(_, raw) =>
+                            setRecLines((prev) =>
+                              prev.map((x) => (x.rowId === row.rowId ? { ...x, qty: raw } : x))
+                            )
+                          }
+                          calcTitle={`Qty ${it?.name || ''}`}
+                        />
+                      </Field>
+                      <Field label="Harga Beli / Unit (Rp)">
+                        <NumericInput
+                          min={0}
+                          value={row.unitCost}
+                          onValueChange={(_, raw) =>
+                            setRecLines((prev) =>
+                              prev.map((x) => (x.rowId === row.rowId ? { ...x, unitCost: raw } : x))
+                            )
+                          }
+                          calcTitle="Harga Beli / Unit"
+                        />
+                      </Field>
+                      <div className="col-span-2 sm:col-span-1 flex items-center justify-between sm:block rounded-xl bg-[#f2f6f5] px-3 py-2 text-xs tabular-nums">
+                        <span className="text-[#556b68] block text-[11px]">Subtotal</span>
+                        <span className="font-semibold text-[#102120]">{formatRupiah(lineTotal)}</span>
+                      </div>
+                    </div>
+                    {canViewHpp && it && (() => {
+                      const activeRowVar = row.variantId ? vars.find((v) => v.id === row.variantId) : undefined;
+                      const refCost = activeRowVar
+                        ? activeRowVar.lastPurchaseCost ??
+                          (typeof activeRowVar.hpp === 'number'
+                            ? activeRowVar.hpp
+                            : (it.hpp ?? 0) + (activeRowVar.hppDelta || 0))
+                        : it.lastPurchaseCost ?? it.hpp ?? 0;
+                      const enteredCost = Math.max(0, Math.round(Number(row.unitCost) || 0));
+                      if (refCost <= 0 || enteredCost <= 0 || enteredCost === refCost) return null;
+                      const diff = enteredCost - refCost;
+                      const pct = Math.round((diff / refCost) * 1000) / 10;
+                      return (
+                        <div
+                          className={`inline-flex items-center gap-1 text-xs font-medium tabular-nums ${
+                            diff > 0 ? 'text-amber-700' : 'text-[#0F766E]'
+                          }`}
+                        >
+                          {diff > 0 ? (
+                            <TrendingUp className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                          ) : (
+                            <TrendingDown className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                          )}
+                          <span>
+                            HPP {diff > 0 ? 'naik' : 'turun'} {diff > 0 ? '+' : '-'}
+                            {formatRupiah(Math.abs(diff))} ({diff > 0 ? '+' : ''}{pct}%) dari {formatRupiah(refCost)}
+                          </span>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {(() => {
+            const totalTagihan = recLines.reduce(
+              (s, r) => s + Math.round((Number(r.qty) || 0) * (Number(r.unitCost) || 0)),
+              0
+            );
+            const dpNum =
+              recPayStatus === 'partial'
+                ? Math.min(totalTagihan, Math.max(0, Math.round(Number(recDpAmount) || 0)))
+                : 0;
+            const sisaHutang =
+              recPayStatus === 'paid'
+                ? 0
+                : recPayStatus === 'partial'
+                ? Math.max(0, totalTagihan - dpNum)
+                : totalTagihan;
+            return (
+              <div className="inset-surface rounded-2xl p-3 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#102120]">Pembayaran Pembelian</span>
+                  <span className="text-sm font-bold text-[#0F766E] tabular-nums">
+                    Total: {formatRupiah(totalTagihan)}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#102120]/6 h-[44px]">
+                  {(
+                    [
+                      ['paid', 'Lunas'],
+                      ['partial', 'DP'],
+                      ['unpaid', 'Hutang'],
+                    ] as const
+                  ).map(([st, lbl]) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => {
+                        setRecPayStatus(st);
+                        setRecError('');
+                      }}
+                      className={`h-[36px] rounded-lg text-xs font-medium transition-colors ${
+                        recPayStatus === st
+                          ? 'bg-white text-[#102120] shadow-xs'
+                          : 'text-[#556b68] hover:text-[#102120]'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+
+                {recPayStatus !== 'unpaid' && (
+                  <div className={`grid gap-3 ${recPayStatus === 'partial' ? 'sm:grid-cols-2' : 'grid-cols-1'}`}>
+                    {recPayStatus === 'partial' && (
+                      <Field label="Nominal DP (Rp)">
+                        <NumericInput
+                          min={0}
+                          value={recDpAmount}
+                          onValueChange={(_, raw) => {
+                            setRecDpAmount(raw);
+                            if (recError) setRecError('');
+                          }}
+                          calcTitle="Nominal DP (Rp)"
+                        />
+                      </Field>
+                    )}
+                    <Field label="Metode Pembayaran">
+                      <select
+                        value={recPayMethod}
+                        onChange={(e) => setRecPayMethod(e.target.value)}
+                        className={selectCls}
+                      >
+                        {PURCHASE_PAY_METHODS.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  </div>
+                )}
+
+                <div className={`grid gap-3 ${recPayStatus !== 'paid' ? 'sm:grid-cols-2' : 'grid-cols-1'}`}>
+                  {recPayStatus !== 'paid' && (
+                    <Field label="Jatuh Tempo">
+                      <input
+                        type="date"
+                        value={recDueDate}
+                        onChange={(e) => setRecDueDate(e.target.value)}
+                        className={inputCls}
+                      />
+                    </Field>
+                  )}
+                  <Field label="Catatan">
+                    <input
+                      type="text"
+                      value={recNotes}
+                      onChange={(e) => setRecNotes(e.target.value)}
+                      placeholder="Opsional"
+                      className={inputCls}
+                    />
+                  </Field>
+                </div>
+
+                {recPayStatus !== 'paid' && totalTagihan > 0 && (
+                  <div className="flex items-center justify-between text-xs pt-2 border-t border-[#102120]/10 tabular-nums">
+                    <span className="text-[#556b68]">Sisa Hutang ke Supplier</span>
+                    <span className="font-bold text-amber-800">{formatRupiah(sisaHutang)}</span>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {recError && (
+            <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700">
+              {recError}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setReceiveOpen(false)} className={secondaryBtnCls}>
+              Batal
+            </button>
+            <button type="submit" disabled={saving} className={primaryBtnCls}>
+              {saving ? 'Menyimpan...' : 'Simpan Penerimaan'}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Quick-add Supplier Modal */}
       <Modal

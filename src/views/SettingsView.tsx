@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Check, Copy, Eye, EyeOff, KeyRound, LogOut, QrCode, RefreshCw, Store, Trash2, Upload, UserCheck, UserX } from 'lucide-react';
 import { NumericInput } from '../components/NumericInput';
 import { QRISModal } from '../components/QRISModal';
+import { SearchableSelect } from '../components/SearchableSelect';
 import { hashPin } from '../lib/crypto';
 import { decodeQRFromImageFile, validateQRIS } from '../lib/qris';
 import { doc, getDocFromServer } from 'firebase/firestore';
@@ -651,11 +652,17 @@ export const SettingsView: React.FC<{
       {/* Switch business & Role preview */}
       <div className="solid-card rounded-2xl p-4 sm:p-6 grid sm:grid-cols-2 gap-4">
         <Field label="Pindah Usaha Aktif">
-          <select value={business.id} onChange={(e) => onSwitchBusiness(e.target.value)} className={selectCls}>
-            {businesses.map((b) => (
-              <option key={b.id} value={b.id}>{b.name}</option>
-            ))}
-          </select>
+          <SearchableSelect
+            value={business.id}
+            onChange={onSwitchBusiness}
+            options={businesses.map((b) => ({
+              value: b.id,
+              label: b.name,
+              sublabel: b.category || undefined,
+            }))}
+            searchPlaceholder="Cari usaha..."
+            ariaLabel="Pindah usaha aktif"
+          />
         </Field>
         <Field label="Simulasi Tampilan Role" hint={ROLE_PREVIEW_HINTS[activeRole]}>
           <div className="flex items-center gap-2">
