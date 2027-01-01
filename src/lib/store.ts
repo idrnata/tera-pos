@@ -32,6 +32,7 @@ import type {
 } from '../types/models';
 import { calcMovingAverageHpp, roundQty } from './calculator';
 import { makeId } from './crypto';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import type { SampleSeedTemplate } from './sampleData';
 import {
@@ -83,6 +84,170 @@ function clampText(value: unknown, maxLen: number): string {
 function safeNum(value: unknown, fallback = 0): number {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
+}
+
+const ALLOWED_ITEM_KEYS = new Set([
+  'id', 'businessId', 'ownerId', 'name', 'category', 'mode', 'unit', 'allowDecimal', 'minOrder',
+  'buyUnit', 'buyToBaseFactor', 'barcode', 'price', 'hpp', 'manualHpp',
+  'stock', 'minStock', 'yieldPercent', 'directCost',
+  'taxable', 'discountable', 'pphApplicable', 'isPassThrough', 'active',
+  'variants', 'priceTiers', 'channelPrices', 'recipe', 'supplierId', 'supplierName', 'createdAt', 'updatedAt',
+]);
+const ALLOWED_TX_KEYS = new Set([
+  'id', 'businessId', 'ownerId', 'docNumber', 'docType', 'channel', 'customerId', 'customerName',
+  'customerPhone', 'customerTaxId', 'tableOrRef', 'orderStatus', 'estimatedFinish', 'dueDate',
+  'lines', 'charges', 'settings', 'summary', 'payments', 'paidTotal', 'balanceDue', 'paymentStatus',
+  'notes', 'shiftId', 'cashierName', 'voided', 'voidReason', 'voidedBy', 'voidedAt',
+  'createdAt', 'updatedAt',
+]);
+const ALLOWED_MOV_KEYS = new Set([
+  'businessId', 'ownerId', 'itemId', 'itemName', 'type', 'qtyDelta', 'unit',
+  'unitCost', 'totalCost', 'newAvgHpp', 'newStock', 'supplierId', 'supplierName',
+  'referenceDoc', 'notes', 'createdBy', 'createdAt',
+]);
+
+function valueKind(v: unknown): string {
+  if (v === undefined) return 'undef';
+  if (v === null) return 'null';
+  if (typeof v === 'object' && v !== null && 'toDate' in v) return 'ts';
+  if (Array.isArray(v)) return `arr(${v.length})`;
+  return typeof v;
+}
+
+async function reportBatchError(
+  err: unknown,
+  operationType: OperationType,
+  primaryPath: string,
+  meta: {
+    businessId: string;
+    ownerId?: string;
+    txId?: string;
+    itemIds?: string[];
+    customerIds?: string[];
+    shiftId?: string | null;
+    movementCount?: number;
+    updatesBusinessSeq?: boolean;
+    writeDebug?: Record<string, unknown>;
+  }
+): Promise<never> {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const msg = err instanceof Error ? err.message : String(err || '');
+  if (code === 'permission-denied' || msg.toLowerCase().includes('insufficient permissions')) {
+    const fails: string[] = [];
+    const summary: Record<string, unknown> = {
+      db: String(firebaseConfig.firestoreDatabaseId || '').slice(-8),
+      op: operationType,
+      path: primaryPath,
+      bizId: meta.businessId,
+      seqUpd: Boolean(meta.updatesBusinessSeq),
+      movCnt: meta.movementCount || 0,
+    };
+    const idRe = /^[a-zA-Z0-9_-]{1,128}$/;
+    if (!idRe.test(meta.businessId)) fails.push('badBizId');
+    if (meta.ownerId && !idRe.test(meta.ownerId)) fails.push('badOwnerId');
+    try {
+      const uid = auth.currentUser?.uid || '';
+      const verified = Boolean(auth.currentUser?.emailVerified);
+      summary.u = `${uid.slice(0, 6)}:${verified ? 'v' : 'u'}`;
+      if (uid && !verified) {
+        const memSnap = await getDoc(doc(db, 'staffMemberships', uid));
+        if (!memSnap.exists()) {
+          fails.push('staff:missing');
+        } else {
+          const m = memSnap.data() || {};
+          summary.staff = `${m.role}:${m.active ? 'on' : 'off'}`;
+          if (m.businessId !== meta.businessId) fails.push('staff:bizMismatch');
+          if (m.active !== true) fails.push('staff:inactive');
+          if (meta.ownerId && m.ownerId !== meta.ownerId) fails.push('staff:ownerMismatch');
+        }
+      }
+      if (meta.itemIds && meta.itemIds.length > 0) {
+        const itemSummary: string[] = [];
+        for (const itemId of meta.itemIds.slice(0, 4)) {
+          try {
+            const itSnap = await getDoc(doc(db, 'businesses', meta.businessId, 'items', itemId));
+            if (!itSnap.exists()) {
+              fails.push(`item:${itemId}:missing`);
+              itemSummary.push(`${itemId.slice(-6)}:MISS`);
+              continue;
+            }
+            const d = itSnap.data() || {};
+            const badKeys = Object.keys(d).filter((k) => !ALLOWED_ITEM_KEYS.has(k));
+            if (badKeys.length) fails.push(`item:${itemId.slice(-6)}:badKeys=${badKeys.join('|')}`);
+            if (d.businessId !== meta.businessId) fails.push(`item:${itemId.slice(-6)}:bizMismatch`);
+            if (meta.ownerId && d.ownerId !== meta.ownerId) fails.push(`item:${itemId.slice(-6)}:ownerMismatch`);
+            const vLen = Array.isArray(d.variants) ? d.variants.length : 0;
+            const rLen = Array.isArray(d.recipe) ? d.recipe.length : 0;
+            const pLen = Array.isArray(d.priceTiers) ? d.priceTiers.length : 0;
+            itemSummary.push(
+              `${itemId.slice(-6)}:${d.mode}:st=${d.stock}(${valueKind(d.stock)}):v=${vLen}:r=${rLen}:p=${pLen}:c=${valueKind(d.createdAt)}:u=${valueKind(d.updatedAt)}`
+            );
+          } catch {
+            fails.push(`item:${itemId.slice(-6)}:readErr`);
+          }
+        }
+        summary.items = itemSummary;
+      }
+      if (meta.txId) {
+        const txSnap = await getDoc(doc(db, 'businesses', meta.businessId, 'transactions', meta.txId));
+        if (!txSnap.exists()) {
+          fails.push('tx:missing');
+        } else {
+          const d = txSnap.data() || {};
+          const badKeys = Object.keys(d).filter((k) => !ALLOWED_TX_KEYS.has(k));
+          if (badKeys.length) fails.push(`tx:badKeys=${badKeys.join('|')}`);
+          if (d.voided === true) fails.push('tx:alreadyVoided');
+          if (d.businessId !== meta.businessId) fails.push('tx:bizMismatch');
+          if (meta.ownerId && d.ownerId !== meta.ownerId) fails.push('tx:ownerMismatch');
+          summary.tx = `${d.docType}:v=${String(d.voided)}:dn=${String(d.docNumber || '').length}:c=${valueKind(d.createdAt)}:u=${valueKind(d.updatedAt)}:l=${valueKind(d.lines)}:p=${valueKind(d.payments)}:ch=${valueKind(d.charges)}`;
+        }
+      }
+      const bizSnap = await getDoc(doc(db, 'businesses', meta.businessId));
+      if (!bizSnap.exists()) {
+        fails.push('biz:missing');
+      } else {
+        const b = bizSnap.data() || {};
+        if (meta.ownerId && b.ownerId !== meta.ownerId) fails.push('biz:ownerMismatch');
+        summary.biz = `seq=${b.nextSequence}(${valueKind(b.nextSequence)}):c=${valueKind(b.createdAt)}:u=${valueKind(b.updatedAt)}`;
+      }
+      if (meta.customerIds && meta.customerIds.length > 0) {
+        const custSum: string[] = [];
+        for (const cId of meta.customerIds.slice(0, 3)) {
+          const cSnap = await getDoc(doc(db, 'businesses', meta.businessId, 'customers', cId));
+          if (!cSnap.exists()) {
+            fails.push(`cust:${cId.slice(-6)}:missing`);
+          } else {
+            const c = cSnap.data() || {};
+            if (c.businessId !== meta.businessId) fails.push(`cust:${cId.slice(-6)}:bizMismatch`);
+            if (meta.ownerId && c.ownerId !== meta.ownerId) fails.push(`cust:${cId.slice(-6)}:ownerMismatch`);
+            custSum.push(`${cId.slice(-6)}:${c.tier}:c=${valueKind(c.createdAt)}:u=${valueKind(c.updatedAt)}`);
+          }
+        }
+        summary.cust = custSum;
+      }
+      if (meta.shiftId) {
+        const shSnap = await getDoc(doc(db, 'businesses', meta.businessId, 'shifts', meta.shiftId));
+        if (!shSnap.exists()) {
+          fails.push('shift:missing');
+        } else {
+          const s = shSnap.data() || {};
+          if (s.status !== 'open') fails.push(`shift:status=${s.status}`);
+          if (s.businessId !== meta.businessId) fails.push('shift:bizMismatch');
+          if (meta.ownerId && s.ownerId !== meta.ownerId) fails.push('shift:ownerMismatch');
+          summary.shift = `${s.status}:logs=${Array.isArray(s.cashLogs) ? s.cashLogs.length : 0}:c=${valueKind(s.createdAt)}:u=${valueKind(s.updatedAt)}`;
+        }
+      }
+    } catch (outerProbeErr) {
+      fails.push(`probeErr:${outerProbeErr instanceof Error ? outerProbeErr.message.slice(0, 40) : 'err'}`);
+    }
+    if (meta.writeDebug) summary.w = meta.writeDebug;
+    summary.fails = fails;
+    console.error('Firestore Batch Denied Context:', JSON.stringify(summary));
+  }
+  handleFirestoreError(err, operationType, primaryPath);
 }
 
 export async function ensureUserProfile(user: {
@@ -812,7 +977,7 @@ export async function createTransactionAtomic(params: {
 
   // Increment business document sequence
   batch.update(doc(db, 'businesses', business.id), {
-    nextSequence: safeNum(business.nextSequence, 1) + 1,
+    nextSequence: Math.max(1, Math.round(safeNum(business.nextSequence, 1))) + 1,
     updatedAt: serverTimestamp(),
   });
 
@@ -945,7 +1110,18 @@ export async function createTransactionAtomic(params: {
     await batch.commit();
     return txId;
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `businesses/${business.id}/transactions`);
+    const itemIds = Array.from(stockAgg.keys());
+    const customerIds = customer && payload.balanceDue > 0 ? [customer.id] : [];
+    await reportBatchError(err, OperationType.WRITE, `businesses/${business.id}/transactions`, {
+      businessId: business.id,
+      ownerId: uid,
+      itemIds,
+      customerIds,
+      shiftId: activeShift && activeShift.status === 'open' ? activeShift.id : null,
+      movementCount: itemIds.length,
+      updatesBusinessSeq: true,
+    });
+    throw err;
   }
 }
 
@@ -998,7 +1174,12 @@ export async function addTransactionPayment(params: {
   try {
     await batch.commit();
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `businesses/${businessId}/transactions/${tx.id}`);
+    await reportBatchError(err, OperationType.UPDATE, `businesses/${businessId}/transactions/${tx.id}`, {
+      businessId,
+      ownerId: tx.ownerId,
+      txId: tx.id,
+      customerIds: customer ? [customer.id] : [],
+    });
   }
 }
 
@@ -1045,23 +1226,24 @@ export async function voidTransactionAtomic(params: {
     if (matchedVar && typeof matchedVar.stock === 'number') {
       entry.variantQty.set(
         matchedVar.id,
-        roundQty((entry.variantQty.get(matchedVar.id) ?? 0) + line.effectiveQty)
+        roundQty((entry.variantQty.get(matchedVar.id) ?? 0) + safeNum(line.effectiveQty))
       );
-      entry.variantHpp.set(matchedVar.id, line.unitHpp);
+      entry.variantHpp.set(matchedVar.id, safeNum(line.unitHpp));
     } else {
-      entry.totalQty = roundQty(entry.totalQty + line.effectiveQty);
+      entry.totalQty = roundQty(entry.totalQty + safeNum(line.effectiveQty));
     }
     restoreAgg.set(item.id, entry);
   }
+  const movDebug: Record<string, unknown>[] = [];
   restoreAgg.forEach(({ item, totalQty, variantQty, variantHpp }) => {
     if (variantQty.size > 0 && Array.isArray(item.variants)) {
       const nextVariants = item.variants.map((v) => {
         const ret = variantQty.get(v.id) ?? 0;
         if (ret <= 0) return v;
-        return { ...v, stock: roundQty((v.stock ?? 0) + ret) };
+        return { ...v, stock: roundQty(safeNum(v.stock) + safeNum(ret)) };
       });
       const sumStock = roundQty(
-        nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0)
+        nextVariants.reduce((sum, v) => sum + Math.max(0, safeNum(v.stock)), 0)
       );
       const nextItemStock = totalQty > 0 ? roundQty(sumStock + totalQty) : sumStock;
       batch.update(
@@ -1070,28 +1252,34 @@ export async function voidTransactionAtomic(params: {
       );
       variantQty.forEach((ret, vId) => {
         const vObj = nextVariants.find((v) => v.id === vId);
-        const unitCost = variantHpp.get(vId) ?? item.hpp;
+        const unitCost = safeNum(variantHpp.get(vId) ?? item.hpp);
         const movId = makeId('mov');
-        batch.set(
-          doc(db, 'businesses', businessId, 'inventoryMovements', movId),
-          clean({
-            businessId,
-            ownerId: uid,
-            itemId: clampText(item.id, 128),
-            itemName: clampText(vObj ? `${item.name} (${vObj.name})` : item.name, 140),
-            type: 'void_return',
-            qtyDelta: safeNum(ret),
-            unit: clampText(item.unit, 24),
-            unitCost: safeNum(unitCost),
-            totalCost: Math.round(safeNum(ret) * safeNum(unitCost)),
-            newAvgHpp: safeNum(unitCost),
-            newStock: safeNum(vObj?.stock ?? nextItemStock),
-            referenceDoc: clampText(tx.docNumber, 80),
-            notes: clampText(`Void: ${reason}`, 300),
-            createdBy: clampText(voidedBy || 'Owner', 120),
-            createdAt: serverTimestamp(),
-          })
-        );
+        const movPayload = clean({
+          businessId,
+          ownerId: uid,
+          itemId: clampText(item.id, 128),
+          itemName: clampText(vObj ? `${item.name} (${vObj.name})` : item.name, 140),
+          type: 'void_return',
+          qtyDelta: safeNum(ret),
+          unit: clampText(item.unit, 24),
+          unitCost,
+          totalCost: Math.round(safeNum(ret) * unitCost),
+          newAvgHpp: unitCost,
+          newStock: safeNum(vObj?.stock ?? nextItemStock),
+          referenceDoc: clampText(tx.docNumber, 80),
+          notes: clampText(`Void: ${reason}`, 300),
+          createdBy: clampText(voidedBy || 'Owner', 120),
+          createdAt: serverTimestamp(),
+        });
+        const movBad = Object.keys(movPayload).filter((k) => !ALLOWED_MOV_KEYS.has(k));
+        movDebug.push({
+          id: String(movPayload.itemId || '').slice(-6),
+          d: movPayload.qtyDelta,
+          s: movPayload.newStock,
+          c: movPayload.unitCost,
+          bad: movBad.length ? movBad : undefined,
+        });
+        batch.set(doc(db, 'businesses', businessId, 'inventoryMovements', movId), movPayload);
       });
     } else if (totalQty > 0) {
       const restored = roundQty(safeNum(item.stock) + totalQty);
@@ -1100,33 +1288,39 @@ export async function voidTransactionAtomic(params: {
         updatedAt: serverTimestamp(),
       });
       const movId = makeId('mov');
-      batch.set(
-        doc(db, 'businesses', businessId, 'inventoryMovements', movId),
-        clean({
-          businessId,
-          ownerId: uid,
-          itemId: clampText(item.id, 128),
-          itemName: clampText(item.name, 140),
-          type: 'void_return',
-          qtyDelta: safeNum(totalQty),
-          unit: clampText(item.unit, 24),
-          unitCost: safeNum(item.hpp),
-          totalCost: Math.round(safeNum(totalQty) * safeNum(item.hpp)),
-          newAvgHpp: safeNum(item.hpp),
-          newStock: safeNum(restored),
-          referenceDoc: clampText(tx.docNumber, 80),
-          notes: clampText(`Void: ${reason}`, 300),
-          createdBy: clampText(voidedBy || 'Owner', 120),
-          createdAt: serverTimestamp(),
-        })
-      );
+      const movPayload = clean({
+        businessId,
+        ownerId: uid,
+        itemId: clampText(item.id, 128),
+        itemName: clampText(item.name, 140),
+        type: 'void_return',
+        qtyDelta: safeNum(totalQty),
+        unit: clampText(item.unit, 24),
+        unitCost: safeNum(item.hpp),
+        totalCost: Math.round(safeNum(totalQty) * safeNum(item.hpp)),
+        newAvgHpp: safeNum(item.hpp),
+        newStock: safeNum(restored),
+        referenceDoc: clampText(tx.docNumber, 80),
+        notes: clampText(`Void: ${reason}`, 300),
+        createdBy: clampText(voidedBy || 'Owner', 120),
+        createdAt: serverTimestamp(),
+      });
+      const movBad = Object.keys(movPayload).filter((k) => !ALLOWED_MOV_KEYS.has(k));
+      movDebug.push({
+        id: String(movPayload.itemId || '').slice(-6),
+        d: movPayload.qtyDelta,
+        s: movPayload.newStock,
+        c: movPayload.unitCost,
+        bad: movBad.length ? movBad : undefined,
+      });
+      batch.set(doc(db, 'businesses', businessId, 'inventoryMovements', movId), movPayload);
     }
   });
 
   // Reverse remaining receivable on customer
-  if (customer && tx.balanceDue > 0) {
+  if (customer && safeNum(tx.balanceDue) > 0) {
     batch.update(doc(db, 'businesses', businessId, 'customers', customer.id), {
-      receivableBalance: Math.max(0, Math.round((customer.receivableBalance || 0) - tx.balanceDue)),
+      receivableBalance: Math.max(0, Math.round(safeNum(customer.receivableBalance) - safeNum(tx.balanceDue))),
       updatedAt: serverTimestamp(),
     });
   }
@@ -1134,7 +1328,21 @@ export async function voidTransactionAtomic(params: {
   try {
     await batch.commit();
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `businesses/${businessId}/transactions/${tx.id}`);
+    await reportBatchError(err, OperationType.UPDATE, `businesses/${businessId}/transactions/${tx.id}`, {
+      businessId,
+      ownerId: uid,
+      txId: tx.id,
+      itemIds: Array.from(restoreAgg.keys()),
+      customerIds: customer && safeNum(tx.balanceDue) > 0 ? [customer.id] : [],
+      movementCount: movDebug.length,
+      writeDebug: {
+        kind: 'void',
+        rLen: reason.length,
+        bLen: voidedBy.length,
+        docLen: String(tx.docNumber || '').length,
+        mov: movDebug,
+      },
+    });
   }
 }
 
@@ -1405,7 +1613,25 @@ export async function updateTransactionAtomic(params: {
   try {
     await batch.commit();
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `businesses/${businessId}/transactions/${oldTx.id}`);
+    const touchedCustomers: string[] = [];
+    if (oldCustomer && newCustomer && oldCustomer.id === newCustomer.id) {
+      if (newDue - oldDue !== 0) touchedCustomers.push(oldCustomer.id);
+    } else {
+      if (oldCustomer && oldDue > 0) touchedCustomers.push(oldCustomer.id);
+      if (newCustomer && newDue > 0) touchedCustomers.push(newCustomer.id);
+    }
+    const touchedShift =
+      activeShift && activeShift.status === 'open' && oldTx.shiftId === activeShift.id
+        ? activeShift.id
+        : null;
+    await reportBatchError(err, OperationType.UPDATE, `businesses/${businessId}/transactions/${oldTx.id}`, {
+      businessId,
+      ownerId: oldTx.ownerId,
+      txId: oldTx.id,
+      itemIds: Array.from(stockAgg.keys()),
+      customerIds: touchedCustomers,
+      shiftId: touchedShift,
+    });
   }
 }
 
