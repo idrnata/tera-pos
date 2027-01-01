@@ -61,6 +61,11 @@
         "qrisFeeEnabled": { "type": "boolean" },
         "qrisFeeType": { "type": "string", "enum": ["", "fixed", "percentage"] },
         "qrisFeeValue": { "type": "number" },
+        "publicCatalogEnabled": { "type": "boolean" },
+        "publicCatalogWhatsapp": { "type": "string", "maxLength": 60 },
+        "publicCatalogTagline": { "type": "string", "maxLength": 240 },
+        "publicCatalogAllowDelivery": { "type": "boolean" },
+        "publicCatalogAllowPickup": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -75,6 +80,8 @@
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "minLength": 1, "maxLength": 140 },
         "category": { "type": "string", "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 600 },
+        "imageUrl": { "type": "string", "maxLength": 120000 },
         "mode": { "type": "string", "enum": ["direct", "recipe", "service"] },
         "unit": { "type": "string", "minLength": 1, "maxLength": 24 },
         "allowDecimal": { "type": "boolean" },
@@ -338,6 +345,77 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["authUid", "businessId", "ownerId", "staffId", "businessCode", "username", "name", "role", "maxDiscountPercent", "canViewHpp", "active", "createdAt", "updatedAt"]
+    },
+    "PublicStorefront": {
+      "title": "PublicStorefront",
+      "description": "Publicly readable storefront metadata without sensitive financial or owner PII.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessCode": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9][a-z0-9\\-]{1,30}[a-z0-9]$" },
+        "enabled": { "type": "boolean" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 500 },
+        "whatsappNumber": { "type": "string", "maxLength": 60 },
+        "tagline": { "type": "string", "maxLength": 240 },
+        "allowDelivery": { "type": "boolean" },
+        "allowPickup": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "businessCode", "enabled", "name", "allowDelivery", "allowPickup", "updatedAt"]
+    },
+    "PublicCatalogProduct": {
+      "title": "PublicCatalogProduct",
+      "description": "Sanitized catalog item exposed in public storefront (excludes HPP, batches, and suppliers).",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 600 },
+        "imageUrl": { "type": "string", "maxLength": 120000 },
+        "mode": { "type": "string", "enum": ["direct", "recipe", "service"] },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "allowDecimal": { "type": "boolean" },
+        "minOrder": { "type": "number" },
+        "price": { "type": "number" },
+        "available": { "type": "boolean" },
+        "taxable": { "type": "boolean" },
+        "discountable": { "type": "boolean" },
+        "isPassThrough": { "type": "boolean" },
+        "variants": { "type": "array" },
+        "priceTiers": { "type": "array" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "name", "mode", "unit", "price", "available", "active", "updatedAt"]
+    },
+    "PublicOrder": {
+      "title": "PublicOrder",
+      "description": "Online customer order submitted via public storefront pending store confirmation and FIFO deduction.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeSlug": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9][a-z0-9\\-]{1,30}[a-z0-9]$" },
+        "orderCode": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "minLength": 6, "maxLength": 40 },
+        "customerAddress": { "type": "string", "maxLength": 400 },
+        "fulfillment": { "type": "string", "enum": ["delivery", "pickup"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "lines": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "estimatedTotal": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "cancelled"] },
+        "convertedTransactionId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "storeSlug", "orderCode", "customerName", "customerPhone", "fulfillment", "lines", "subtotal", "estimatedTotal", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -392,6 +470,18 @@
     "/staffMemberships/{memberUid}": {
       "schema": { "$ref": "#/entities/StaffMembership" },
       "description": "Role-based staff membership index keyed by Firebase Auth UID."
+    },
+    "/publicStorefronts/{slug}": {
+      "schema": { "$ref": "#/entities/PublicStorefront" },
+      "description": "Public storefront directory entry keyed by normalized businessCode."
+    },
+    "/publicStorefronts/{slug}/products/{itemId}": {
+      "schema": { "$ref": "#/entities/PublicCatalogProduct" },
+      "description": "Sanitized public catalog items readable by shoppers when storefront is enabled."
+    },
+    "/businesses/{businessId}/publicOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/PublicOrder" },
+      "description": "Online catalog orders pending store confirmation before FIFO stock deduction."
     }
   }
 }

@@ -15,6 +15,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import type {
+  BillingLine,
   Business,
   CatalogItem,
   Customer,
@@ -22,6 +23,12 @@ import type {
   InventoryMovement,
   PaymentEntry,
   PaymentStatus,
+  PublicCatalogProduct,
+  PublicCatalogProductVariant,
+  PublicOrder,
+  PublicOrderFulfillment,
+  PublicOrderLine,
+  PublicStorefront,
   PurchaseLine,
   Quotation,
   Shift,
@@ -40,11 +47,12 @@ import {
   applyFifoSaleToItems,
   calculateBilling,
   consumeFifoBatches,
+  defaultBillingSettingsFromBusiness,
   reconcileFifoEditToItems,
   restoreFifoSaleToItems,
   roundQty,
 } from './calculator';
-import { makeId } from './crypto';
+import { formatDocNumber, makeId } from './crypto';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import type { SampleSeedTemplate } from './sampleData';
@@ -100,7 +108,7 @@ function safeNum(value: unknown, fallback = 0): number {
 }
 
 const ALLOWED_ITEM_KEYS = new Set([
-  'id', 'businessId', 'ownerId', 'name', 'category', 'mode', 'unit', 'allowDecimal', 'minOrder',
+  'id', 'businessId', 'ownerId', 'name', 'category', 'description', 'imageUrl', 'mode', 'unit', 'allowDecimal', 'minOrder',
   'buyUnit', 'buyToBaseFactor', 'barcode', 'price', 'hpp', 'manualHpp',
   'stock', 'minStock', 'costBatches', 'lastPurchaseCost', 'previousPurchaseCost', 'yieldPercent', 'directCost',
   'taxable', 'discountable', 'pphApplicable', 'isPassThrough', 'active',
@@ -423,9 +431,27 @@ export async function updateBusiness(
 export async function deleteBusiness(uid: string, businessId: string): Promise<void> {
   const path = `businesses/${businessId}`;
   try {
+    let businessSlug = '';
+    try {
+      const bizSnap = await getDoc(doc(db, 'businesses', businessId));
+      if (bizSnap.exists()) {
+        businessSlug = normalizeBusinessCode(String(bizSnap.data()?.businessCode || ''));
+      }
+    } catch {
+      // Ignore slug lookup error
+    }
+
     // Delete client-deletable subcollections in batches before removing the parent business doc.
     // Immutable audit collections (transactions, inventoryMovements, shifts) are kept protected by rules.
-    const deletableCols = ['items', 'customers', 'suppliers', 'purchases', 'expenses', 'staff'] as const;
+    const deletableCols = [
+      'items',
+      'customers',
+      'suppliers',
+      'purchases',
+      'expenses',
+      'staff',
+      'publicOrders',
+    ] as const;
     const refsToDelete = [];
 
     for (const sub of deletableCols) {
@@ -452,6 +478,28 @@ export async function deleteBusiness(uid: string, businessId: string): Promise<v
     for (const d of membershipSnap.docs) {
       if (d.data().businessId === businessId) {
         refsToDelete.push(d.ref);
+      }
+    }
+
+    if (isValidBusinessCode(businessSlug)) {
+      try {
+        const pubProducts = await getDocs(
+          query(
+            collection(db, 'publicStorefronts', businessSlug, 'products'),
+            where('ownerId', '==', uid),
+            limit(500)
+          )
+        );
+        for (const d of pubProducts.docs) {
+          refsToDelete.push(d.ref);
+        }
+        const storefrontRef = doc(db, 'publicStorefronts', businessSlug);
+        const storefrontSnap = await getDoc(storefrontRef);
+        if (storefrontSnap.exists() && storefrontSnap.data()?.businessId === businessId) {
+          refsToDelete.push(storefrontRef);
+        }
+      } catch {
+        // Ignore if publicStorefront doesn't exist
       }
     }
 
@@ -555,6 +603,7 @@ export interface BusinessBundle {
   expenses: Expense[];
   shifts: Shift[];
   staff: StaffMember[];
+  publicOrders: PublicOrder[];
 }
 
 export async function fetchBusinessBundle(
@@ -595,19 +644,31 @@ export async function fetchBusinessBundle(
   const canReadCashier = canReadFull || role === 'cashier';
   const canReadStaff = canReadCashier || role === 'staff';
 
-  const [items, customers, suppliers, quotations, transactions, movements, purchases, expenses, shifts, staff] =
-    await Promise.all([
-      loadCol<CatalogItem>('items', 200),
-      canReadCashier ? loadCol<Customer>('customers', 150) : Promise.resolve([]),
-      canReadFull ? loadCol<Supplier>('suppliers', 100) : Promise.resolve([]),
-      canReadCashier ? loadCol<Quotation>('quotations', 100) : Promise.resolve([]),
-      canReadStaff ? loadCol<Transaction>('transactions', 150) : Promise.resolve([]),
-      canReadFull ? loadCol<InventoryMovement>('inventoryMovements', 120) : Promise.resolve([]),
-      canReadFull ? loadCol<SupplierPurchase>('purchases', 120) : Promise.resolve([]),
-      canReadFull ? loadCol<Expense>('expenses', 120) : Promise.resolve([]),
-      canReadCashier ? loadCol<Shift>('shifts', 60) : Promise.resolve([]),
-      canReadFull ? loadCol<StaffMember>('staff', 50) : Promise.resolve([]),
-    ]);
+  const [
+    items,
+    customers,
+    suppliers,
+    quotations,
+    transactions,
+    movements,
+    purchases,
+    expenses,
+    shifts,
+    staff,
+    publicOrders,
+  ] = await Promise.all([
+    loadCol<CatalogItem>('items', 200),
+    canReadCashier ? loadCol<Customer>('customers', 150) : Promise.resolve([]),
+    canReadFull ? loadCol<Supplier>('suppliers', 100) : Promise.resolve([]),
+    canReadCashier ? loadCol<Quotation>('quotations', 100) : Promise.resolve([]),
+    canReadStaff ? loadCol<Transaction>('transactions', 150) : Promise.resolve([]),
+    canReadFull ? loadCol<InventoryMovement>('inventoryMovements', 120) : Promise.resolve([]),
+    canReadFull ? loadCol<SupplierPurchase>('purchases', 120) : Promise.resolve([]),
+    canReadFull ? loadCol<Expense>('expenses', 120) : Promise.resolve([]),
+    canReadCashier ? loadCol<Shift>('shifts', 60) : Promise.resolve([]),
+    canReadFull ? loadCol<StaffMember>('staff', 50) : Promise.resolve([]),
+    canReadCashier ? loadCol<PublicOrder>('publicOrders', 100) : Promise.resolve([]),
+  ]);
 
   const toMillis = (v: unknown): number => {
     if (!v) return 0;
@@ -635,6 +696,7 @@ export async function fetchBusinessBundle(
     expenses: byCreatedDesc(expenses),
     shifts: byCreatedDesc(shifts),
     staff: byCreatedDesc(staff),
+    publicOrders: byCreatedDesc(publicOrders),
   };
 }
 
@@ -2435,4 +2497,503 @@ export async function fetchAllBusinessesAdmin(): Promise<Business[]> {
     handleFirestoreError(err, OperationType.LIST, path);
   }
 }
+
+// ---- Public Storefront (Katalog Publik) & Online Orders ----
+function computePublicVariantState(item: CatalogItem): {
+  variants?: PublicCatalogProductVariant[];
+  available: boolean;
+} {
+  if (!Array.isArray(item.variants) || item.variants.length === 0) {
+    const available = item.active && (item.mode !== 'direct' || safeNum(item.stock, 0) > 0);
+    return { available };
+  }
+
+  const variants: PublicCatalogProductVariant[] = item.variants.slice(0, 60).map((v) => {
+    const baseVarPrice =
+      typeof v.price === 'number' && Number.isFinite(v.price)
+        ? v.price
+        : Math.max(0, Math.round(safeNum(item.price, 0) + safeNum(v.priceDelta, 0)));
+    const onlineVarPrice = v.channelPrices?.online;
+    const effectivePrice =
+      typeof onlineVarPrice === 'number' && Number.isFinite(onlineVarPrice) && onlineVarPrice > 0
+        ? Math.round(onlineVarPrice)
+        : Math.max(0, Math.round(baseVarPrice));
+    const varStock = typeof v.stock === 'number' ? v.stock : safeNum(item.stock, 0);
+    const varAvailable = item.active && (item.mode !== 'direct' || varStock > 0);
+    return {
+      id: v.id,
+      name: v.name,
+      price: effectivePrice,
+      available: varAvailable,
+      ...(Array.isArray(v.priceTiers) && v.priceTiers.length > 0
+        ? { priceTiers: v.priceTiers.slice(0, 30) }
+        : {}),
+    };
+  });
+
+  const available = item.active && variants.some((v) => v.available);
+  return { variants, available };
+}
+
+export function buildPublicProductPayload(
+  item: CatalogItem,
+  ownerId: string,
+  businessId: string
+): Omit<PublicCatalogProduct, 'updatedAt'> {
+  const { variants, available } = computePublicVariantState(item);
+  const onlineBasePrice = item.channelPrices?.online;
+  const effectiveBasePrice =
+    typeof onlineBasePrice === 'number' && Number.isFinite(onlineBasePrice) && onlineBasePrice > 0
+      ? Math.round(onlineBasePrice)
+      : Math.max(0, Math.round(safeNum(item.price, 0)));
+
+  return {
+    id: item.id,
+    businessId,
+    ownerId,
+    name: clampText(item.name, 140),
+    category: item.category ? clampText(item.category, 60) : undefined,
+    description: item.description ? clampText(item.description, 600) : undefined,
+    imageUrl: item.imageUrl ? clampText(item.imageUrl, 120000) : undefined,
+    mode: item.mode,
+    unit: clampText(item.unit || 'pcs', 24) || 'pcs',
+    allowDecimal: Boolean(item.allowDecimal),
+    minOrder: typeof item.minOrder === 'number' && item.minOrder > 0 ? item.minOrder : 1,
+    price: effectiveBasePrice,
+    available,
+    taxable: item.taxable ?? false,
+    discountable: item.discountable ?? true,
+    isPassThrough: item.isPassThrough ?? false,
+    variants,
+    priceTiers:
+      Array.isArray(item.priceTiers) && item.priceTiers.length > 0
+        ? item.priceTiers.slice(0, 30)
+        : undefined,
+    active: Boolean(item.active),
+  };
+}
+
+export function buildPublicStorefrontDoc(business: Business): PublicStorefront {
+  const slug = normalizeBusinessCode(business.businessCode || '');
+  return {
+    id: slug,
+    businessId: business.id,
+    ownerId: business.ownerId,
+    businessCode: slug,
+    enabled: Boolean(business.publicCatalogEnabled),
+    name: clampText(business.name, 120),
+    category: business.category ? clampText(business.category, 120) : undefined,
+    address: business.address ? clampText(business.address, 500) : undefined,
+    whatsappNumber: clampText(
+      (business.publicCatalogWhatsapp || business.phone || '').trim(),
+      60
+    ) || undefined,
+    tagline: business.publicCatalogTagline
+      ? clampText(business.publicCatalogTagline, 240)
+      : undefined,
+    allowDelivery: business.publicCatalogAllowDelivery ?? true,
+    allowPickup: business.publicCatalogAllowPickup ?? true,
+  };
+}
+
+export async function syncPublicStorefrontAll(
+  business: Business,
+  items: CatalogItem[],
+  oldSlug?: string
+): Promise<void> {
+  const slug = normalizeBusinessCode(business.businessCode || '');
+  if (!isValidBusinessCode(slug)) return;
+  const storefrontRef = doc(db, 'publicStorefronts', slug);
+  const storefrontData = clean({
+    ...buildPublicStorefrontDoc(business),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await setDoc(storefrontRef, storefrontData);
+
+    // Disable old storefront if businessCode changed
+    const normalizedOld = oldSlug ? normalizeBusinessCode(oldSlug) : '';
+    if (normalizedOld && normalizedOld !== slug && isValidBusinessCode(normalizedOld)) {
+      try {
+        const oldRef = doc(db, 'publicStorefronts', normalizedOld);
+        const oldSnap = await getDoc(oldRef);
+        if (oldSnap.exists() && oldSnap.data()?.businessId === business.id) {
+          await setDoc(
+            oldRef,
+            clean({
+              ...oldSnap.data(),
+              enabled: false,
+              updatedAt: serverTimestamp(),
+            })
+          );
+        }
+      } catch {
+        // Ignore non-critical cleanup failure on old slug
+      }
+    }
+
+    if (!business.publicCatalogEnabled) return;
+
+    // Sync active/all items to publicStorefronts/{slug}/products in batches
+    const itemChunks: CatalogItem[][] = [];
+    for (let i = 0; i < items.length; i += 250) {
+      itemChunks.push(items.slice(i, i + 250));
+    }
+    for (const chunk of itemChunks) {
+      const batch = writeBatch(db);
+      for (const it of chunk) {
+        const payload = clean({
+          ...buildPublicProductPayload(it, business.ownerId, business.id),
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'publicStorefronts', slug, 'products', it.id), payload);
+      }
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `publicStorefronts/${slug}`);
+  }
+}
+
+export async function syncPublicProductItem(business: Business, item: CatalogItem): Promise<void> {
+  if (!business.publicCatalogEnabled) return;
+  const slug = normalizeBusinessCode(business.businessCode || '');
+  if (!isValidBusinessCode(slug)) return;
+  try {
+    const payload = clean({
+      ...buildPublicProductPayload(item, business.ownerId, business.id),
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(doc(db, 'publicStorefronts', slug, 'products', item.id), payload);
+  } catch {
+    // Keep internal item mutation resilient if storefront wasn't initialized yet
+  }
+}
+
+export async function deletePublicProductItem(business: Business, itemId: string): Promise<void> {
+  const slug = normalizeBusinessCode(business.businessCode || '');
+  if (!isValidBusinessCode(slug)) return;
+  try {
+    await deleteDoc(doc(db, 'publicStorefronts', slug, 'products', itemId));
+  } catch {
+    // Ignore if product doesn't exist in public storefront
+  }
+}
+
+export async function syncPublicProductsAvailability(
+  business: Business,
+  touchedItems: CatalogItem[]
+): Promise<void> {
+  if (!business.publicCatalogEnabled || touchedItems.length === 0) return;
+  const slug = normalizeBusinessCode(business.businessCode || '');
+  if (!isValidBusinessCode(slug)) return;
+  for (const it of touchedItems) {
+    try {
+      const { variants, available } = computePublicVariantState(it);
+      const patch = clean({
+        available,
+        ...(variants ? { variants } : {}),
+        updatedAt: serverTimestamp(),
+      });
+      await updateDoc(doc(db, 'publicStorefronts', slug, 'products', it.id), patch);
+    } catch {
+      // Non-blocking: ignore if product doc doesn't exist yet on storefront
+    }
+  }
+}
+
+export async function fetchPublicStorefrontBundle(
+  slug: string
+): Promise<{ storefront: PublicStorefront; products: PublicCatalogProduct[] } | null> {
+  const cleanSlug = normalizeBusinessCode(slug);
+  if (!isValidBusinessCode(cleanSlug)) return null;
+  const storefrontPath = `publicStorefronts/${cleanSlug}`;
+  try {
+    const sfSnap = await getDoc(doc(db, 'publicStorefronts', cleanSlug));
+    if (!sfSnap.exists()) return null;
+    const storefront = { id: sfSnap.id, ...(sfSnap.data() as Omit<PublicStorefront, 'id'>) };
+    if (!storefront.enabled) return { storefront, products: [] };
+
+    const prodSnap = await getDocs(
+      query(
+        collection(db, 'publicStorefronts', cleanSlug, 'products'),
+        where('active', '==', true),
+        limit(200)
+      )
+    );
+    const products = prodSnap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<PublicCatalogProduct, 'id'>) }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'id'));
+    return { storefront, products };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, storefrontPath);
+  }
+}
+
+export async function submitPublicOrder(params: {
+  storefront: PublicStorefront;
+  customerName: string;
+  customerPhone: string;
+  customerAddress?: string;
+  fulfillment: PublicOrderFulfillment;
+  notes?: string;
+  lines: PublicOrderLine[];
+}): Promise<PublicOrder> {
+  const { storefront, customerName, customerPhone, customerAddress, fulfillment, notes, lines } =
+    params;
+  const orderId = makeId('ord');
+  const suffix = orderId.slice(-5).toUpperCase();
+  const orderCode = `WEB-${suffix}`;
+  const cleanLines = lines.slice(0, 50).map((l) => ({
+    ...l,
+    notes: l.notes ? clampText(l.notes, 200) : undefined,
+  }));
+  const subtotal = Math.max(
+    0,
+    Math.round(cleanLines.reduce((sum, l) => sum + safeNum(l.unitPrice) * safeNum(l.effectiveQty), 0))
+  );
+  const cleanAddr =
+    fulfillment === 'delivery' ? clampText((customerAddress || '').trim(), 400) : undefined;
+
+  const orderDoc: Omit<PublicOrder, 'createdAt' | 'updatedAt'> = {
+    id: orderId,
+    businessId: storefront.businessId,
+    ownerId: storefront.ownerId,
+    storeSlug: storefront.businessCode,
+    orderCode,
+    customerName: clampText(customerName.trim(), 120),
+    customerPhone: clampText(customerPhone.trim(), 40),
+    customerAddress: cleanAddr,
+    fulfillment,
+    notes: notes?.trim() ? clampText(notes.trim(), 400) : undefined,
+    lines: cleanLines,
+    subtotal,
+    estimatedTotal: subtotal,
+    status: 'pending',
+  };
+
+  const path = `businesses/${storefront.businessId}/publicOrders/${orderId}`;
+  try {
+    await setDoc(
+      doc(db, 'businesses', storefront.businessId, 'publicOrders', orderId),
+      clean({
+        ...orderDoc,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    return {
+      ...orderDoc,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function confirmPublicOrderAtomic(params: {
+  uid: string;
+  business: Business;
+  order: PublicOrder;
+  catalogItems: CatalogItem[];
+  cashierName: string;
+  activeShift?: Shift | null;
+  customer?: Customer | null;
+}): Promise<string> {
+  const { uid, business, order, catalogItems, cashierName, activeShift, customer } = params;
+  const txId = makeId('trx');
+  const batch = writeBatch(db);
+
+  const mappedLines: BillingLine[] = order.lines.map((ol) => {
+    const cat = catalogItems.find((c) => c.id === ol.itemId);
+    const matchedVar =
+      ol.variantId && Array.isArray(cat?.variants)
+        ? cat?.variants.find((v) => v.id === ol.variantId)
+        : undefined;
+    const baseHpp = matchedVar
+      ? typeof matchedVar.hpp === 'number'
+        ? matchedVar.hpp
+        : safeNum(cat?.hpp, 0) + safeNum(matchedVar.hppDelta, 0)
+      : safeNum(cat?.hpp, 0);
+
+    return {
+      id: makeId('lin'),
+      itemId: ol.itemId,
+      name: ol.name,
+      mode: ol.mode,
+      unit: ol.unit,
+      qty: ol.qty,
+      minOrder: ol.minOrder || 1,
+      effectiveQty: ol.effectiveQty,
+      variantId: ol.variantId,
+      variantName: ol.variantName,
+      unitPrice: ol.unitPrice,
+      unitHpp: Math.max(0, Math.round(baseHpp)),
+      discountType: 'percent',
+      discountValue: 0,
+      taxable: ol.taxable,
+      discountable: ol.discountable,
+      pphApplicable: cat?.pphApplicable ?? false,
+      isPassThrough: ol.isPassThrough,
+      notes: ol.notes,
+    };
+  });
+
+  const billingSettings = {
+    ...defaultBillingSettingsFromBusiness(business),
+    notaDiscountType: 'percent' as const,
+    notaDiscountValue: 0,
+  };
+
+  const fifoSale = applyFifoSaleToItems(catalogItems, mappedLines);
+  const finalSummary = calculateBilling(fifoSale.updatedLines, [], billingSettings);
+  const docNumber = formatDocNumber(business.prefixOrder || 'ORD', business.nextSequence ?? 1);
+  const fulfillmentLabel =
+    order.fulfillment === 'delivery'
+      ? `Diantar: ${order.customerAddress || '-'}`
+      : 'Ambil di Toko';
+  const combinedNotes = [
+    `Katalog Online ${order.orderCode}`,
+    fulfillmentLabel,
+    order.notes?.trim() ? `Catatan: ${order.notes.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
+  batch.set(
+    doc(db, 'businesses', business.id, 'transactions', txId),
+    clean({
+      businessId: business.id,
+      ownerId: uid,
+      docNumber: clampText(docNumber, 64),
+      docType: 'order',
+      channel: 'online',
+      customerId: customer?.id,
+      customerName: clampText(order.customerName, 120),
+      customerPhone: clampText(order.customerPhone, 40),
+      tableOrRef: clampText(order.orderCode, 80),
+      orderStatus: clampText(business.orderStatuses?.[0] || 'Masuk', 60),
+      lines: fifoSale.updatedLines,
+      charges: [],
+      settings: billingSettings,
+      summary: finalSummary,
+      payments: [],
+      paidTotal: 0,
+      balanceDue: Math.round(finalSummary.grandTotal),
+      paymentStatus: finalSummary.grandTotal <= 0 ? 'paid' : 'unpaid',
+      notes: clampText(combinedNotes, 500),
+      shiftId: activeShift && activeShift.status === 'open' ? activeShift.id : undefined,
+      cashierName: clampText(cashierName || 'Owner', 120),
+      voided: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  batch.update(doc(db, 'businesses', business.id), {
+    nextSequence: Math.max(1, Math.round(safeNum(business.nextSequence, 1))) + 1,
+    updatedAt: serverTimestamp(),
+  });
+
+  for (const it of fifoSale.touchedItems) {
+    const itemRef = doc(db, 'businesses', business.id, 'items', it.id);
+    if (Array.isArray(it.variants) && it.variants.some((v) => typeof v.stock === 'number')) {
+      batch.update(
+        itemRef,
+        clean({
+          variants: it.variants,
+          stock: safeNum(it.stock),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } else {
+      batch.update(
+        itemRef,
+        clean({
+          stock: safeNum(it.stock),
+          hpp: safeNum(it.hpp),
+          costBatches: it.costBatches ?? [],
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  }
+
+  for (const mov of fifoSale.movements) {
+    const movId = makeId('mov');
+    batch.set(
+      doc(db, 'businesses', business.id, 'inventoryMovements', movId),
+      clean({
+        businessId: business.id,
+        ownerId: uid,
+        itemId: clampText(mov.itemId, 128),
+        itemName: clampText(mov.itemName, 140),
+        type: 'sale',
+        qtyDelta: -safeNum(mov.qty),
+        unit: clampText(mov.unit, 24),
+        unitCost: safeNum(mov.unitCost),
+        totalCost: safeNum(mov.totalCost),
+        newAvgHpp: safeNum(mov.newActiveHpp),
+        newStock: safeNum(mov.newStock),
+        referenceDoc: clampText(docNumber, 80),
+        notes: clampText(`Pesanan Online ${order.orderCode}`, 300),
+        createdBy: clampText(cashierName || 'Owner', 120),
+        createdAt: serverTimestamp(),
+      })
+    );
+  }
+
+  if (customer && finalSummary.grandTotal > 0) {
+    batch.update(doc(db, 'businesses', business.id, 'customers', customer.id), {
+      receivableBalance: Math.max(
+        0,
+        Math.round((customer.receivableBalance || 0) + finalSummary.grandTotal)
+      ),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  batch.update(doc(db, 'businesses', business.id, 'publicOrders', order.id), {
+    status: 'confirmed',
+    convertedTransactionId: txId,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    await syncPublicProductsAvailability(business, fifoSale.touchedItems);
+    return txId;
+  } catch (err) {
+    await reportBatchError(
+      err,
+      OperationType.WRITE,
+      `businesses/${business.id}/publicOrders/${order.id}`,
+      {
+        businessId: business.id,
+        ownerId: uid,
+        itemIds: fifoSale.touchedItems.map((it) => it.id),
+        customerIds: customer ? [customer.id] : [],
+        shiftId: activeShift && activeShift.status === 'open' ? activeShift.id : null,
+        movementCount: fifoSale.movements.length,
+        updatesBusinessSeq: true,
+      }
+    );
+    throw err;
+  }
+}
+
+export async function cancelPublicOrder(businessId: string, orderId: string): Promise<void> {
+  const path = `businesses/${businessId}/publicOrders/${orderId}`;
+  try {
+    await updateDoc(doc(db, 'businesses', businessId, 'publicOrders', orderId), {
+      status: 'cancelled',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
 

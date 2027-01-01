@@ -7,6 +7,7 @@ import type {
   Customer,
   Expense,
   InventoryMovement,
+  PublicOrder,
   Quotation,
   Shift,
   StaffMember,
@@ -95,10 +96,16 @@ export function buildTesterDataset(): TesterDataset {
   const bizCoffee: Business = {
     id: 'biz_test_coffee',
     ownerId: uid,
+    businessCode: 'kopi-sela',
     name: 'Kopi Sela & Bakehouse',
     category: 'F&B / Cafe',
     address: 'Jl. Kemang Raya No. 18, Jakarta Selatan',
     phone: '0812-8800-2211',
+    publicCatalogEnabled: true,
+    publicCatalogWhatsapp: '081288002211',
+    publicCatalogTagline: 'Buka setiap hari 08.00–21.00 WIB · Pesan online untuk diantar atau ambil di toko',
+    publicCatalogAllowDelivery: true,
+    publicCatalogAllowPickup: true,
     bankInfo: 'BCA 5270-8899-12 a.n. Kopi Sela',
     receiptFooter: 'Terima kasih telah mampir ke Kopi Sela.',
     timezone: 'Asia/Jakarta',
@@ -148,6 +155,7 @@ export function buildTesterDataset(): TesterDataset {
     ownerId: uid,
     name: 'Es Kopi Susu Aren',
     category: 'Kopi',
+    description: 'Espresso house blend dengan susu segar dan gula aren organik.',
     mode: 'recipe',
     unit: 'cup',
     allowDecimal: false,
@@ -462,6 +470,40 @@ export function buildTesterDataset(): TesterDataset {
       { id: 'stf_cof_2', businessId: bizCoffee.id, ownerId: uid, name: 'Sinta (Kasir)', role: 'cashier', maxDiscountPercent: 10, canViewHpp: false, active: true, createdAt: daysAgoIso(14), updatedAt: daysAgoIso(14) },
       { id: 'stf_cof_3', businessId: bizCoffee.id, ownerId: uid, name: 'Bima (Barista)', role: 'staff', maxDiscountPercent: 0, canViewHpp: false, active: true, createdAt: daysAgoIso(14), updatedAt: daysAgoIso(14) },
     ],
+    publicOrders: [
+      {
+        id: 'pub_cof_1',
+        businessId: bizCoffee.id,
+        ownerId: uid,
+        storeSlug: 'kopi-sela',
+        orderCode: 'WEB-8102A',
+        customerName: 'Nadia Putri',
+        customerPhone: '0813-4455-7788',
+        customerAddress: 'Jl. Bangka IX No. 12, Kemang',
+        fulfillment: 'delivery',
+        notes: 'Kurangi gula sedikit untuk kopinya.',
+        lines: [
+          {
+            itemId: cItem1.id,
+            name: cItem1.name,
+            mode: cItem1.mode,
+            unit: cItem1.unit,
+            qty: 2,
+            minOrder: 1,
+            effectiveQty: 2,
+            unitPrice: 28000,
+            taxable: true,
+            discountable: true,
+            isPassThrough: false,
+          },
+        ],
+        subtotal: 56000,
+        estimatedTotal: 56000,
+        status: 'pending',
+        createdAt: daysAgoIso(0, 10, 45),
+        updatedAt: daysAgoIso(0, 10, 45),
+      } as PublicOrder,
+    ],
   };
 
   // =========================================================================
@@ -600,6 +642,7 @@ export function buildTesterDataset(): TesterDataset {
     staff: [
       { id: 'stf_mat_1', businessId: bizMaterial.id, ownerId: uid, name: 'Indra (Pemilik)', role: 'owner', maxDiscountPercent: 100, canViewHpp: true, active: true, createdAt: daysAgoIso(20), updatedAt: daysAgoIso(20) },
     ],
+    publicOrders: [],
   };
 
   // =========================================================================
@@ -713,6 +756,7 @@ export function buildTesterDataset(): TesterDataset {
       { id: 'stf_lnd_1', businessId: bizLaundry.id, ownerId: uid, name: 'Indra (Pemilik)', role: 'owner', maxDiscountPercent: 100, canViewHpp: true, active: true, createdAt: daysAgoIso(10), updatedAt: daysAgoIso(10) },
       { id: 'stf_lnd_2', businessId: bizLaundry.id, ownerId: uid, name: 'Rini (Operator Cuci)', role: 'staff', maxDiscountPercent: 0, canViewHpp: false, active: true, createdAt: daysAgoIso(10), updatedAt: daysAgoIso(10) },
     ],
+    publicOrders: [],
   };
 
   // =========================================================================
@@ -845,6 +889,7 @@ export function buildTesterDataset(): TesterDataset {
       { id: 'stf_ntr_1', businessId: bizNotary.id, ownerId: uid, name: 'Indra (Notaris)', role: 'owner', maxDiscountPercent: 100, canViewHpp: true, active: true, createdAt: daysAgoIso(30), updatedAt: daysAgoIso(30) },
       { id: 'stf_ntr_2', businessId: bizNotary.id, ownerId: uid, name: 'Arman (Paralegal)', role: 'staff', maxDiscountPercent: 0, canViewHpp: false, active: true, createdAt: daysAgoIso(30), updatedAt: daysAgoIso(30) },
     ],
+    publicOrders: [],
   };
 
   return {

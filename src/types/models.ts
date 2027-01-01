@@ -64,6 +64,11 @@ export interface Business {
   qrisFeeEnabled?: boolean;
   qrisFeeType?: 'fixed' | 'percentage';
   qrisFeeValue?: number;
+  publicCatalogEnabled?: boolean;
+  publicCatalogWhatsapp?: string;
+  publicCatalogTagline?: string;
+  publicCatalogAllowDelivery?: boolean;
+  publicCatalogAllowPickup?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -134,6 +139,8 @@ export interface CatalogItem {
   ownerId: string;
   name: string;
   category?: string;
+  description?: string;
+  imageUrl?: string;
   mode: ItemMode;
   unit: string;
   allowDecimal?: boolean;
@@ -483,3 +490,91 @@ export interface StaffMembership {
 export type BackendProviderKind = 'firebase' | 'supabase';
 
 export type AppTab = 'home' | 'pos' | 'catalog' | 'reports' | 'business' | 'settings' | 'admin';
+
+export interface PublicStorefront {
+  id: string;
+  businessId: string;
+  ownerId: string;
+  businessCode: string;
+  enabled: boolean;
+  name: string;
+  category?: string;
+  address?: string;
+  whatsappNumber?: string;
+  tagline?: string;
+  allowDelivery: boolean;
+  allowPickup: boolean;
+  updatedAt?: unknown;
+}
+
+export interface PublicCatalogProductVariant {
+  id: string;
+  name: string;
+  price: number;
+  available: boolean;
+  priceTiers?: PriceTier[];
+}
+
+export interface PublicCatalogProduct {
+  id: string;
+  businessId: string;
+  ownerId: string;
+  name: string;
+  category?: string;
+  description?: string;
+  imageUrl?: string;
+  mode: ItemMode;
+  unit: string;
+  allowDecimal?: boolean;
+  minOrder?: number;
+  price: number;
+  available: boolean;
+  taxable?: boolean;
+  discountable?: boolean;
+  isPassThrough?: boolean;
+  variants?: PublicCatalogProductVariant[];
+  priceTiers?: PriceTier[];
+  active: boolean;
+  updatedAt?: unknown;
+}
+
+export type PublicOrderFulfillment = 'delivery' | 'pickup';
+export type PublicOrderStatus = 'pending' | 'confirmed' | 'cancelled';
+
+export interface PublicOrderLine {
+  itemId: string;
+  name: string;
+  mode: ItemMode;
+  unit: string;
+  qty: number;
+  minOrder: number;
+  effectiveQty: number;
+  variantId?: string;
+  variantName?: string;
+  unitPrice: number;
+  taxable: boolean;
+  discountable: boolean;
+  isPassThrough: boolean;
+  notes?: string;
+}
+
+export interface PublicOrder {
+  id: string;
+  businessId: string;
+  ownerId: string;
+  storeSlug: string;
+  orderCode: string;
+  customerName: string;
+  customerPhone: string;
+  customerAddress?: string;
+  fulfillment: PublicOrderFulfillment;
+  notes?: string;
+  lines: PublicOrderLine[];
+  subtotal: number;
+  estimatedTotal: number;
+  status: PublicOrderStatus;
+  convertedTransactionId?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+

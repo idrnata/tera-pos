@@ -1,10 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Copy, Eye, EyeOff, KeyRound, LogOut, QrCode, RefreshCw, Store, Trash2, Upload, UserCheck, UserX } from 'lucide-react';
+import { Check, Copy, ExternalLink, Eye, EyeOff, Globe, KeyRound, LogOut, QrCode, RefreshCw, Store, Trash2, Upload, UserCheck, UserX } from 'lucide-react';
 import { NumericInput } from '../components/NumericInput';
 import { QRISModal } from '../components/QRISModal';
 import { SearchableSelect } from '../components/SearchableSelect';
 import { hashPin } from '../lib/crypto';
-import { decodeQRFromImageFile, validateQRIS } from '../lib/qris';
+import { decodeQRFromImageFile, renderQRDataUrl, validateQRIS } from '../lib/qris';
 import { doc, getDocFromServer } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -82,6 +82,7 @@ export const SettingsView: React.FC<{
   ) => Promise<void>;
   onDeleteStaffAccount: (member: StaffMember) => Promise<void>;
   onSignOut: () => void;
+  onOpenPublicPreview?: () => void;
   onToast: (msg: string, tone?: 'success' | 'error' | 'info') => void;
 }> = ({
   business,
@@ -102,6 +103,7 @@ export const SettingsView: React.FC<{
   onUpdateStaffAccount,
   onDeleteStaffAccount,
   onSignOut,
+  onOpenPublicPreview,
   onToast,
 }) => {
   const effectiveDefaultCode = useMemo(
@@ -134,6 +136,9 @@ export const SettingsView: React.FC<{
   const [deleteBizOpen, setDeleteBizOpen] = useState(false);
   const [deletingBiz, setDeletingBiz] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedPublicUrl, setCopiedPublicUrl] = useState(false);
+  const [publicQrOpen, setPublicQrOpen] = useState(false);
+  const [publicQrDataUrl, setPublicQrDataUrl] = useState('');
 
   // Staff creation form
   const [stName, setStName] = useState('');
@@ -209,6 +214,12 @@ export const SettingsView: React.FC<{
       qrisFeeEnabled: !!cfg.qrisFeeEnabled,
       qrisFeeType: cfg.qrisFeeType === 'percentage' ? 'percentage' : 'fixed',
       qrisFeeValue: Math.max(0, Number(cfg.qrisFeeValue) || 0),
+      publicCatalogEnabled: !!cfg.publicCatalogEnabled,
+      publicCatalogWhatsapp: (cfg.publicCatalogWhatsapp || '').trim().slice(0, 60),
+      publicCatalogTagline: (cfg.publicCatalogTagline || '').trim().slice(0, 240),
+      publicCatalogAllowDelivery:
+        (cfg.publicCatalogAllowDelivery ?? true) || !(cfg.publicCatalogAllowPickup ?? true),
+      publicCatalogAllowPickup: cfg.publicCatalogAllowPickup ?? true,
     };
     const rawQris = (cfg.qrisStaticPayload || '').trim();
     if (rawQris) {
@@ -296,6 +307,8 @@ export const SettingsView: React.FC<{
           qrisStaticPayload: 4096,
           qrisMerchantName: 120,
           qrisMerchantCity: 80,
+          publicCatalogWhatsapp: 60,
+          publicCatalogTagline: 240,
         };
         for (const [k, maxLen] of Object.entries(strLimits)) {
           const v = merged[k];
@@ -314,6 +327,7 @@ export const SettingsView: React.FC<{
           'taxEnabled', 'serviceEnabled', 'serviceTaxable', 'pphEnabled',
           'roundingEnabled', 'allowStackDiscount', 'enableOrderStatus',
           'enableInvoices', 'enableShifts', 'enablePassThrough', 'qrisFeeEnabled',
+          'publicCatalogEnabled', 'publicCatalogAllowDelivery', 'publicCatalogAllowPickup',
         ];
         for (const k of boolKeys) {
           const v = merged[k];
@@ -338,6 +352,8 @@ export const SettingsView: React.FC<{
           'managerPinHash',
           'qrisStaticPayload', 'qrisMerchantName', 'qrisMerchantCity',
           'qrisFeeEnabled', 'qrisFeeType', 'qrisFeeValue',
+          'publicCatalogEnabled', 'publicCatalogWhatsapp', 'publicCatalogTagline',
+          'publicCatalogAllowDelivery', 'publicCatalogAllowPickup',
           'updatedAt',
         ]);
         const badPatchKeys = Object.keys(attemptedPatch || {}).filter((k) => !allowedKeys.has(k));
@@ -436,6 +452,8 @@ export const SettingsView: React.FC<{
           checkOptStr('qrisStaticPayload', 4096);
           checkOptStr('qrisMerchantName', 120);
           checkOptStr('qrisMerchantCity', 80);
+          checkOptStr('publicCatalogWhatsapp', 60);
+          checkOptStr('publicCatalogTagline', 240);
           checkOptBool('taxEnabled');
           checkOptBool('serviceEnabled');
           checkOptBool('serviceTaxable');
@@ -447,6 +465,9 @@ export const SettingsView: React.FC<{
           checkOptBool('enableShifts');
           checkOptBool('enablePassThrough');
           checkOptBool('qrisFeeEnabled');
+          checkOptBool('publicCatalogEnabled');
+          checkOptBool('publicCatalogAllowDelivery');
+          checkOptBool('publicCatalogAllowPickup');
           checkOptNum('serviceRate');
           checkOptNum('pphRate');
           checkOptNum('roundingStep');
@@ -531,6 +552,30 @@ export const SettingsView: React.FC<{
       window.setTimeout(() => setCopiedCode(false), 2000);
     } catch {
       onToast(`Kode Toko: ${codeToCopy}`, 'info');
+    }
+  };
+
+  const publicCatalogSlug = normalizeBusinessCode(cfg.businessCode || effectiveDefaultCode);
+  const publicCatalogUrl = `${window.location.origin}/?toko=${publicCatalogSlug}`;
+
+  const handleCopyPublicUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(publicCatalogUrl);
+      setCopiedPublicUrl(true);
+      onToast('Link Katalog Publik disalin.', 'info');
+      window.setTimeout(() => setCopiedPublicUrl(false), 2000);
+    } catch {
+      onToast(publicCatalogUrl, 'info');
+    }
+  };
+
+  const handleOpenPublicQr = async () => {
+    try {
+      const dataUrl = await renderQRDataUrl(publicCatalogUrl);
+      setPublicQrDataUrl(dataUrl);
+      setPublicQrOpen(true);
+    } catch {
+      onToast('Gagal membuat QR Code link katalog.', 'error');
     }
   };
 
@@ -844,6 +889,135 @@ export const SettingsView: React.FC<{
           )}
         </div>
 
+        {/* Katalog Publik (Etalase Online) */}
+        <div className="pt-4 border-t border-[#102120]/10 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-semibold text-[#102120] flex items-center gap-2">
+                <Globe className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+                <span>Katalog Publik (Etalase Online)</span>
+              </h4>
+              <p className="text-xs text-[#556b68] mt-1">
+                Pelanggan dapat melihat foto produk, ketersediaan, bertanya via WhatsApp, dan mengirim pesanan tanpa login.
+              </p>
+            </div>
+          </div>
+
+          <SwitchRow
+            label="Aktifkan Katalog Publik"
+            description="Terbitkan katalog produk ke link toko yang bisa dibagikan ke pelanggan."
+            checked={!!cfg.publicCatalogEnabled}
+            onChange={(v) => setCfg({ ...cfg, publicCatalogEnabled: v })}
+          />
+
+          {cfg.publicCatalogEnabled && (
+            <div className="space-y-4">
+              <div className="grid sm:grid-cols-2 gap-4">
+                <Field
+                  label="Nomor WhatsApp Toko"
+                  hint="Nomor tujuan tanya produk dan konfirmasi order. Kosongkan jika sama dengan Telepon usaha."
+                >
+                  <input
+                    type="tel"
+                    value={cfg.publicCatalogWhatsapp || ''}
+                    onChange={(e) => setCfg({ ...cfg, publicCatalogWhatsapp: e.target.value })}
+                    placeholder={cfg.phone || '0812xxxxxxxx'}
+                    className={inputCls}
+                  />
+                </Field>
+                <Field
+                  label="Info / Tagline Toko (Opsional)"
+                  hint="Tampil di header katalog pelanggan (maks. 240 karakter)."
+                >
+                  <input
+                    type="text"
+                    maxLength={240}
+                    value={cfg.publicCatalogTagline || ''}
+                    onChange={(e) => setCfg({ ...cfg, publicCatalogTagline: e.target.value })}
+                    placeholder="Contoh: Buka tiap hari 08.00–21.00 · Pesan antar area kota"
+                    className={inputCls}
+                  />
+                </Field>
+              </div>
+
+              <div className="inset-surface rounded-xl px-4 divide-y divide-[#102120]/7">
+                <SwitchRow
+                  label="Layanan Diantar ke Alamat"
+                  description="Pelanggan mengisi alamat kirim; ongkir & pembayaran diinfo toko lewat WhatsApp."
+                  checked={cfg.publicCatalogAllowDelivery ?? true}
+                  onChange={(v) =>
+                    setCfg((prev) => ({
+                      ...prev,
+                      publicCatalogAllowDelivery: v,
+                      publicCatalogAllowPickup:
+                        !v && !(prev.publicCatalogAllowPickup ?? true)
+                          ? true
+                          : (prev.publicCatalogAllowPickup ?? true),
+                    }))
+                  }
+                />
+                <SwitchRow
+                  label="Layanan Ambil di Toko"
+                  description="Pelanggan mengambil pesanan di lokasi setelah dikonfirmasi toko."
+                  checked={cfg.publicCatalogAllowPickup ?? true}
+                  onChange={(v) =>
+                    setCfg((prev) => ({
+                      ...prev,
+                      publicCatalogAllowPickup: v,
+                      publicCatalogAllowDelivery:
+                        !v && !(prev.publicCatalogAllowDelivery ?? true)
+                          ? true
+                          : (prev.publicCatalogAllowDelivery ?? true),
+                    }))
+                  }
+                />
+              </div>
+
+              <div className="inset-surface rounded-xl p-4 space-y-3">
+                <div className="text-xs font-semibold text-[#102120]">Link &amp; QR Katalog Publik</div>
+                <div className="bg-white border border-[#102120]/10 rounded-xl px-3 py-2 text-xs font-medium text-[#102120] break-all">
+                  {publicCatalogUrl}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyPublicUrl}
+                    className={secondaryBtnCls}
+                  >
+                    {copiedPublicUrl ? (
+                      <Check className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+                    ) : (
+                      <Copy className="w-4 h-4" strokeWidth={1.75} />
+                    )}
+                    <span>{copiedPublicUrl ? 'Link Disalin' : 'Salin Link'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenPublicQr}
+                    className={secondaryBtnCls}
+                  >
+                    <QrCode className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+                    <span>QR Code</span>
+                  </button>
+                  {onOpenPublicPreview && (
+                    <button
+                      type="button"
+                      onClick={onOpenPublicPreview}
+                      className={secondaryBtnCls}
+                    >
+                      <ExternalLink className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+                      <span>Pratinjau Katalog</span>
+                    </button>
+                  )}
+                </div>
+                <p className="text-xs text-[#556b68]">
+                  Klik &ldquo;Simpan Pengaturan Usaha&rdquo; di bawah untuk mempublikasikan perubahan katalog ke link ini.
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+
         <div className="pt-4 border-t border-[#102120]/8 divide-y divide-[#102120]/7">
           <SwitchRow label="Aktifkan Pajak Default" checked={cfg.taxEnabled} onChange={(v) => setCfg({ ...cfg, taxEnabled: v })} />
           <SwitchRow label="Aktifkan Biaya Layanan Default" checked={!!cfg.serviceEnabled} onChange={(v) => setCfg({ ...cfg, serviceEnabled: v })} />
@@ -979,6 +1153,44 @@ export const SettingsView: React.FC<{
         title="Pratinjau QRIS Dinamis"
         isPreview
       />
+
+      <Modal
+        open={publicQrOpen}
+        onClose={() => setPublicQrOpen(false)}
+        title="QR Code Katalog Publik"
+        subtitle={cfg.name}
+        maxWidth="max-w-sm"
+      >
+        <div className="space-y-4 text-center">
+          <div className="bg-white border border-[#102120]/10 rounded-2xl p-4 inline-flex items-center justify-center mx-auto">
+            {publicQrDataUrl ? (
+              <img
+                src={publicQrDataUrl}
+                alt={`QR Katalog ${cfg.name}`}
+                className="w-56 h-56 object-contain"
+              />
+            ) : (
+              <QrCode className="w-16 h-16 text-[#556b68]" strokeWidth={1.75} />
+            )}
+          </div>
+          <p className="text-xs text-[#556b68] break-all">{publicCatalogUrl}</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <button type="button" onClick={handleCopyPublicUrl} className={secondaryBtnCls}>
+              <Copy className="w-4 h-4" strokeWidth={1.75} />
+              <span>Salin Link</span>
+            </button>
+            {publicQrDataUrl && (
+              <a
+                href={publicQrDataUrl}
+                download={`qr-katalog-${publicCatalogSlug}.png`}
+                className={primaryBtnCls}
+              >
+                Unduh PNG
+              </a>
+            )}
+          </div>
+        </div>
+      </Modal>
 
       {/* Staff / Role management */}
       <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-4">

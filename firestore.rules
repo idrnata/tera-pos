@@ -156,6 +156,11 @@ service cloud.firestore {
         isOptBool(data, 'qrisFeeEnabled') &&
         (!( 'qrisFeeType' in data ) || data.qrisFeeType == null || (data.qrisFeeType in ['', 'fixed', 'percentage'])) &&
         isOptNumber(data, 'qrisFeeValue') &&
+        isOptBool(data, 'publicCatalogEnabled') &&
+        isOptString(data, 'publicCatalogWhatsapp', 60) &&
+        isOptString(data, 'publicCatalogTagline', 240) &&
+        isOptBool(data, 'publicCatalogAllowDelivery') &&
+        isOptBool(data, 'publicCatalogAllowPickup') &&
         data.updatedAt is timestamp;
     }
 
@@ -181,13 +186,18 @@ service cloud.firestore {
         (!( 'qrisStaticPayload' in affected ) || isOptString(data, 'qrisStaticPayload', 4096)) &&
         (!( 'qrisMerchantName' in affected ) || isOptString(data, 'qrisMerchantName', 120)) &&
         (!( 'qrisMerchantCity' in affected ) || isOptString(data, 'qrisMerchantCity', 80)) &&
+        (!( 'publicCatalogEnabled' in affected ) || isOptBool(data, 'publicCatalogEnabled')) &&
+        (!( 'publicCatalogWhatsapp' in affected ) || isOptString(data, 'publicCatalogWhatsapp', 60)) &&
+        (!( 'publicCatalogTagline' in affected ) || isOptString(data, 'publicCatalogTagline', 240)) &&
+        (!( 'publicCatalogAllowDelivery' in affected ) || isOptBool(data, 'publicCatalogAllowDelivery')) &&
+        (!( 'publicCatalogAllowPickup' in affected ) || isOptBool(data, 'publicCatalogAllowPickup')) &&
         data.updatedAt is timestamp;
     }
 
     function isValidCatalogItem(data, businessId) {
       return data.keys().hasAll(['businessId', 'ownerId', 'name', 'mode', 'unit', 'price', 'hpp', 'active', 'updatedAt']) &&
         data.keys().hasOnly([
-          'id', 'businessId', 'ownerId', 'name', 'category', 'mode', 'unit', 'allowDecimal', 'minOrder',
+          'id', 'businessId', 'ownerId', 'name', 'category', 'description', 'imageUrl', 'mode', 'unit', 'allowDecimal', 'minOrder',
           'buyUnit', 'buyToBaseFactor', 'barcode', 'price', 'hpp', 'manualHpp',
           'stock', 'minStock', 'costBatches', 'lastPurchaseCost', 'previousPurchaseCost', 'yieldPercent', 'directCost',
           'taxable', 'discountable', 'pphApplicable', 'isPassThrough', 'active',
@@ -198,6 +208,8 @@ service cloud.firestore {
         data.ownerId is string && isValidId(data.ownerId) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
         isOptString(data, 'category', 60) &&
+        isOptString(data, 'description', 600) &&
+        isOptString(data, 'imageUrl', 120000) &&
         data.mode in ['direct', 'recipe', 'service'] &&
         data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24 &&
         isOptBool(data, 'allowDecimal') &&
@@ -236,6 +248,8 @@ service cloud.firestore {
         (!( 'id' in affected ) || isOptString(data, 'id', 128)) &&
         (!( 'name' in affected ) || (data.name is string && data.name.size() >= 1 && data.name.size() <= 140)) &&
         (!( 'category' in affected ) || isOptString(data, 'category', 60)) &&
+        (!( 'description' in affected ) || isOptString(data, 'description', 600)) &&
+        (!( 'imageUrl' in affected ) || isOptString(data, 'imageUrl', 120000)) &&
         (!( 'mode' in affected ) || (data.mode in ['direct', 'recipe', 'service'])) &&
         (!( 'unit' in affected ) || (data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24)) &&
         (!( 'allowDecimal' in affected ) || isOptBool(data, 'allowDecimal')) &&
@@ -593,6 +607,90 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 3 && slug.size() <= 32 && slug.matches('^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$');
+    }
+
+    function isValidPublicStorefront(data, slug) {
+      return data.keys().hasAll(['businessId', 'ownerId', 'businessCode', 'enabled', 'name', 'allowDelivery', 'allowPickup', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'businessId', 'ownerId', 'businessCode', 'enabled', 'name', 'category',
+          'address', 'whatsappNumber', 'tagline', 'allowDelivery', 'allowPickup', 'updatedAt'
+        ]) &&
+        isOptString(data, 'id', 64) &&
+        data.businessId is string && isValidId(data.businessId) &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.businessCode is string && data.businessCode == slug && isValidSlug(data.businessCode) &&
+        data.enabled is bool &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        isOptString(data, 'category', 120) &&
+        isOptString(data, 'address', 500) &&
+        isOptString(data, 'whatsappNumber', 60) &&
+        isOptString(data, 'tagline', 240) &&
+        data.allowDelivery is bool &&
+        data.allowPickup is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProduct(data) {
+      return data.keys().hasAll(['businessId', 'ownerId', 'name', 'mode', 'unit', 'price', 'available', 'active', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'businessId', 'ownerId', 'name', 'category', 'description', 'imageUrl',
+          'mode', 'unit', 'allowDecimal', 'minOrder', 'price', 'available',
+          'taxable', 'discountable', 'isPassThrough', 'variants', 'priceTiers', 'active', 'updatedAt'
+        ]) &&
+        isOptString(data, 'id', 128) &&
+        data.businessId is string && isValidId(data.businessId) &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+        isOptString(data, 'category', 60) &&
+        isOptString(data, 'description', 600) &&
+        isOptString(data, 'imageUrl', 120000) &&
+        data.mode in ['direct', 'recipe', 'service'] &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24 &&
+        isOptBool(data, 'allowDecimal') &&
+        isOptNumber(data, 'minOrder') &&
+        data.price is number && data.price >= 0 &&
+        data.available is bool &&
+        isOptBool(data, 'taxable') &&
+        isOptBool(data, 'discountable') &&
+        isOptBool(data, 'isPassThrough') &&
+        isOptBoundedList(data, 'variants', 60) &&
+        isOptBoundedList(data, 'priceTiers', 30) &&
+        data.active is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicOrder(data, businessId) {
+      return data.keys().hasAll([
+          'businessId', 'ownerId', 'storeSlug', 'orderCode', 'customerName', 'customerPhone',
+          'fulfillment', 'lines', 'subtotal', 'estimatedTotal', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'businessId', 'ownerId', 'storeSlug', 'orderCode', 'customerName', 'customerPhone',
+          'customerAddress', 'fulfillment', 'notes', 'lines', 'subtotal', 'estimatedTotal',
+          'status', 'convertedTransactionId', 'createdAt', 'updatedAt'
+        ]) &&
+        isOptString(data, 'id', 128) &&
+        data.businessId is string && data.businessId == businessId &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.storeSlug is string && isValidSlug(data.storeSlug) &&
+        data.orderCode is string && data.orderCode.size() >= 3 && data.orderCode.size() <= 40 &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+        data.customerPhone is string && data.customerPhone.size() >= 6 && data.customerPhone.size() <= 40 &&
+        isOptString(data, 'customerAddress', 400) &&
+        data.fulfillment in ['delivery', 'pickup'] &&
+        (data.fulfillment == 'pickup' || (data.customerAddress is string && data.customerAddress.size() >= 4)) &&
+        isOptString(data, 'notes', 400) &&
+        data.lines is list && data.lines.size() >= 1 && data.lines.size() <= 50 && data.lines[0] is map &&
+        data.subtotal is number && data.subtotal >= 0 &&
+        data.estimatedTotal is number && data.estimatedTotal >= 0 &&
+        data.status in ['pending', 'confirmed', 'cancelled'] &&
+        isOptString(data, 'convertedTransactionId', 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // ---- Collection Rules ----
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isPlatformAdmin());
@@ -659,6 +757,8 @@ service cloud.firestore {
           'managerPinHash',
           'qrisStaticPayload', 'qrisMerchantName', 'qrisMerchantCity',
           'qrisFeeEnabled', 'qrisFeeType', 'qrisFeeValue',
+          'publicCatalogEnabled', 'publicCatalogWhatsapp', 'publicCatalogTagline',
+          'publicCatalogAllowDelivery', 'publicCatalogAllowPickup',
           'createdAt', 'updatedAt'
         ]) &&
         incoming().taxEnabled is bool &&
@@ -687,6 +787,8 @@ service cloud.firestore {
               'managerPinHash',
               'qrisStaticPayload', 'qrisMerchantName', 'qrisMerchantCity',
               'qrisFeeEnabled', 'qrisFeeType', 'qrisFeeValue',
+              'publicCatalogEnabled', 'publicCatalogWhatsapp', 'publicCatalogTagline',
+              'publicCatalogAllowDelivery', 'publicCatalogAllowPickup',
               'updatedAt'
             ]) &&
             isVerified() &&
@@ -721,7 +823,7 @@ service cloud.firestore {
             ) ||
             (
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'id', 'name', 'category', 'mode', 'unit', 'allowDecimal', 'minOrder',
+                'id', 'name', 'category', 'description', 'imageUrl', 'mode', 'unit', 'allowDecimal', 'minOrder',
                 'buyUnit', 'buyToBaseFactor', 'barcode', 'price', 'hpp', 'manualHpp',
                 'stock', 'minStock', 'costBatches', 'lastPurchaseCost', 'previousPurchaseCost',
                 'yieldPercent', 'directCost',
@@ -975,6 +1077,95 @@ service cloud.firestore {
           ]);
         allow delete: if isVerified() && isValidId(businessId) && isValidId(staffId) &&
           existing().ownerId == request.auth.uid && ownsBusiness(businessId);
+      }
+
+      match /publicOrders/{orderId} {
+        allow get: if isValidId(businessId) && isValidId(orderId) &&
+          canReadBusinessChild(businessId, ('ownerId' in existing() ? existing().ownerId : ''), ['owner', 'admin', 'cashier']);
+        allow list: if isValidId(businessId) &&
+          canReadBusinessChild(businessId, ('ownerId' in existing() ? existing().ownerId : ''), ['owner', 'admin', 'cashier']);
+        allow create: if isValidId(businessId) && isValidId(orderId) &&
+          isValidPublicOrder(incoming(), businessId) &&
+          incoming().status == 'pending' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/publicStorefronts/$(incoming().storeSlug)) &&
+          get(/databases/$(database)/documents/publicStorefronts/$(incoming().storeSlug)).data.enabled == true &&
+          get(/databases/$(database)/documents/publicStorefronts/$(incoming().storeSlug)).data.businessId == businessId &&
+          get(/databases/$(database)/documents/publicStorefronts/$(incoming().storeSlug)).data.ownerId == incoming().ownerId &&
+          (
+            (incoming().fulfillment == 'delivery' && get(/databases/$(database)/documents/publicStorefronts/$(incoming().storeSlug)).data.allowDelivery == true) ||
+            (incoming().fulfillment == 'pickup' && get(/databases/$(database)/documents/publicStorefronts/$(incoming().storeSlug)).data.allowPickup == true)
+          );
+        allow update: if isValidId(businessId) && isValidId(orderId) &&
+          canUpdateBusinessChild(businessId, ('ownerId' in existing() ? existing().ownerId : ''), ['owner', 'admin', 'cashier']) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().businessId == existing().businessId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().status in ['pending', 'confirmed', 'cancelled'] &&
+          isOptString(incoming(), 'convertedTransactionId', 128) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'convertedTransactionId', 'updatedAt']);
+        allow delete: if isValidId(businessId) && isValidId(orderId) &&
+          canUpdateBusinessChild(businessId, existing().ownerId, ['owner', 'admin']);
+      }
+    }
+
+    match /publicStorefronts/{slug} {
+      allow get: if isValidSlug(slug) && (
+        resource == null ||
+        existing().enabled == true ||
+        (isSignedIn() && (existing().ownerId == request.auth.uid || ownsBusiness(existing().businessId) || isActiveStaffMember(existing().businessId, ['owner', 'admin'])))
+      );
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isPlatformAdmin());
+      allow create: if isValidSlug(slug) &&
+        isValidPublicStorefront(incoming(), slug) &&
+        canCreateForBusiness(incoming().businessId, ['owner', 'admin']) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidSlug(slug) &&
+        isValidPublicStorefront(incoming(), slug) &&
+        incoming().businessId == existing().businessId &&
+        incoming().ownerId == existing().ownerId &&
+        canUpdateBusinessChild(existing().businessId, existing().ownerId, ['owner', 'admin']) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidSlug(slug) &&
+        canUpdateBusinessChild(existing().businessId, existing().ownerId, ['owner', 'admin']);
+
+      match /products/{itemId} {
+        allow get: if isValidSlug(slug) && isValidId(itemId) && (
+          (
+            exists(/databases/$(database)/documents/publicStorefronts/$(slug)) &&
+            get(/databases/$(database)/documents/publicStorefronts/$(slug)).data.enabled == true &&
+            (resource == null || existing().active == true)
+          ) ||
+          (isSignedIn() && resource != null && (existing().ownerId == request.auth.uid || ownsBusiness(existing().businessId) || isActiveStaffMember(existing().businessId, ['owner', 'admin'])))
+        );
+        allow list: if isValidSlug(slug) && (
+          (
+            exists(/databases/$(database)/documents/publicStorefronts/$(slug)) &&
+            get(/databases/$(database)/documents/publicStorefronts/$(slug)).data.enabled == true &&
+            existing().active == true
+          ) ||
+          (isSignedIn() && (existing().ownerId == request.auth.uid || isPlatformAdmin()))
+        );
+        allow create: if isValidSlug(slug) && isValidId(itemId) &&
+          isValidPublicProduct(incoming()) &&
+          canCreateForBusiness(incoming().businessId, ['owner', 'admin']) &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidSlug(slug) && isValidId(itemId) &&
+          isValidPublicProduct(incoming()) &&
+          incoming().businessId == existing().businessId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          (
+            canUpdateBusinessChild(existing().businessId, existing().ownerId, ['owner', 'admin']) ||
+            (
+              canUpdateBusinessChild(existing().businessId, existing().ownerId, ['owner', 'admin', 'cashier']) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['available', 'variants', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidSlug(slug) && isValidId(itemId) &&
+          canUpdateBusinessChild(existing().businessId, existing().ownerId, ['owner', 'admin']);
       }
     }
   }

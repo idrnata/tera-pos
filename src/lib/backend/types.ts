@@ -5,6 +5,11 @@ import type {
   Customer,
   Expense,
   PaymentEntry,
+  PublicCatalogProduct,
+  PublicOrder,
+  PublicOrderFulfillment,
+  PublicOrderLine,
+  PublicStorefront,
   Quotation,
   Shift,
   StaffMember,
@@ -217,4 +222,30 @@ export interface BackendAdapter {
     patch: Partial<Pick<StaffMember, 'name' | 'role' | 'maxDiscountPercent' | 'canViewHpp' | 'active'>>;
   }): Promise<void>;
   deleteStaffWithMembership(params: { businessId: string; staffMember: StaffMember }): Promise<void>;
+  syncPublicStorefrontAll(business: Business, items: CatalogItem[], oldSlug?: string): Promise<void>;
+  syncPublicProductItem(business: Business, item: CatalogItem): Promise<void>;
+  deletePublicProductItem(business: Business, itemId: string): Promise<void>;
+  syncPublicProductsAvailability(business: Business, touchedItems: CatalogItem[]): Promise<void>;
+  fetchPublicStorefrontBundle(
+    slug: string
+  ): Promise<{ storefront: PublicStorefront; products: PublicCatalogProduct[] } | null>;
+  submitPublicOrder(params: {
+    storefront: PublicStorefront;
+    customerName: string;
+    customerPhone: string;
+    customerAddress?: string;
+    fulfillment: PublicOrderFulfillment;
+    notes?: string;
+    lines: PublicOrderLine[];
+  }): Promise<PublicOrder>;
+  confirmPublicOrderAtomic(params: {
+    uid: string;
+    business: Business;
+    order: PublicOrder;
+    catalogItems: CatalogItem[];
+    cashierName: string;
+    activeShift?: Shift | null;
+    customer?: Customer | null;
+  }): Promise<string>;
+  cancelPublicOrder(businessId: string, orderId: string): Promise<void>;
 }

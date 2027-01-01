@@ -7,6 +7,8 @@ import {
   CreditCard,
   LayoutGrid,
   List,
+  MapPin,
+  MessageCircle,
   Minus,
   MoreVertical,
   PauseCircle,
@@ -15,8 +17,10 @@ import {
   Printer,
   QrCode,
   Search,
+  ShoppingBag,
   ShoppingCart,
   Trash2,
+  Truck,
   Wallet,
 } from 'lucide-react';
 import { EditTransactionModal, type TransactionEditPatch } from '../components/EditTransactionModal';
@@ -27,6 +31,7 @@ import { parseRecordDate } from '../lib/dateRange';
 import { formatFirestoreErrorMessage } from '../lib/firebase';
 import { evaluateNumericExpression } from '../lib/numberInput';
 import { readStoredEnum, VIEW_STATE_KEYS, writeStoredValue } from '../lib/viewState';
+import { buildOnlineOrderMerchantReplyMessage, buildWhatsAppLink } from '../lib/whatsapp';
 import {
   calculateBilling,
   defaultBillingSettingsFromBusiness,
@@ -52,6 +57,7 @@ import type {
   DocType,
   ItemVariant,
   PaymentEntry,
+  PublicOrder,
   Shift,
   StaffMember,
   StaffRole,
@@ -237,6 +243,7 @@ export const POSView: React.FC<{
   items: CatalogItem[];
   customers: Customer[];
   transactions: Transaction[];
+  publicOrders?: PublicOrder[];
   activeShift: Shift | null;
   activeRole: StaffRole;
   maxDiscountPct: number;
@@ -251,6 +258,8 @@ export const POSView: React.FC<{
     payload: Omit<Transaction, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>;
     customer?: Customer | null;
   }) => Promise<string>;
+  onConfirmPublicOrder?: (order: PublicOrder) => Promise<string>;
+  onCancelPublicOrder?: (order: PublicOrder) => Promise<void>;
   onUpdateOrderStatus: (txId: string, orderStatus: string) => Promise<void>;
   onAddPayment: (tx: Transaction, payment: PaymentEntry, customer?: Customer | null) => Promise<void>;
   onVoidTransaction: (tx: Transaction, reason: string, customer?: Customer | null) => Promise<void>;
@@ -271,6 +280,7 @@ export const POSView: React.FC<{
   items,
   customers,
   transactions,
+  publicOrders = [],
   activeShift,
   activeRole,
   maxDiscountPct,
@@ -280,6 +290,8 @@ export const POSView: React.FC<{
   sessionName,
   onSaveCustomer,
   onCreateTransaction,
+  onConfirmPublicOrder,
+  onCancelPublicOrder,
   onUpdateOrderStatus,
   onAddPayment,
   onVoidTransaction,
@@ -291,16 +303,16 @@ export const POSView: React.FC<{
   onPreviewDoc,
   onToast,
 }) => {
-  const [subTab, setSubTab] = useState<'register' | 'history'>(() =>
+  const [subTab, setSubTab] = useState<'register' | 'online_orders' | 'history'>(() =>
     activeRole === 'staff'
       ? 'history'
-      : readStoredEnum<'register' | 'history'>(
+      : readStoredEnum<'register' | 'online_orders' | 'history'>(
           VIEW_STATE_KEYS.posSubTab,
-          ['register', 'history'],
+          ['register', 'online_orders', 'history'],
           'register'
         )
   );
-  const handleChangeSubTab = (next: 'register' | 'history') => {
+  const handleChangeSubTab = (next: 'register' | 'online_orders' | 'history') => {
     setSubTab(next);
     writeStoredValue(VIEW_STATE_KEYS.posSubTab, next);
   };
@@ -402,6 +414,18 @@ export const POSView: React.FC<{
   const [cashLogAmount, setCashLogAmount] = useState('');
   const [cashLogReason, setCashLogReason] = useState('');
   const [qrisTarget, setQrisTarget] = useState<{ amount: number; title: string } | null>(null);
+  const [busyPublicOrderId, setBusyPublicOrderId] = useState('');
+  const [cancelPublicOrderTarget, setCancelPublicOrderTarget] = useState<PublicOrder | null>(null);
+  const [showProcessedPublicOrders, setShowProcessedPublicOrders] = useState(false);
+
+  const pendingPublicOrders = useMemo(
+    () => (publicOrders || []).filter((o) => o.status === 'pending'),
+    [publicOrders]
+  );
+  const processedPublicOrders = useMemo(
+    () => (publicOrders || []).filter((o) => o.status !== 'pending'),
+    [publicOrders]
+  );
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === customerId) || null,
@@ -1156,7 +1180,7 @@ export const POSView: React.FC<{
     <div className="space-y-4">
       {/* Top toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1">
+        <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 overflow-x-auto no-scrollbar max-w-full">
           {activeRole !== 'staff' && (
             <button
               type="button"
@@ -1166,6 +1190,22 @@ export const POSView: React.FC<{
               }`}
             >
               Kasir Cepat
+            </button>
+          )}
+          {activeRole !== 'staff' && (
+            <button
+              type="button"
+              onClick={() => handleChangeSubTab('online_orders')}
+              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap inline-flex items-center gap-2 ${
+                subTab === 'online_orders' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
+              }`}
+            >
+              <span>Pesanan Online</span>
+              {pendingPublicOrders.length > 0 && (
+                <span className="px-2 py-1 rounded-md text-[11px] font-bold leading-none bg-[#0F766E] text-white tabular-nums">
+                  {pendingPublicOrders.length}
+                </span>
+              )}
             </button>
           )}
           <button
@@ -1384,6 +1424,289 @@ export const POSView: React.FC<{
                 </span>
                 <span className="text-sm font-bold">{formatRupiah(summary.grandTotal)}</span>
               </button>
+            </div>
+          )}
+        </div>
+      ) : subTab === 'online_orders' && activeRole !== 'staff' ? (
+        /* Pesanan Online (Katalog Publik) */
+        <div className="space-y-4">
+          <div className="solid-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-[#102120]">
+                Antrean Pesanan Online ({pendingPublicOrders.length})
+              </h2>
+              <p className="text-xs text-[#556b68]">
+                Stok FIFO belum terpotong saat pesanan masuk. Hubungi pelanggan via WhatsApp untuk info ongkir &amp; metode bayar, lalu konfirmasi pesanan agar masuk ke Order &amp; Riwayat.
+              </p>
+            </div>
+            {processedPublicOrders.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowProcessedPublicOrders((v) => !v)}
+                className={secondaryBtnCls}
+              >
+                {showProcessedPublicOrders
+                  ? 'Sembunyikan Riwayat'
+                  : `Riwayat Diproses (${processedPublicOrders.length})`}
+              </button>
+            )}
+          </div>
+
+          {pendingPublicOrders.length === 0 ? (
+            <EmptyState
+              icon={<ShoppingBag className="w-6 h-6" strokeWidth={1.75} />}
+              title="Belum ada pesanan online masuk"
+              description="Pesanan baru dari tautan Katalog Publik akan muncul di sini sebelum stok dipotong."
+            />
+          ) : (
+            <div className="space-y-3">
+              {pendingPublicOrders.map((order) => {
+                const waUrl = buildWhatsAppLink(
+                  order.customerPhone,
+                  buildOnlineOrderMerchantReplyMessage(business.name, order)
+                );
+                const dayKey = formatDayKey(order.createdAt, business.timezone);
+                const dateLabel = formatDateSectionLabel(dayKey, order.createdAt, business.timezone);
+                const timeLabel = formatTimeOnly(order.createdAt, business.timezone);
+
+                const stockWarnings: string[] = [];
+                for (const line of order.lines) {
+                  if (line.mode !== 'direct') continue;
+                  const cat = items.find((it) => it.id === line.itemId);
+                  if (!cat) {
+                    stockWarnings.push(`${line.name} (tidak ditemukan di katalog)`);
+                    continue;
+                  }
+                  const matchedVar = line.variantId
+                    ? cat.variants?.find((v) => v.id === line.variantId)
+                    : undefined;
+                  const availStock = Number(
+                    matchedVar
+                      ? typeof matchedVar.stock === 'number'
+                        ? matchedVar.stock
+                        : cat.stock ?? 0
+                      : cat.stock ?? 0
+                  );
+                  if (availStock < line.effectiveQty) {
+                    stockWarnings.push(
+                      `${line.name}${line.variantName ? ` — ${line.variantName}` : ''} (stok saat ini ${formatQty(availStock, !!cat.allowDecimal)} ${line.unit}, diminta ${formatQty(line.effectiveQty, !!cat.allowDecimal)} ${line.unit})`
+                    );
+                  }
+                }
+
+                const isBusyOrder = busyPublicOrderId === order.id;
+
+                return (
+                  <article key={order.id} className="solid-card rounded-2xl p-4 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-[#102120] tabular-nums">
+                            {order.orderCode}
+                          </span>
+                          <span className="px-2 py-1 rounded-lg text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200">
+                            Menunggu Konfirmasi
+                          </span>
+                          <span
+                            className={`px-2 py-1 rounded-lg text-xs font-medium inline-flex items-center gap-1 ${
+                              order.fulfillment === 'delivery'
+                                ? 'bg-[#0F766E]/10 text-[#0F766E]'
+                                : 'bg-[#f4f8f7] text-[#3c524f]'
+                            }`}
+                          >
+                            {order.fulfillment === 'delivery' ? (
+                              <>
+                                <Truck className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                                <span>Diantar ke Alamat</span>
+                              </>
+                            ) : (
+                              <>
+                                <ShoppingBag className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                                <span>Ambil di Toko</span>
+                              </>
+                            )}
+                          </span>
+                        </div>
+                        <div className="text-xs text-[#556b68]">
+                          {dateLabel}
+                          {timeLabel ? ` · ${timeLabel}` : ''}
+                        </div>
+                      </div>
+                      <div className="text-right tabular-nums">
+                        <div className="text-xs text-[#556b68]">Subtotal Produk</div>
+                        <div className="text-base font-bold text-[#102120]">
+                          {formatRupiah(order.subtotal)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="inset-surface rounded-xl p-3 space-y-2 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-[#102120] text-sm">
+                          {order.customerName}
+                        </span>
+                        <span className="text-[#3c524f] tabular-nums font-medium">
+                          {order.customerPhone}
+                        </span>
+                      </div>
+                      {order.fulfillment === 'delivery' && order.customerAddress && (
+                        <div className="flex items-start gap-2 text-[#3c524f]">
+                          <MapPin className="w-4 h-4 text-[#0F766E] shrink-0 mt-1" strokeWidth={1.75} />
+                          <span>{order.customerAddress}</span>
+                        </div>
+                      )}
+                      {order.notes && (
+                        <div className="text-[#556b68]">
+                          Catatan: <span className="text-[#102120]">{order.notes}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      {order.lines.map((line, idx) => (
+                        <div
+                          key={`${order.id}-ln-${idx}`}
+                          className="flex items-start justify-between gap-3 py-2 border-b border-[#102120]/6 last:border-b-0"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="text-sm font-medium text-[#102120]">
+                              {line.name}
+                              {line.variantName ? ` — ${line.variantName}` : ''}
+                            </div>
+                            <div className="text-xs text-[#556b68] tabular-nums">
+                              {formatQty(line.qty, true)} {line.unit} × {formatRupiah(line.unitPrice)}
+                              {line.notes ? ` · ${line.notes}` : ''}
+                            </div>
+                          </div>
+                          <div className="text-sm font-semibold text-[#102120] tabular-nums shrink-0">
+                            {formatRupiah(Math.round(line.unitPrice * line.effectiveQty))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {stockWarnings.length > 0 && (
+                      <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900 space-y-1">
+                        <div className="font-semibold">Periksa ketersediaan stok FIFO sebelum konfirmasi:</div>
+                        <ul className="list-disc pl-4 space-y-1">
+                          {stockWarnings.map((w, i) => (
+                            <li key={i}>{w}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    <div className="rounded-xl bg-[#f4f8f7] p-3 text-xs text-[#455b58]">
+                      {order.fulfillment === 'delivery'
+                        ? 'Ongkos kirim & metode pembayaran belum dicatat. Setelah konfirmasi, Anda dapat Edit nota di Order & Riwayat untuk menambah biaya kirim dan mencatat pembayaran.'
+                        : 'Metode pembayaran belum dicatat. Setelah konfirmasi, catat pembayaran atau ubah status order di tab Order & Riwayat.'}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                      {waUrl && (
+                        <a
+                          href={waUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={secondaryBtnCls}
+                        >
+                          <MessageCircle className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+                          <span>Chat WA Pelanggan</span>
+                        </a>
+                      )}
+                      {onCancelPublicOrder && (
+                        <button
+                          type="button"
+                          disabled={isBusyOrder}
+                          onClick={() => setCancelPublicOrderTarget(order)}
+                          className={`${dangerBtnCls} px-3`}
+                        >
+                          <Ban className="w-4 h-4" strokeWidth={1.75} />
+                          <span>Batalkan</span>
+                        </button>
+                      )}
+                      {onConfirmPublicOrder && (
+                        <button
+                          type="button"
+                          disabled={isBusyOrder}
+                          onClick={async () => {
+                            setBusyPublicOrderId(order.id);
+                            try {
+                              await onConfirmPublicOrder(order);
+                              handleChangeSubTab('history');
+                            } catch (err) {
+                              onToast(
+                                formatFirestoreErrorMessage(
+                                  err,
+                                  'Gagal mengonfirmasi pesanan online.'
+                                ),
+                                'error'
+                              );
+                            } finally {
+                              setBusyPublicOrderId('');
+                            }
+                          }}
+                          className={primaryBtnCls}
+                        >
+                          <CheckCircle2 className="w-4 h-4" strokeWidth={1.75} />
+                          <span>{isBusyOrder ? 'Memproses...' : 'Konfirmasi & Proses'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+
+          {showProcessedPublicOrders && processedPublicOrders.length > 0 && (
+            <div className="solid-card rounded-2xl overflow-hidden">
+              <div className="px-4 py-3 bg-[#f4f8f7] border-b border-[#102120]/8">
+                <h3 className="text-xs font-semibold text-[#556b68]">
+                  Riwayat Pesanan Online Diproses ({processedPublicOrders.length})
+                </h3>
+              </div>
+              <div className="divide-y divide-[#102120]/6">
+                {processedPublicOrders.map((order) => {
+                  const isConfirmed = order.status === 'confirmed';
+                  const timeText = formatTimeOnly(order.createdAt, business.timezone);
+                  const dayKey = formatDayKey(order.createdAt, business.timezone);
+                  const dateText = formatDateSectionLabel(dayKey, order.createdAt, business.timezone);
+                  return (
+                    <div
+                      key={order.id}
+                      className="px-4 py-3 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold text-[#102120] tabular-nums">
+                            {order.orderCode}
+                          </span>
+                          <span className="text-sm text-[#3c524f] truncate">
+                            {order.customerName}
+                          </span>
+                        </div>
+                        <div className="text-xs text-[#556b68] tabular-nums">
+                          {dateText}
+                          {timeText ? ` · ${timeText}` : ''} · {order.lines.length} baris item
+                        </div>
+                      </div>
+                      <div className="text-right space-y-1">
+                        <div className="text-sm font-semibold text-[#102120] tabular-nums">
+                          {formatRupiah(order.subtotal)}
+                        </div>
+                        <div
+                          className={`text-xs font-medium ${
+                            isConfirmed ? 'text-[#0F766E]' : 'text-rose-700'
+                          }`}
+                        >
+                          {isConfirmed ? 'Dikonfirmasi' : 'Dibatalkan'}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
@@ -2498,6 +2821,57 @@ export const POSView: React.FC<{
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Cancel Public Online Order Confirmation Modal */}
+      <Modal
+        open={!!cancelPublicOrderTarget}
+        onClose={() => setCancelPublicOrderTarget(null)}
+        title="Batalkan Pesanan Online?"
+        subtitle={
+          cancelPublicOrderTarget
+            ? `${cancelPublicOrderTarget.orderCode} · ${cancelPublicOrderTarget.customerName}`
+            : undefined
+        }
+        maxWidth="max-w-sm"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-[#3c524f]">
+            Pesanan akan ditandai dibatalkan dan tidak masuk ke Order &amp; Riwayat. Stok FIFO tidak terpotong.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setCancelPublicOrderTarget(null)}
+              className={secondaryBtnCls}
+            >
+              Kembali
+            </button>
+            <button
+              type="button"
+              disabled={!cancelPublicOrderTarget || busyPublicOrderId === cancelPublicOrderTarget?.id}
+              onClick={async () => {
+                if (!cancelPublicOrderTarget || !onCancelPublicOrder) return;
+                const target = cancelPublicOrderTarget;
+                setBusyPublicOrderId(target.id);
+                try {
+                  await onCancelPublicOrder(target);
+                  setCancelPublicOrderTarget(null);
+                } catch (err) {
+                  onToast(
+                    formatFirestoreErrorMessage(err, 'Gagal membatalkan pesanan online.'),
+                    'error'
+                  );
+                } finally {
+                  setBusyPublicOrderId('');
+                }
+              }}
+              className={dangerBtnCls}
+            >
+              {busyPublicOrderId === cancelPublicOrderTarget?.id ? 'Membatalkan...' : 'Ya, Batalkan'}
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

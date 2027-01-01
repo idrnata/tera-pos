@@ -4,7 +4,9 @@ import {
   ArrowDownToLine,
   Boxes,
   Edit3,
+  ImagePlus,
   LayoutGrid,
+  Link2,
   List,
   MoreVertical,
   Package,
@@ -15,6 +17,7 @@ import {
   TrendingDown,
   TrendingUp,
   Wrench,
+  X,
 } from 'lucide-react';
 import {
   adjustFifoStockToTarget,
@@ -41,6 +44,7 @@ import type {
   Supplier,
 } from '../types/models';
 import { readStoredEnum, VIEW_STATE_KEYS, writeStoredValue } from '../lib/viewState';
+import { compressImageFileToDataUrl, isValidImageUrlInput } from '../lib/imageUtils';
 import { NumericInput } from '../components/NumericInput';
 import { PriceMarkupInput } from '../components/PriceMarkupInput';
 import { SearchableSelect } from '../components/SearchableSelect';
@@ -54,6 +58,7 @@ import {
   secondaryBtnCls,
   selectCls,
   SwitchRow,
+  textareaCls,
 } from '../components/UI';
 
 const PURCHASE_PAY_METHODS = ['Tunai', 'Transfer', 'QRIS', 'Debit/Kredit'];
@@ -179,6 +184,11 @@ export const CatalogView: React.FC<{
   // Form states (Progressive Disclosure)
   const [name, setName] = useState('');
   const [category, setCategory] = useState('');
+  const [description, setDescription] = useState('');
+  const [imageUrl, setImageUrl] = useState('');
+  const [imageInputMode, setImageInputMode] = useState<'upload' | 'url'>('upload');
+  const [imageProcessing, setImageProcessing] = useState(false);
+  const [imageError, setImageError] = useState('');
   const [unit, setUnit] = useState('pcs');
   const [price, setPrice] = useState('');
   const [mode, setMode] = useState<ItemMode>('direct');
@@ -268,6 +278,10 @@ export const CatalogView: React.FC<{
     setEditing(null);
     setName('');
     setCategory('');
+    setDescription('');
+    setImageUrl('');
+    setImageInputMode('upload');
+    setImageError('');
     setUnit('pcs');
     setPrice('');
     setMode('direct');
@@ -301,6 +315,10 @@ export const CatalogView: React.FC<{
     setEditing(item);
     setName(item.name);
     setCategory(item.category || '');
+    setDescription(item.description || '');
+    setImageUrl(item.imageUrl || '');
+    setImageInputMode(item.imageUrl && !item.imageUrl.startsWith('data:') ? 'url' : 'upload');
+    setImageError('');
     setUnit(item.unit);
     setPrice(String(item.price));
     setMode(item.mode);
@@ -341,9 +359,32 @@ export const CatalogView: React.FC<{
     setEditorOpen(true);
   };
 
+  const handleImageFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImageError('');
+    setImageProcessing(true);
+    try {
+      const compressed = await compressImageFileToDataUrl(file);
+      setImageUrl(compressed);
+      setImageInputMode('upload');
+    } catch (err) {
+      setImageError(err instanceof Error ? err.message : 'Gagal memproses foto produk.');
+    } finally {
+      setImageProcessing(false);
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !unit.trim()) return;
+    const cleanImg = imageUrl.trim();
+    if (cleanImg && !isValidImageUrlInput(cleanImg)) {
+      setImageError('Link foto harus diawali https:// atau http:// dan ukuran data foto tidak melebihi batas.');
+      return;
+    }
+    setImageError('');
     setSaving(true);
     try {
       const basePrice = Math.max(0, Number(price) || 0);
@@ -476,6 +517,8 @@ export const CatalogView: React.FC<{
         {
           name: name.trim(),
           category: category.trim(),
+          description: description.trim() ? description.trim().slice(0, 600) : undefined,
+          imageUrl: cleanImg || undefined,
           mode,
           unit: unit.trim(),
           allowDecimal,
@@ -839,10 +882,20 @@ export const CatalogView: React.FC<{
               <div
                 key={item.id}
                 onClick={canManageCatalog ? () => openEdit(item) : undefined}
-                className={`px-3 py-2 sm:px-4 flex items-center justify-between gap-2 hover:bg-[#f4f8f7]/70 transition-colors ${
+                className={`px-3 py-2 sm:px-4 flex items-center justify-between gap-3 hover:bg-[#f4f8f7]/70 transition-colors ${
                   canManageCatalog ? 'cursor-pointer' : ''
                 }`}
               >
+                {item.imageUrl && (
+                  <div className="w-11 h-11 rounded-xl overflow-hidden bg-[#eef3f2] border border-[#102120]/10 shrink-0">
+                    <img
+                      src={item.imageUrl}
+                      alt={item.name}
+                      loading="lazy"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                )}
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-baseline justify-between gap-2 min-w-0">
                     <div className="flex items-center gap-2 min-w-0">
@@ -973,6 +1026,16 @@ export const CatalogView: React.FC<{
                 }`}
               >
                 <div className="min-w-0 space-y-1">
+                  {item.imageUrl && (
+                    <div className="w-full aspect-square rounded-xl overflow-hidden bg-[#eef3f2] border border-[#102120]/8 mb-2">
+                      <img
+                        src={item.imageUrl}
+                        alt={item.name}
+                        loading="lazy"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  )}
                   <div className="flex items-center justify-between gap-1">
                     <div className="text-[11px] text-[#556b68] truncate">
                       {MODE_LABEL[item.mode]}
@@ -1215,6 +1278,93 @@ export const CatalogView: React.FC<{
                 )}
               </Field>
             </div>
+          </div>
+
+          {/* Foto Produk (Maks 1) & Deskripsi untuk Katalog Publik */}
+          <div className="inset-surface rounded-xl p-3 space-y-3">
+            <div className="text-xs font-semibold text-[#102120]">
+              Foto &amp; Deskripsi Produk (Opsional)
+            </div>
+            <div className="flex flex-col sm:flex-row items-start gap-3">
+              <div className="w-20 h-20 rounded-xl overflow-hidden bg-white border border-[#102120]/10 flex items-center justify-center shrink-0">
+                {imageUrl ? (
+                  <img
+                    src={imageUrl}
+                    alt={name || 'Preview produk'}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <Package className="w-6 h-6 text-[#556b68]" strokeWidth={1.75} />
+                )}
+              </div>
+              <div className="flex-1 min-w-0 w-full space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="h-[36px] px-3 rounded-lg bg-white border border-[#102120]/12 text-xs font-semibold text-[#102120] hover:bg-[#f4f8f7] inline-flex items-center gap-2 cursor-pointer transition-colors">
+                    <ImagePlus className="w-4 h-4 text-[#0F766E] shrink-0" strokeWidth={1.75} />
+                    <span>{imageProcessing ? 'Memproses...' : imageUrl ? 'Ganti Foto' : 'Upload Foto'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={imageProcessing}
+                      onChange={handleImageFileSelect}
+                      className="sr-only"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setImageInputMode((m) => (m === 'url' ? 'upload' : 'url'))
+                    }
+                    className={`h-[36px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-2 border transition-colors ${
+                      imageInputMode === 'url'
+                        ? 'bg-[#0F766E]/10 border-[#0F766E]/30 text-[#0F766E]'
+                        : 'bg-white border-[#102120]/12 text-[#556b68] hover:text-[#102120]'
+                    }`}
+                  >
+                    <Link2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                    <span>Pakai Link</span>
+                  </button>
+                  {imageUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImageUrl('');
+                        setImageError('');
+                      }}
+                      className="h-[36px] px-3 rounded-lg text-xs font-medium text-rose-700 hover:bg-rose-50 inline-flex items-center gap-1 transition-colors"
+                    >
+                      <X className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                      <span>Hapus</span>
+                    </button>
+                  )}
+                </div>
+                {imageInputMode === 'url' && (
+                  <input
+                    type="url"
+                    value={imageUrl.startsWith('data:') ? '' : imageUrl}
+                    onChange={(e) => {
+                      setImageUrl(e.target.value);
+                      setImageError('');
+                    }}
+                    placeholder="https://contoh.com/foto-produk.jpg"
+                    className={inputCls}
+                  />
+                )}
+                <p className="text-[11px] text-[#556b68]">
+                  Cukup 1 foto untuk pratinjau katalog publik. Foto upload dikompresi otomatis.
+                </p>
+                {imageError && <p className="text-xs text-rose-700">{imageError}</p>}
+              </div>
+            </div>
+            <Field label="Deskripsi Produk" hint="Tampil di detail produk katalog publik (maks. 600 karakter).">
+              <textarea
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                maxLength={600}
+                placeholder="Ceritakan keunggulan, ukuran, rasa, atau catatan produk..."
+                className={textareaCls}
+              />
+            </Field>
           </div>
 
           <div className="pt-2 border-t border-[#102120]/8">
