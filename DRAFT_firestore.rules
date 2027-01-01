@@ -733,17 +733,17 @@ service cloud.firestore {
             ) ||
             (
               canUpdateBusinessChild(businessId, ('ownerId' in existing() ? existing().ownerId : ''), ['owner', 'admin', 'cashier']) &&
-              incoming().voided == false &&
+              (!( 'voided' in incoming() ) || incoming().voided == false) &&
               incoming().diff(existing()).affectedKeys().hasOnly(['payments', 'paidTotal', 'balanceDue', 'paymentStatus', 'updatedAt'])
             ) ||
             (
               canUpdateBusinessChild(businessId, ('ownerId' in existing() ? existing().ownerId : ''), ['owner', 'admin', 'cashier']) &&
-              incoming().voided == true &&
+              ('voided' in incoming() && incoming().voided == true) &&
               incoming().diff(existing()).affectedKeys().hasOnly(['voided', 'voidReason', 'voidedBy', 'voidedAt', 'orderStatus', 'updatedAt'])
             ) ||
             (
               canUpdateBusinessChild(businessId, ('ownerId' in existing() ? existing().ownerId : ''), ['owner', 'admin']) &&
-              incoming().voided == false &&
+              (!( 'voided' in incoming() ) || incoming().voided == false) &&
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'voided',
                 'docType', 'channel', 'customerId', 'customerName', 'customerPhone', 'customerTaxId',
