@@ -1269,6 +1269,95 @@ function MainApp() {
                 await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast('Transaksi di-void & stok dikembalikan.', 'info');
               }}
+              onUpdateTransaction={
+                effectiveRole === 'owner' || effectiveRole === 'admin'
+                  ? async (oldTx, patch, oldCustomer, newCustomer) => {
+                      if (isTesterMode) {
+                        const now = new Date().toISOString();
+                        updateTesterBundle(activeBusiness.id, (prev) => {
+                          const nextItems = prev.items.map((it) => {
+                            if (it.mode !== 'direct') return it;
+                            const oldLines = oldTx.lines.filter((l) => l.itemId === it.id && !l.isPassThrough);
+                            const newLines = patch.lines.filter((l) => l.itemId === it.id && !l.isPassThrough);
+                            if (oldLines.length === 0 && newLines.length === 0) return it;
+                            if (Array.isArray(it.variants) && it.variants.some((v) => typeof v.stock === 'number')) {
+                              const nextVariants = it.variants.map((v) => {
+                                if (typeof v.stock !== 'number') return v;
+                                const retV = oldLines.filter((l) => l.variantId === v.id).reduce((s, l) => s + l.effectiveQty, 0);
+                                const dedV = newLines.filter((l) => l.variantId === v.id).reduce((s, l) => s + l.effectiveQty, 0);
+                                const delta = retV - dedV;
+                                return delta !== 0 ? { ...v, stock: roundQty(v.stock + delta) } : v;
+                              });
+                              const sumStock = roundQty(nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0));
+                              return { ...it, variants: nextVariants, stock: sumStock };
+                            }
+                            const ret = oldLines.reduce((s, l) => s + l.effectiveQty, 0);
+                            const ded = newLines.reduce((s, l) => s + l.effectiveQty, 0);
+                            const delta = ret - ded;
+                            return delta !== 0 ? { ...it, stock: roundQty((it.stock ?? 0) + delta) } : it;
+                          });
+
+                          const oldDue = Math.max(0, Math.round(oldTx.balanceDue || 0));
+                          const newDue = Math.max(0, Math.round(patch.balanceDue || 0));
+                          const nextCustomers = prev.customers.map((c) => {
+                            if (oldCustomer && newCustomer && oldCustomer.id === newCustomer.id && c.id === oldCustomer.id) {
+                              return { ...c, receivableBalance: Math.max(0, Math.round((c.receivableBalance || 0) + (newDue - oldDue))) };
+                            }
+                            if (oldCustomer && c.id === oldCustomer.id && oldDue > 0) {
+                              return { ...c, receivableBalance: Math.max(0, Math.round((c.receivableBalance || 0) - oldDue)) };
+                            }
+                            if (newCustomer && c.id === newCustomer.id && newDue > 0) {
+                              return { ...c, receivableBalance: Math.max(0, Math.round((c.receivableBalance || 0) + newDue)) };
+                            }
+                            return c;
+                          });
+
+                          const isCash = (m: string) =>
+                            m.toLowerCase().includes('tunai') || m.toLowerCase().includes('cash');
+                          const oldCash = (oldTx.payments || []).filter((p) => isCash(p.method)).reduce((s, p) => s + p.amount, 0);
+                          const newCash = (patch.payments || []).filter((p) => isCash(p.method)).reduce((s, p) => s + p.amount, 0);
+                          const cashDelta = Math.round(newCash - oldCash);
+                          const roundingDelta = Math.round((patch.summary.roundingDiff ?? 0) - (oldTx.summary.roundingDiff ?? 0));
+                          const nextShifts =
+                            activeShift && activeShift.status === 'open' && oldTx.shiftId === activeShift.id && (cashDelta !== 0 || roundingDelta !== 0)
+                              ? prev.shifts.map((s) => {
+                                  if (s.id !== activeShift.id) return s;
+                                  const nextCashSales = Math.max(0, Math.round((s.cashSales ?? 0) + cashDelta));
+                                  const nextRounding = Math.round((s.roundingDiff ?? 0) + roundingDelta);
+                                  const expectedCash = Math.round(
+                                    s.openingCash + nextCashSales + (s.cashIn ?? 0) - (s.cashOut ?? 0)
+                                  );
+                                  return { ...s, cashSales: nextCashSales, roundingDiff: nextRounding, expectedCash };
+                                })
+                              : prev.shifts;
+
+                          return {
+                            ...prev,
+                            transactions: prev.transactions.map((t) =>
+                              t.id === oldTx.id ? { ...t, ...patch, updatedAt: now } : t
+                            ),
+                            items: nextItems,
+                            customers: nextCustomers,
+                            shifts: nextShifts,
+                          };
+                        });
+                        showToast('Transaksi diperbarui.', 'success');
+                        return;
+                      }
+                      await activeBackend.updateTransactionAtomic({
+                        businessId: activeBusiness.id,
+                        oldTx,
+                        patch,
+                        catalogItems: items,
+                        oldCustomer,
+                        newCustomer,
+                        activeShift,
+                      });
+                      await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
+                      showToast('Transaksi diperbarui.', 'success');
+                    }
+                  : undefined
+              }
               onDeleteTransaction={
                 isOwnerSession
                   ? async (tx, customer) => {

@@ -1201,6 +1201,179 @@ export async function deleteTransactionAtomic(params: {
   }
 }
 
+export async function updateTransactionAtomic(params: {
+  businessId: string;
+  oldTx: Transaction;
+  patch: {
+    docType: Transaction['docType'];
+    channel?: Transaction['channel'];
+    customerId?: string;
+    customerName?: string;
+    customerPhone?: string;
+    customerTaxId?: string;
+    tableOrRef?: string;
+    orderStatus?: string;
+    estimatedFinish?: string;
+    dueDate?: string;
+    lines: Transaction['lines'];
+    charges: Transaction['charges'];
+    settings: Transaction['settings'];
+    summary: Transaction['summary'];
+    payments: PaymentEntry[];
+    paidTotal: number;
+    balanceDue: number;
+    paymentStatus: Transaction['paymentStatus'];
+    notes?: string;
+  };
+  catalogItems: CatalogItem[];
+  oldCustomer?: Customer | null;
+  newCustomer?: Customer | null;
+  activeShift?: Shift | null;
+}): Promise<void> {
+  const { businessId, oldTx, patch, catalogItems, oldCustomer, newCustomer, activeShift } = params;
+  const batch = writeBatch(db);
+
+  batch.update(
+    doc(db, 'businesses', businessId, 'transactions', oldTx.id),
+    clean({
+      docType: patch.docType,
+      channel: patch.channel,
+      customerId: patch.customerId ?? '',
+      customerName: patch.customerName ?? '',
+      customerPhone: patch.customerPhone ?? '',
+      customerTaxId: patch.customerTaxId ?? '',
+      tableOrRef: patch.tableOrRef ?? '',
+      orderStatus: patch.orderStatus ?? '',
+      estimatedFinish: patch.estimatedFinish ?? '',
+      dueDate: patch.dueDate ?? '',
+      lines: patch.lines,
+      charges: patch.charges,
+      settings: patch.settings,
+      summary: patch.summary,
+      payments: patch.payments,
+      paidTotal: patch.paidTotal,
+      balanceDue: patch.balanceDue,
+      paymentStatus: patch.paymentStatus,
+      notes: patch.notes ?? '',
+      updatedAt: serverTimestamp(),
+    })
+  );
+
+  // Reconcile stock delta (restore old lines, deduct new lines)
+  const stockAgg = new Map<
+    string,
+    { item: CatalogItem; totalDelta: number; variantDelta: Map<string, number> }
+  >();
+  const applyLineDelta = (line: Transaction['lines'][number], sign: 1 | -1) => {
+    if (!line.itemId || line.isPassThrough) return;
+    const item = catalogItems.find((i) => i.id === line.itemId);
+    if (!item || item.mode !== 'direct') return;
+    const entry =
+      stockAgg.get(item.id) || {
+        item,
+        totalDelta: 0,
+        variantDelta: new Map<string, number>(),
+      };
+    const matchedVar =
+      line.variantId && Array.isArray(item.variants)
+        ? item.variants.find((v) => v.id === line.variantId)
+        : undefined;
+    const delta = sign * line.effectiveQty;
+    if (matchedVar && typeof matchedVar.stock === 'number') {
+      entry.variantDelta.set(
+        matchedVar.id,
+        roundQty((entry.variantDelta.get(matchedVar.id) ?? 0) + delta)
+      );
+    } else {
+      entry.totalDelta = roundQty(entry.totalDelta + delta);
+    }
+    stockAgg.set(item.id, entry);
+  };
+
+  for (const line of oldTx.lines) applyLineDelta(line, 1);
+  for (const line of patch.lines) applyLineDelta(line, -1);
+
+  stockAgg.forEach(({ item, totalDelta, variantDelta }) => {
+    const hasVarChange = Array.from(variantDelta.values()).some((d) => d !== 0);
+    if (variantDelta.size > 0 && Array.isArray(item.variants) && (hasVarChange || totalDelta !== 0)) {
+      const nextVariants = item.variants.map((v) => {
+        const d = variantDelta.get(v.id) ?? 0;
+        if (d === 0) return v;
+        return { ...v, stock: roundQty((v.stock ?? 0) + d) };
+      });
+      const sumStock = roundQty(
+        nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0)
+      );
+      const nextItemStock =
+        totalDelta !== 0 ? roundQty(Math.max(0, sumStock + totalDelta)) : sumStock;
+      batch.update(
+        doc(db, 'businesses', businessId, 'items', item.id),
+        clean({ variants: nextVariants, stock: nextItemStock, updatedAt: serverTimestamp() })
+      );
+    } else if (totalDelta !== 0) {
+      batch.update(doc(db, 'businesses', businessId, 'items', item.id), {
+        stock: roundQty((item.stock ?? 0) + totalDelta),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  });
+
+  // Reconcile customer receivable balance
+  const oldDue = Math.max(0, Math.round(oldTx.balanceDue || 0));
+  const newDue = Math.max(0, Math.round(patch.balanceDue || 0));
+  if (oldCustomer && newCustomer && oldCustomer.id === newCustomer.id) {
+    const dueDiff = newDue - oldDue;
+    if (dueDiff !== 0) {
+      batch.update(doc(db, 'businesses', businessId, 'customers', oldCustomer.id), {
+        receivableBalance: Math.max(0, Math.round((oldCustomer.receivableBalance || 0) + dueDiff)),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } else {
+    if (oldCustomer && oldDue > 0) {
+      batch.update(doc(db, 'businesses', businessId, 'customers', oldCustomer.id), {
+        receivableBalance: Math.max(0, Math.round((oldCustomer.receivableBalance || 0) - oldDue)),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    if (newCustomer && newDue > 0) {
+      batch.update(doc(db, 'businesses', businessId, 'customers', newCustomer.id), {
+        receivableBalance: Math.max(0, Math.round((newCustomer.receivableBalance || 0) + newDue)),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  // Reconcile open shift cash & rounding totals if linked to active open shift
+  if (activeShift && activeShift.status === 'open' && oldTx.shiftId === activeShift.id) {
+    const isCash = (m: string) =>
+      m.toLowerCase().includes('tunai') || m.toLowerCase().includes('cash');
+    const oldCash = (oldTx.payments || []).filter((p) => isCash(p.method)).reduce((s, p) => s + p.amount, 0);
+    const newCash = (patch.payments || []).filter((p) => isCash(p.method)).reduce((s, p) => s + p.amount, 0);
+    const cashDelta = Math.round(newCash - oldCash);
+    const roundingDelta = Math.round((patch.summary.roundingDiff ?? 0) - (oldTx.summary.roundingDiff ?? 0));
+    if (cashDelta !== 0 || roundingDelta !== 0) {
+      const nextCashSales = Math.max(0, Math.round((activeShift.cashSales ?? 0) + cashDelta));
+      const nextRounding = Math.round((activeShift.roundingDiff ?? 0) + roundingDelta);
+      const expected = Math.round(
+        activeShift.openingCash + nextCashSales + (activeShift.cashIn ?? 0) - (activeShift.cashOut ?? 0)
+      );
+      batch.update(doc(db, 'businesses', businessId, 'shifts', activeShift.id), {
+        cashSales: nextCashSales,
+        roundingDiff: nextRounding,
+        expectedCash: expected,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `businesses/${businessId}/transactions/${oldTx.id}`);
+  }
+}
+
 // ---- Expenses (OpEx) ----
 export async function saveExpense(
   uid: string,

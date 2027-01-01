@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Ban,
   CheckCircle2,
@@ -7,7 +8,9 @@ import {
   LayoutGrid,
   List,
   Minus,
+  MoreVertical,
   PauseCircle,
+  Pencil,
   Plus,
   Printer,
   QrCode,
@@ -16,13 +19,14 @@ import {
   Trash2,
   Wallet,
 } from 'lucide-react';
+import { EditTransactionModal, type TransactionEditPatch } from '../components/EditTransactionModal';
 import { NumericInput } from '../components/NumericInput';
 import { QRISModal } from '../components/QRISModal';
+import { parseRecordDate } from '../lib/dateRange';
 import { readStoredEnum, VIEW_STATE_KEYS, writeStoredValue } from '../lib/viewState';
 import {
   calculateBilling,
   defaultBillingSettingsFromBusiness,
-  formatDateTimeID,
   formatQty,
   formatRupiah,
   getItemPriceRange,
@@ -94,6 +98,84 @@ function formatEstimatedFinishValue(dateStr: string, timeStr: string): string {
   return parts.join(', ');
 }
 
+function shortCashierId(name?: string): string {
+  const raw = (name || '').trim();
+  if (!raw) return 'kasir';
+  if (raw.includes('@')) {
+    return raw.split('@')[0].toLowerCase().slice(0, 10);
+  }
+  return raw.split(/\s+/)[0].toLowerCase().slice(0, 10);
+}
+
+function shortPaymentMethod(method: string): string {
+  const m = method.trim().toLowerCase();
+  if (m.includes('tunai') || m.includes('cash')) return 'Tunai';
+  if (m.includes('qris')) return 'QRIS';
+  if (m.includes('transfer')) return 'Trf';
+  if (m.includes('debit') || m.includes('kredit')) return 'Kartu';
+  return method.trim().slice(0, 8);
+}
+
+function formatDayKey(input: unknown, timezone?: string): string {
+  const d = parseRecordDate(input);
+  if (!d) return 'unknown';
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      timeZone: timezone || 'Asia/Jakarta',
+    }).format(d);
+  } catch {
+    return new Intl.DateTimeFormat('en-CA', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(d);
+  }
+}
+
+function formatTimeOnly(input: unknown, timezone?: string): string {
+  const d = parseRecordDate(input);
+  if (!d) return '';
+  try {
+    return new Intl.DateTimeFormat('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      timeZone: timezone || 'Asia/Jakarta',
+    })
+      .format(d)
+      .replace('.', ':');
+  } catch {
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+}
+
+function formatDateSectionLabel(dayKey: string, input: unknown, timezone?: string): string {
+  const d = parseRecordDate(input);
+  if (!d || dayKey === 'unknown') return 'Tanpa Tanggal';
+  const todayKey = formatDayKey(new Date(), timezone);
+  const yest = new Date();
+  yest.setDate(yest.getDate() - 1);
+  const yestKey = formatDayKey(yest, timezone);
+  let shortDate = '';
+  try {
+    shortDate = new Intl.DateTimeFormat('id-ID', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: dayKey.slice(0, 4) !== todayKey.slice(0, 4) ? 'numeric' : undefined,
+      timeZone: timezone || 'Asia/Jakarta',
+    }).format(d);
+  } catch {
+    shortDate = dayKey;
+  }
+  if (dayKey === todayKey) return `Hari Ini · ${shortDate}`;
+  if (dayKey === yestKey) return `Kemarin · ${shortDate}`;
+  return shortDate;
+}
+
 export const POSView: React.FC<{
   business: Business;
   items: CatalogItem[];
@@ -112,6 +194,12 @@ export const POSView: React.FC<{
   onUpdateOrderStatus: (txId: string, orderStatus: string) => Promise<void>;
   onAddPayment: (tx: Transaction, payment: PaymentEntry, customer?: Customer | null) => Promise<void>;
   onVoidTransaction: (tx: Transaction, reason: string, customer?: Customer | null) => Promise<void>;
+  onUpdateTransaction?: (
+    oldTx: Transaction,
+    patch: TransactionEditPatch,
+    oldCustomer: Customer | null,
+    newCustomer: Customer | null
+  ) => Promise<void>;
   onDeleteTransaction?: (tx: Transaction, customer?: Customer | null) => Promise<void>;
   onOpenShift: (openingCash: number) => Promise<void>;
   onAddCashLog: (shift: Shift, type: 'in' | 'out', amount: number, reason: string) => Promise<void>;
@@ -131,6 +219,7 @@ export const POSView: React.FC<{
   onUpdateOrderStatus,
   onAddPayment,
   onVoidTransaction,
+  onUpdateTransaction,
   onDeleteTransaction,
   onOpenShift,
   onAddCashLog,
@@ -217,7 +306,31 @@ export const POSView: React.FC<{
   const [voidTx, setVoidTx] = useState<Transaction | null>(null);
   const [voidReason, setVoidReason] = useState('');
   const [voidPin, setVoidPin] = useState('');
+  const [editTx, setEditTx] = useState<Transaction | null>(null);
   const [deleteTx, setDeleteTx] = useState<Transaction | null>(null);
+  const [actionMenu, setActionMenu] = useState<{
+    tx: Transaction;
+    right: number;
+    top?: number;
+    bottom?: number;
+  } | null>(null);
+  const [historySearch, setHistorySearch] = useState('');
+
+  useEffect(() => {
+    if (!actionMenu) return;
+    const close = () => setActionMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [actionMenu]);
   const [shiftModalOpen, setShiftModalOpen] = useState(false);
   const [openingCash, setOpeningCash] = useState('200000');
   const [actualCash, setActualCash] = useState('');
@@ -251,20 +364,60 @@ export const POSView: React.FC<{
   }, [items, search]);
 
   const filteredHistory = useMemo(() => {
+    const q = historySearch.trim().toLowerCase();
     return transactions.filter((tx) => {
-      if (historyFilter === 'voided') return tx.voided;
-      if (historyFilter === 'unpaid') return !tx.voided && tx.balanceDue > 0;
+      if (historyFilter === 'voided' && !tx.voided) return false;
+      if (historyFilter === 'unpaid' && (tx.voided || tx.balanceDue <= 0)) return false;
       if (historyFilter === 'active_order') {
-        return (
+        const isActive =
           !tx.voided &&
           tx.docType === 'order' &&
           tx.orderStatus &&
-          !['selesai', 'dibatalkan'].includes(tx.orderStatus.toLowerCase())
-        );
+          !['selesai', 'dibatalkan'].includes(tx.orderStatus.toLowerCase());
+        if (!isActive) return false;
       }
-      return true;
+      if (!q) return true;
+      const inItems = tx.lines.some(
+        (l) =>
+          l.name.toLowerCase().includes(q) ||
+          (l.variantName && l.variantName.toLowerCase().includes(q))
+      );
+      return (
+        inItems ||
+        tx.docNumber.toLowerCase().includes(q) ||
+        (tx.customerName && tx.customerName.toLowerCase().includes(q)) ||
+        (tx.tableOrRef && tx.tableOrRef.toLowerCase().includes(q)) ||
+        (tx.cashierName && tx.cashierName.toLowerCase().includes(q))
+      );
     });
-  }, [transactions, historyFilter]);
+  }, [transactions, historyFilter, historySearch]);
+
+  const groupedHistory = useMemo(() => {
+    const groups: {
+      dayKey: string;
+      label: string;
+      items: Transaction[];
+      dayTotal: number;
+    }[] = [];
+    const map = new Map<string, (typeof groups)[number]>();
+    for (const tx of filteredHistory) {
+      const key = formatDayKey(tx.createdAt, business.timezone);
+      let g = map.get(key);
+      if (!g) {
+        g = {
+          dayKey: key,
+          label: formatDateSectionLabel(key, tx.createdAt, business.timezone),
+          items: [],
+          dayTotal: 0,
+        };
+        map.set(key, g);
+        groups.push(g);
+      }
+      g.items.push(tx);
+      if (!tx.voided) g.dayTotal += tx.summary.grandTotal;
+    }
+    return groups;
+  }, [filteredHistory, business.timezone]);
 
   const pushItemToCart = (item: CatalogItem, variant?: ItemVariant | null) => {
     const minOrd = item.minOrder ?? 1;
@@ -1112,26 +1265,41 @@ export const POSView: React.FC<{
       ) : (
         /* History & Status Orders */
         <div className="space-y-4">
-          <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 overflow-x-auto no-scrollbar max-w-full">
-            {(
-              [
-                ['all', 'Semua'],
-                ['active_order', 'Order Aktif'],
-                ['unpaid', 'Belum Lunas'],
-                ['voided', 'Void'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => handleChangeHistoryFilter(key)}
-                className={`min-h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap ${
-                  historyFilter === key ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 overflow-x-auto no-scrollbar max-w-full h-[44px] self-start">
+              {(
+                [
+                  ['all', 'Semua'],
+                  ['active_order', 'Order Aktif'],
+                  ['unpaid', 'Belum Lunas'],
+                  ['voided', 'Void'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleChangeHistoryFilter(key)}
+                  className={`h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap ${
+                    historyFilter === key ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="relative w-full sm:w-64">
+              <Search
+                className="w-4 h-4 text-[#697f7c] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                strokeWidth={1.75}
+              />
+              <input
+                type="search"
+                value={historySearch}
+                onChange={(e) => setHistorySearch(e.target.value)}
+                placeholder="Cari item, pelanggan, no. nota..."
+                className={`${inputCls} pl-9`}
+              />
+            </div>
           </div>
 
           {filteredHistory.length === 0 ? (
@@ -1141,135 +1309,166 @@ export const POSView: React.FC<{
               description="Transaksi, order, dan invoice akan tampil di sini."
             />
           ) : (
-            <div className="space-y-3">
-              {filteredHistory.map((tx) => (
-                <div key={tx.id} className="solid-card rounded-2xl p-4 space-y-3">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <div className="text-sm font-semibold text-[#102120] tabular-nums">
-                        {tx.docNumber} · {tx.customerName || 'Umum'}
-                      </div>
-                      <div className="text-xs text-[#556b68] mt-1 tabular-nums">
-                        {tx.docType === 'invoice' ? 'Invoice' : tx.docType === 'order' ? 'Order' : 'Struk'} ·{' '}
-                        {formatDateTimeID(tx.createdAt, business.timezone)}
-                        {tx.tableOrRef ? ` · ${tx.tableOrRef}` : ''}
-                      </div>
-                    </div>
-                    {activeRole !== 'staff' && (
-                      <div className="text-right tabular-nums">
-                        <div className="text-base font-bold text-[#102120]">
-                          {formatRupiah(tx.summary.grandTotal)}
-                        </div>
-                        <div
-                          className={`text-xs font-medium ${
-                            tx.voided
-                              ? 'text-rose-700'
-                              : tx.paymentStatus === 'paid'
-                              ? 'text-[#0F766E]'
-                              : 'text-amber-700'
-                          }`}
-                        >
-                          {tx.voided
-                            ? `Void: ${tx.voidReason || '-'}`
-                            : tx.balanceDue > 0
-                            ? `Sisa ${formatRupiah(tx.balanceDue)}`
-                            : 'Lunas'}
-                        </div>
-                      </div>
-                    )}
+            <div className="space-y-4">
+              {groupedHistory.map((group) => (
+                <section key={group.dayKey} className="solid-card rounded-2xl overflow-hidden">
+                  <div className="px-4 py-2 bg-[#f4f8f7] border-b border-[#102120]/8 flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold text-[#556b68] truncate">{group.label}</h3>
+                    <span className="text-xs font-medium text-[#556b68] tabular-nums whitespace-nowrap shrink-0">
+                      {activeRole !== 'staff'
+                        ? `${group.items.length} trx · ${formatRupiah(group.dayTotal)}`
+                        : `${group.items.length} order`}
+                    </span>
                   </div>
+                  <div className="divide-y divide-[#102120]/6">
+                    {group.items.map((tx) => {
+                      const firstLine = tx.lines[0];
+                      const itemTitle = firstLine
+                        ? `${firstLine.name}${firstLine.variantName ? ` — ${firstLine.variantName}` : ''}${
+                            tx.lines.length > 1 ? ` +${tx.lines.length - 1}` : ''
+                          }`
+                        : 'Transaksi';
+                      const totalQty = tx.lines.reduce((s, l) => s + (Number(l.qty) || 0), 0);
+                      const qtyText =
+                        tx.lines.length === 1 && firstLine
+                          ? `${formatQty(firstLine.qty, true)} ${firstLine.unit}`
+                          : `${formatQty(totalQty, true)} item`;
+                      const timeText = formatTimeOnly(tx.createdAt, business.timezone);
+                      const uniqueMethods = Array.from(
+                        new Set(
+                          (tx.payments || [])
+                            .map((p) => (p.method ? shortPaymentMethod(p.method) : ''))
+                            .filter(Boolean)
+                        )
+                      );
+                      const methodShort = uniqueMethods.length > 0 ? uniqueMethods.join('+') : '';
+                      const userShort = shortCashierId(tx.cashierName);
+                      const extraCustomer =
+                        tx.customerName && tx.customerName !== 'Umum' ? tx.customerName : '';
+                      const line2Parts =
+                        activeRole !== 'staff'
+                          ? [
+                              timeText,
+                              qtyText,
+                              methodShort || 'Belum bayar',
+                              userShort,
+                              extraCustomer,
+                              tx.tableOrRef || '',
+                            ].filter(Boolean)
+                          : [timeText, qtyText, extraCustomer, tx.tableOrRef || ''].filter(Boolean);
 
-                  {/* Order status buttons (accessible by Staf too!) */}
-                  {!tx.voided && tx.docType === 'order' && business.orderStatuses && (
-                    <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#102120]/7">
-                      {business.orderStatuses.map((st) => (
-                        <button
-                          key={st}
-                          type="button"
-                          onClick={() => onUpdateOrderStatus(tx.id, st)}
-                          className={`min-h-[36px] px-3 rounded-lg text-xs font-medium border transition-colors ${
-                            tx.orderStatus === st
-                              ? 'bg-[#0F766E] border-[#0F766E] text-white'
-                              : 'bg-white border-[#102120]/10 text-[#4f6663] hover:border-[#0F766E]/40'
-                          }`}
-                        >
-                          {st}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                      const statusShort = tx.voided
+                        ? 'Void'
+                        : tx.paymentStatus === 'paid'
+                        ? 'Lunas'
+                        : tx.paymentStatus === 'partial'
+                        ? 'DP'
+                        : 'Belum';
+                      const orderSuffix =
+                        !tx.voided && tx.docType === 'order' && tx.orderStatus
+                          ? ` · ${tx.orderStatus}`
+                          : '';
 
-                  {activeRole !== 'staff' && (
-                    <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#102120]/7">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onPreviewDoc({
-                            docNumber: tx.docNumber,
-                            docLabel: tx.docType === 'invoice' ? 'Invoice' : tx.docType === 'order' ? 'Nota Order' : 'Struk Penjualan',
-                            createdAt: tx.createdAt,
-                            customerName: tx.customerName,
-                            customerPhone: tx.customerPhone,
-                            customerTaxId: tx.customerTaxId,
-                            tableOrRef: tx.tableOrRef,
-                            orderStatus: tx.orderStatus,
-                            estimatedFinish: tx.estimatedFinish,
-                            dueDate: tx.dueDate,
-                            lines: tx.lines,
-                            settings: tx.settings,
-                            summary: tx.summary,
-                            payments: tx.payments,
-                            paidTotal: tx.paidTotal,
-                            balanceDue: tx.balanceDue,
-                            notes: tx.notes,
-                          })
-                        }
-                        className="min-h-[44px] px-3 rounded-xl bg-white border border-[#102120]/12 text-xs font-medium text-[#102120] inline-flex items-center gap-2 hover:bg-[#f4f8f7]"
-                      >
-                        <Printer className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
-                        Struk / PDF / WA
-                      </button>
-                      {!tx.voided && tx.balanceDue > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPayTx(tx);
-                            setPayAmount(String(tx.balanceDue));
-                            setPayMethod('Transfer');
-                          }}
-                          className="min-h-[44px] px-3 rounded-xl bg-white border border-[#102120]/12 text-[#0F766E] text-xs font-medium inline-flex items-center gap-2 hover:bg-[#f4f8f7]"
+                      return (
+                        <div
+                          key={tx.id}
+                          className="px-4 py-3 flex items-center justify-between gap-2 hover:bg-[#f4f8f7] transition-colors"
                         >
-                          <CheckCircle2 className="w-4 h-4" strokeWidth={1.75} />
-                          Catat Pembayaran
-                        </button>
-                      )}
-                      {!tx.voided && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setVoidTx(tx);
-                            setVoidReason('');
-                            setVoidPin('');
-                          }}
-                          className="min-h-[44px] px-3 rounded-xl text-rose-700 text-xs font-medium inline-flex items-center gap-2 hover:bg-rose-50"
-                        >
-                          <Ban className="w-4 h-4" strokeWidth={1.75} />
-                          Void
-                        </button>
-                      )}
-                      {activeRole === 'owner' && onDeleteTransaction && (
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTx(tx)}
-                          className="min-h-[44px] px-3 rounded-xl text-rose-700 text-xs font-medium inline-flex items-center gap-2 hover:bg-rose-50"
-                        >
-                          <Trash2 className="w-4 h-4" strokeWidth={1.75} />
-                          Hapus Permanen
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="text-sm font-medium text-[#102120] truncate">
+                              {itemTitle}
+                            </div>
+                            <div className="text-xs text-[#697f7c] tabular-nums truncate">
+                              {line2Parts.join(' · ')}
+                            </div>
+                          </div>
+
+                          {activeRole !== 'staff' ? (
+                            <div className="shrink-0 flex items-center gap-1">
+                              <div className="text-right tabular-nums space-y-1">
+                                <div className="text-sm font-semibold text-[#102120] whitespace-nowrap">
+                                  {formatRupiah(tx.summary.grandTotal)}
+                                </div>
+                                <div
+                                  className={`text-xs font-medium whitespace-nowrap ${
+                                    tx.voided
+                                      ? 'text-rose-700'
+                                      : tx.paymentStatus === 'paid'
+                                      ? 'text-[#0F766E]'
+                                      : 'text-amber-700'
+                                  }`}
+                                >
+                                  {statusShort}
+                                  {orderSuffix}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (actionMenu?.tx.id === tx.id) {
+                                    setActionMenu(null);
+                                    return;
+                                  }
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  const right = Math.max(12, window.innerWidth - rect.right);
+                                  const hasOrders =
+                                    !tx.voided &&
+                                    tx.docType === 'order' &&
+                                    (business.orderStatuses?.length ?? 0) > 0;
+                                  const estimatedHeight = (hasOrders ? 88 : 0) + 216;
+                                  const spaceBelow = window.innerHeight - rect.bottom - 84;
+                                  if (spaceBelow >= estimatedHeight) {
+                                    setActionMenu({ tx, right, top: rect.bottom + 4 });
+                                  } else {
+                                    setActionMenu({ tx, right, bottom: window.innerHeight - rect.top + 4 });
+                                  }
+                                }}
+                                aria-label={`Aksi untuk ${itemTitle}`}
+                                aria-expanded={actionMenu?.tx.id === tx.id}
+                                className={`inline-flex items-center justify-center min-h-[44px] min-w-[44px] -mr-2 rounded-xl transition-colors ${
+                                  actionMenu?.tx.id === tx.id
+                                    ? 'bg-[#102120]/8 text-[#102120]'
+                                    : 'text-[#556b68] hover:text-[#102120] hover:bg-[#102120]/6'
+                                }`}
+                              >
+                                <MoreVertical className="w-4 h-4" strokeWidth={1.75} />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="shrink-0 flex items-center">
+                              {!tx.voided &&
+                              tx.docType === 'order' &&
+                              business.orderStatuses &&
+                              business.orderStatuses.length > 0 ? (
+                                <select
+                                  value={tx.orderStatus || business.orderStatuses[0]}
+                                  onChange={(e) => onUpdateOrderStatus(tx.id, e.target.value)}
+                                  aria-label={`Ubah status order ${itemTitle}`}
+                                  className="select-control appearance-none h-[36px] min-w-[112px] pl-3 pr-8 rounded-lg bg-white border border-[#102120]/12 text-xs text-[#102120]"
+                                >
+                                  {business.orderStatuses.map((st) => (
+                                    <option key={st} value={st}>
+                                      {st}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span
+                                  className={`text-xs font-medium whitespace-nowrap ${
+                                    tx.voided ? 'text-rose-700' : 'text-[#0F766E]'
+                                  }`}
+                                >
+                                  {tx.voided ? 'Void' : tx.orderStatus || 'Selesai'}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
               ))}
             </div>
           )}
@@ -1871,6 +2070,184 @@ export const POSView: React.FC<{
           setQrisTarget(null);
         }}
       />
+
+      {onUpdateTransaction && (
+        <EditTransactionModal
+          open={!!editTx}
+          tx={editTx}
+          business={business}
+          items={items}
+          customers={customers}
+          onClose={() => setEditTx(null)}
+          onSave={onUpdateTransaction}
+        />
+      )}
+
+      {/* Compact Floating Liquid Glass 3-Dot Action Popover */}
+      {actionMenu &&
+        createPortal(
+          <>
+            <div
+              className="fixed inset-0 z-40"
+              aria-hidden="true"
+              onClick={() => setActionMenu(null)}
+            />
+            <div
+              role="menu"
+              style={{
+                position: 'fixed',
+                right: actionMenu.right,
+                top: actionMenu.top,
+                bottom: actionMenu.bottom,
+                zIndex: 50,
+              }}
+              className="liquid-glass-pill rounded-2xl p-1 min-w-[176px] max-w-[232px]"
+            >
+              {!actionMenu.tx.voided &&
+                actionMenu.tx.docType === 'order' &&
+                business.orderStatuses &&
+                business.orderStatuses.length > 0 && (
+                  <div className="px-2 py-2 border-b border-[#102120]/8 space-y-2">
+                    <div className="text-[11px] font-medium text-[#556b68]">Status Order</div>
+                    <div className="flex flex-wrap gap-1">
+                      {business.orderStatuses.map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={async () => {
+                            const txId = actionMenu.tx.id;
+                            await onUpdateOrderStatus(txId, st);
+                            setActionMenu((prev) =>
+                              prev ? { ...prev, tx: { ...prev.tx, orderStatus: st } } : null
+                            );
+                          }}
+                          className={`min-h-[36px] px-2 rounded-lg text-xs font-medium border transition-colors ${
+                            actionMenu.tx.orderStatus === st
+                              ? 'bg-[#0F766E] border-[#0F766E] text-white'
+                              : 'bg-white/80 border-[#102120]/10 text-[#4f6663] hover:border-[#0F766E]/40'
+                          }`}
+                        >
+                          {st}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const tx = actionMenu.tx;
+                  setActionMenu(null);
+                  onPreviewDoc({
+                    docNumber: tx.docNumber,
+                    docLabel:
+                      tx.docType === 'invoice'
+                        ? 'Invoice'
+                        : tx.docType === 'order'
+                        ? 'Nota Order'
+                        : 'Struk Penjualan',
+                    createdAt: tx.createdAt,
+                    customerName: tx.customerName,
+                    customerPhone: tx.customerPhone,
+                    customerTaxId: tx.customerTaxId,
+                    tableOrRef: tx.tableOrRef,
+                    orderStatus: tx.orderStatus,
+                    estimatedFinish: tx.estimatedFinish,
+                    dueDate: tx.dueDate,
+                    lines: tx.lines,
+                    settings: tx.settings,
+                    summary: tx.summary,
+                    payments: tx.payments,
+                    paidTotal: tx.paidTotal,
+                    balanceDue: tx.balanceDue,
+                    notes: tx.notes,
+                  });
+                }}
+                className="w-full min-h-[44px] px-3 rounded-xl text-sm font-medium text-[#102120] flex items-center gap-3 hover:bg-[#102120]/6 transition-colors text-left"
+              >
+                <Printer className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
+                <span>Struk / PDF</span>
+              </button>
+
+              {!actionMenu.tx.voided && actionMenu.tx.balanceDue > 0 && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const tx = actionMenu.tx;
+                    setActionMenu(null);
+                    setPayTx(tx);
+                    setPayAmount(String(tx.balanceDue));
+                    setPayMethod('Transfer');
+                  }}
+                  className="w-full min-h-[44px] px-3 rounded-xl text-sm font-medium text-[#0F766E] flex items-center gap-3 hover:bg-[#0F766E]/8 transition-colors text-left"
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                  <span>Bayar</span>
+                </button>
+              )}
+
+              {!actionMenu.tx.voided &&
+                onUpdateTransaction &&
+                (activeRole === 'owner' || activeRole === 'admin') && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const tx = actionMenu.tx;
+                      setActionMenu(null);
+                      setEditTx(tx);
+                    }}
+                    className="w-full min-h-[44px] px-3 rounded-xl text-sm font-medium text-[#102120] flex items-center gap-3 hover:bg-[#102120]/6 transition-colors text-left"
+                  >
+                    <Pencil className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
+                    <span>Edit</span>
+                  </button>
+                )}
+
+              {(!actionMenu.tx.voided || (activeRole === 'owner' && onDeleteTransaction)) && (
+                <div className="my-1 border-t border-[#102120]/8" />
+              )}
+
+              {!actionMenu.tx.voided && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const tx = actionMenu.tx;
+                    setActionMenu(null);
+                    setVoidTx(tx);
+                    setVoidReason('');
+                    setVoidPin('');
+                  }}
+                  className="w-full min-h-[44px] px-3 rounded-xl text-sm font-medium text-rose-700 flex items-center gap-3 hover:bg-rose-500/10 transition-colors text-left"
+                >
+                  <Ban className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                  <span>Void</span>
+                </button>
+              )}
+
+              {activeRole === 'owner' && onDeleteTransaction && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const tx = actionMenu.tx;
+                    setActionMenu(null);
+                    setDeleteTx(tx);
+                  }}
+                  className="w-full min-h-[44px] px-3 rounded-xl text-sm font-medium text-rose-700 flex items-center gap-3 hover:bg-rose-500/10 transition-colors text-left"
+                >
+                  <Trash2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                  <span>Hapus</span>
+                </button>
+              )}
+            </div>
+          </>,
+          document.body
+        )}
 
       {/* Quick-add Customer Modal */}
       <Modal

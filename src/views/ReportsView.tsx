@@ -1,6 +1,22 @@
-import React, { useMemo } from 'react';
-import { Download } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Calendar, Download } from 'lucide-react';
 import { downloadCsv, formatRupiah, todayDateInput } from '../lib/calculator';
+import {
+  formatPeriodText,
+  getCustomBounds,
+  getPresetBounds,
+  isWithinBounds,
+  parseRecordDate,
+  RANGE_PRESET_OPTIONS,
+  toLocalDateInput,
+  type DateRangePreset,
+} from '../lib/dateRange';
+import {
+  readStoredEnum,
+  readStoredString,
+  VIEW_STATE_KEYS,
+  writeStoredValue,
+} from '../lib/viewState';
 import type {
   Business,
   CatalogItem,
@@ -12,7 +28,18 @@ import type {
   Supplier,
   Transaction,
 } from '../types/models';
-import { secondaryBtnCls } from '../components/UI';
+import { inputCls, secondaryBtnCls } from '../components/UI';
+
+const ALL_REPORT_PRESETS: readonly DateRangePreset[] = [
+  '7d',
+  '1m',
+  '3m',
+  '6m',
+  '1y',
+  'ytd',
+  'all',
+  'custom',
+];
 
 export const ReportsView: React.FC<{
   business: Business;
@@ -39,9 +66,68 @@ export const ReportsView: React.FC<{
   canViewHpp,
   onToast,
 }) => {
+  const [rangePreset, setRangePreset] = useState<DateRangePreset>(() =>
+    readStoredEnum<DateRangePreset>(
+      VIEW_STATE_KEYS.reportsRangePreset,
+      ALL_REPORT_PRESETS,
+      'all'
+    )
+  );
+  const [dateFrom, setDateFrom] = useState<string>(() =>
+    readStoredString(VIEW_STATE_KEYS.reportsDateFrom)
+  );
+  const [dateTo, setDateTo] = useState<string>(() =>
+    readStoredString(VIEW_STATE_KEYS.reportsDateTo)
+  );
+
+  const handleSelectPreset = (preset: Exclude<DateRangePreset, 'custom'>) => {
+    setRangePreset(preset);
+    writeStoredValue(VIEW_STATE_KEYS.reportsRangePreset, preset);
+    const bounds = getPresetBounds(preset);
+    const nextFrom = bounds.start ? toLocalDateInput(bounds.start) : '';
+    const nextTo = bounds.end ? toLocalDateInput(bounds.end) : '';
+    setDateFrom(nextFrom);
+    setDateTo(nextTo);
+    writeStoredValue(VIEW_STATE_KEYS.reportsDateFrom, nextFrom);
+    writeStoredValue(VIEW_STATE_KEYS.reportsDateTo, nextTo);
+  };
+
+  const handleChangeDateFrom = (val: string) => {
+    setDateFrom(val);
+    setRangePreset('custom');
+    writeStoredValue(VIEW_STATE_KEYS.reportsDateFrom, val);
+    writeStoredValue(VIEW_STATE_KEYS.reportsRangePreset, 'custom');
+  };
+
+  const handleChangeDateTo = (val: string) => {
+    setDateTo(val);
+    setRangePreset('custom');
+    writeStoredValue(VIEW_STATE_KEYS.reportsDateTo, val);
+    writeStoredValue(VIEW_STATE_KEYS.reportsRangePreset, 'custom');
+  };
+
+  const activeBounds = useMemo(
+    () =>
+      rangePreset === 'custom'
+        ? getCustomBounds(dateFrom, dateTo)
+        : getPresetBounds(rangePreset),
+    [rangePreset, dateFrom, dateTo]
+  );
+
+  const periodLabel = useMemo(
+    () => formatPeriodText(rangePreset, dateFrom, dateTo),
+    [rangePreset, dateFrom, dateTo]
+  );
+
   const report = useMemo(() => {
-    const valid = transactions.filter((t) => !t.voided);
-    const voided = transactions.filter((t) => t.voided);
+    const filteredTransactions = transactions.filter((t) =>
+      isWithinBounds(parseRecordDate(t.createdAt), activeBounds)
+    );
+    const filteredExpenses = expenses.filter((e) =>
+      isWithinBounds(parseRecordDate(e.date || e.createdAt), activeBounds)
+    );
+    const valid = filteredTransactions.filter((t) => !t.voided);
+    const voided = filteredTransactions.filter((t) => t.voided);
     const grossSales = valid.reduce((s, t) => s + t.summary.revenueGrossSubtotal, 0);
     const discounts = valid.reduce((s, t) => s + t.summary.discountTotal, 0);
     const netRevenue = valid.reduce(
@@ -54,7 +140,7 @@ export const ReportsView: React.FC<{
     );
     const hpp = valid.reduce((s, t) => s + t.summary.hppTotal, 0);
     const grossProfit = netRevenue - hpp;
-    const opex = expenses.reduce((s, e) => s + e.amount, 0);
+    const opex = filteredExpenses.reduce((s, e) => s + e.amount, 0);
     const netProfit = grossProfit - opex;
     const totalDpp = valid.reduce((s, t) => s + t.summary.dpp, 0);
     const totalTax = valid.reduce((s, t) => s + t.summary.taxAmount, 0);
@@ -70,6 +156,8 @@ export const ReportsView: React.FC<{
     );
 
     return {
+      filteredTransactions,
+      filteredExpensesCount: filteredExpenses.length,
       validCount: valid.length,
       voided,
       grossSales,
@@ -88,7 +176,7 @@ export const ReportsView: React.FC<{
       totalReceivables,
       byMethod: Array.from(byMethod.entries()),
     };
-  }, [transactions, expenses]);
+  }, [transactions, expenses, activeBounds]);
 
   const handleExportCsv = () => {
     const headers = [
@@ -104,10 +192,14 @@ export const ReportsView: React.FC<{
       'HPP',
       'Status',
     ];
+    const suffix =
+      rangePreset === 'custom'
+        ? `${dateFrom || 'awal'}-sd-${dateTo || 'sekarang'}`
+        : rangePreset;
     downloadCsv(
-      `laporan-${business.name.toLowerCase().replace(/\s+/g, '-')}.csv`,
+      `laporan-${business.name.toLowerCase().replace(/\s+/g, '-')}-${suffix}.csv`,
       headers,
-      transactions.map((t) => [
+      report.filteredTransactions.map((t) => [
         t.docNumber,
         t.docType,
         t.customerName || 'Umum',
@@ -156,6 +248,71 @@ export const ReportsView: React.FC<{
             <Download className="w-4 h-4" strokeWidth={1.75} />
             <span>Backup JSON</span>
           </button>
+        </div>
+      </div>
+
+      {/* Period Filter Bar */}
+      <div className="solid-card rounded-2xl p-4 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div
+            className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 overflow-x-auto no-scrollbar max-w-full self-start h-[44px]"
+            role="group"
+            aria-label="Filter periode laporan"
+          >
+            {RANGE_PRESET_OPTIONS.map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => handleSelectPreset(opt.key)}
+                className={`h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  rangePreset === opt.key
+                    ? 'bg-white text-[#102120] shadow-xs'
+                    : 'text-[#556b68] hover:text-[#102120]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 lg:w-auto">
+            <div className="flex items-center gap-2">
+              <label htmlFor="report-date-from" className="text-xs font-medium text-[#556b68] whitespace-nowrap shrink-0">
+                Dari
+              </label>
+              <input
+                id="report-date-from"
+                type="date"
+                value={dateFrom}
+                onChange={(e) => handleChangeDateFrom(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <label htmlFor="report-date-to" className="text-xs font-medium text-[#556b68] whitespace-nowrap shrink-0">
+                Sampai
+              </label>
+              <input
+                id="report-date-to"
+                type="date"
+                value={dateTo}
+                onChange={(e) => handleChangeDateTo(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#556b68] tabular-nums">
+          <div className="inline-flex items-center gap-2">
+            <Calendar className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+            <span>
+              Periode: <span className="font-medium text-[#102120]">{periodLabel}</span>
+            </span>
+          </div>
+          <span>
+            {report.validCount} transaksi aktif · {report.filteredExpensesCount} pengeluaran
+          </span>
         </div>
       </div>
 

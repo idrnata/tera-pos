@@ -35,6 +35,7 @@ import {
   setUserActiveBusiness,
   updateBusiness,
   updateStaffMemberAndMembership,
+  updateTransactionAtomic,
   updateTransactionOrderStatus,
   voidTransactionAtomic,
 } from '../store';
@@ -76,6 +77,7 @@ export const firebaseBackendAdapter: BackendAdapter = {
   updateTransactionOrderStatus,
   addTransactionPayment,
   voidTransactionAtomic,
+  updateTransactionAtomic,
   deleteTransactionAtomic,
   saveExpense,
   deleteExpense,

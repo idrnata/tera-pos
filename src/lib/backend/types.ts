@@ -138,6 +138,35 @@ export interface BackendAdapter {
     catalogItems: CatalogItem[];
     customer?: Customer | null;
   }): Promise<void>;
+  updateTransactionAtomic(params: {
+    businessId: string;
+    oldTx: Transaction;
+    patch: {
+      docType: Transaction['docType'];
+      channel?: Transaction['channel'];
+      customerId?: string;
+      customerName?: string;
+      customerPhone?: string;
+      customerTaxId?: string;
+      tableOrRef?: string;
+      orderStatus?: string;
+      estimatedFinish?: string;
+      dueDate?: string;
+      lines: Transaction['lines'];
+      charges: Transaction['charges'];
+      settings: Transaction['settings'];
+      summary: Transaction['summary'];
+      payments: PaymentEntry[];
+      paidTotal: number;
+      balanceDue: number;
+      paymentStatus: Transaction['paymentStatus'];
+      notes?: string;
+    };
+    catalogItems: CatalogItem[];
+    oldCustomer?: Customer | null;
+    newCustomer?: Customer | null;
+    activeShift?: Shift | null;
+  }): Promise<void>;
   deleteTransactionAtomic(params: {
     businessId: string;
     tx: Transaction;

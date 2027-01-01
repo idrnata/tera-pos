@@ -8,6 +8,10 @@ export const VIEW_STATE_KEYS = {
   catalogModeFilter: 'tera_catalog_mode_filter',
   adminSubTab: 'tera_admin_subtab',
   lastStaffBusinessCode: 'tera_last_staff_business_code',
+  homeRangePreset: 'tera_home_range_preset',
+  reportsRangePreset: 'tera_reports_range_preset',
+  reportsDateFrom: 'tera_reports_date_from',
+  reportsDateTo: 'tera_reports_date_to',
 } as const;
 
 export function readStoredEnum<T extends string>(

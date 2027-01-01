@@ -686,6 +686,17 @@ service cloud.firestore {
               canUpdateBusinessChild(businessId, existing().ownerId, ['owner', 'admin', 'cashier']) &&
               incoming().voided == true &&
               incoming().diff(existing()).affectedKeys().hasOnly(['voided', 'voidReason', 'voidedBy', 'voidedAt', 'orderStatus', 'updatedAt'])
+            ) ||
+            (
+              canUpdateBusinessChild(businessId, existing().ownerId, ['owner', 'admin']) &&
+              incoming().voided == false &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'docType', 'channel', 'customerId', 'customerName', 'customerPhone', 'customerTaxId',
+                'tableOrRef', 'orderStatus', 'estimatedFinish', 'dueDate',
+                'lines', 'charges', 'settings', 'summary',
+                'payments', 'paidTotal', 'balanceDue', 'paymentStatus',
+                'notes', 'updatedAt'
+              ])
             )
           );
         allow delete: if isVerified() && isValidId(businessId) && isValidId(transactionId) &&

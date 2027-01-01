@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -10,14 +10,26 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import {
-  Area,
-  AreaChart,
+  Bar,
+  ComposedChart,
+  Line,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
 import { formatDateTimeID, formatQty, formatRupiah } from '../lib/calculator';
+import {
+  buildTrendChartData,
+  computeTodayVsYesterday,
+  RANGE_PRESET_LABEL,
+  RANGE_PRESET_OPTIONS,
+  STANDARD_RANGE_PRESETS,
+  type DateRangePreset,
+  type TrendBucketPoint,
+} from '../lib/dateRange';
+import { readStoredEnum, VIEW_STATE_KEYS, writeStoredValue } from '../lib/viewState';
 import type {
   AppTab,
   Business,
@@ -28,6 +40,103 @@ import type {
   Transaction,
 } from '../types/models';
 import { primaryBtnCls, secondaryBtnCls } from '../components/UI';
+
+const TrendTooltip: React.FC<{
+  active?: boolean;
+  payload?: ReadonlyArray<{ payload?: TrendBucketPoint }>;
+  label?: string | number;
+  bucketUnit: 'hari' | 'minggu' | 'bulan';
+  canViewHpp: boolean;
+  dailyCmp: { todayTotal: number; yesterdayTotal: number; deltaPct: number | null };
+  activeShift: Shift | null;
+}> = ({ active, payload, label, bucketUnit, canViewHpp, dailyCmp, activeShift }) => {
+  if (!active || !payload || payload.length === 0) return null;
+  const point = payload[0]?.payload;
+  if (!point) return null;
+  const aovPoint = point.count > 0 ? Math.round(point.total / point.count) : 0;
+
+  return (
+    <div className="liquid-glass-pill rounded-2xl p-3 text-xs text-[#102120] tabular-nums min-w-[216px] space-y-2">
+      <div className="flex items-center justify-between gap-3 border-b border-[#102120]/10 pb-2">
+        <span className="font-semibold text-[#102120]">{label || point.label}</span>
+        <span className="text-[11px] text-[#556b68]">{point.count} trx</span>
+      </div>
+
+      <div className="space-y-1">
+        <div className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-2 text-[#556b68]">
+            <span className="w-2 h-2 rounded-xs bg-[#0F766E]" />
+            Tunai
+          </span>
+          <span className="font-medium text-[#102120]">{formatRupiah(point.tunai)}</span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-2 text-[#556b68]">
+            <span className="w-2 h-2 rounded-xs bg-[#0284c7]" />
+            QRIS / Transfer
+          </span>
+          <span className="font-medium text-[#102120]">{formatRupiah(point.nonTunai)}</span>
+        </div>
+        {point.unpaid > 0 && (
+          <div className="flex items-center justify-between gap-4">
+            <span className="inline-flex items-center gap-2 text-[#556b68]">
+              <span className="w-2 h-2 rounded-xs bg-[#f59e0b]" />
+              Belum Lunas
+            </span>
+            <span className="font-medium text-amber-700">{formatRupiah(point.unpaid)}</span>
+          </div>
+        )}
+      </div>
+
+      <div className="border-t border-[#102120]/10 pt-2 space-y-1">
+        <div className="flex items-center justify-between gap-4 font-semibold">
+          <span>Total</span>
+          <span>{formatRupiah(point.total)}</span>
+        </div>
+        <div className="flex items-center justify-between gap-4 text-[11px] text-[#556b68]">
+          <span>Rata-rata / Trx</span>
+          <span className="font-medium text-[#102120]">{formatRupiah(aovPoint)}</span>
+        </div>
+        <div className="flex items-center justify-between gap-4 text-[11px] text-[#556b68]">
+          <span>Rata-rata / {bucketUnit}</span>
+          <span>{formatRupiah(point.avg)}</span>
+        </div>
+        {canViewHpp && (
+          <div className="flex items-center justify-between gap-4 text-[11px]">
+            <span className="inline-flex items-center gap-2 text-[#556b68]">
+              <span className="w-3 border-t-2 border-[#16a34a]" />
+              Laba Bersih
+            </span>
+            <span className={`font-semibold ${point.netProfit >= 0 ? 'text-[#0F766E]' : 'text-rose-700'}`}>
+              {formatRupiah(point.netProfit)}
+            </span>
+          </div>
+        )}
+      </div>
+
+      <div className="border-t border-[#102120]/10 pt-2 space-y-1 text-[11px]">
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-[#556b68]">Hari Ini</span>
+          <span className="font-medium text-[#102120]">
+            {formatRupiah(dailyCmp.todayTotal)}
+            {dailyCmp.deltaPct !== null && (
+              <span className={`ml-1 ${dailyCmp.deltaPct >= 0 ? 'text-[#0F766E]' : 'text-rose-700'}`}>
+                ({dailyCmp.deltaPct >= 0 ? '+' : ''}
+                {dailyCmp.deltaPct}%)
+              </span>
+            )}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-[#556b68]">Shift</span>
+          <span className={`font-medium ${activeShift ? 'text-[#0F766E]' : 'text-[#556b68]'}`}>
+            {activeShift ? `Aktif · ${activeShift.cashierName || 'Kasir'}` : 'Belum Dibuka'}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export const HomeView: React.FC<{
   business: Business;
@@ -40,6 +149,19 @@ export const HomeView: React.FC<{
   onNavigate: (tab: AppTab) => void;
   onOpenSimulation: () => void;
 }> = ({ business, items, transactions, quotations, expenses, activeShift, canViewHpp, onNavigate, onOpenSimulation }) => {
+  const [trendRange, setTrendRange] = useState<Exclude<DateRangePreset, 'custom'>>(() =>
+    readStoredEnum<Exclude<DateRangePreset, 'custom'>>(
+      VIEW_STATE_KEYS.homeRangePreset,
+      STANDARD_RANGE_PRESETS,
+      '7d'
+    )
+  );
+
+  const handleChangeTrendRange = (next: Exclude<DateRangePreset, 'custom'>) => {
+    setTrendRange(next);
+    writeStoredValue(VIEW_STATE_KEYS.homeRangePreset, next);
+  };
+
   const stats = useMemo(() => {
     const valid = transactions.filter((t) => !t.voided);
     const totalRevenue = valid.reduce((s, t) => s + (t.summary.subtotalAfterDiscount + t.summary.serviceChargeAmount + t.summary.additionalRevenueCharges), 0);
@@ -62,29 +184,8 @@ export const HomeView: React.FC<{
     );
     const draftQuotes = quotations.filter((q) => q.status === 'draft');
 
-    // Daily trend (last 7 dates)
-    const buckets = new Map<string, number>();
-    const now = new Date();
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date(now);
-      d.setDate(d.getDate() - i);
-      const key = d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' });
-      buckets.set(key, 0);
-    }
-    valid.forEach((tx) => {
-      let d: Date | null = null;
-      if (tx.createdAt && typeof tx.createdAt === 'object' && 'toDate' in tx.createdAt) {
-        d = (tx.createdAt as { toDate: () => Date }).toDate();
-      } else if (typeof tx.createdAt === 'string') {
-        d = new Date(tx.createdAt);
-      }
-      if (!d || Number.isNaN(d.getTime())) return;
-      const key = d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' });
-      if (buckets.has(key)) {
-        buckets.set(key, (buckets.get(key) ?? 0) + tx.summary.grandTotal);
-      }
-    });
-    const chartData = Array.from(buckets.entries()).map(([label, total]) => ({ label, total }));
+    const trend = buildTrendChartData(valid, trendRange, expenses);
+    const dailyCmp = computeTodayVsYesterday(valid);
 
     return {
       count: valid.length,
@@ -97,9 +198,10 @@ export const HomeView: React.FC<{
       activeOrders,
       lowStock,
       draftQuotes,
-      chartData,
+      trend,
+      dailyCmp,
     };
-  }, [transactions, items, quotations, expenses]);
+  }, [transactions, items, quotations, expenses, trendRange]);
 
   const recentTx = transactions.slice(0, 6);
 
@@ -194,50 +296,131 @@ export const HomeView: React.FC<{
       {/* Main 2-column split */}
       <div className="grid lg:grid-cols-12 gap-4">
         <div className="lg:col-span-7 solid-card rounded-2xl p-4 sm:p-6 flex flex-col">
-          <div className="flex items-center justify-between gap-3 mb-4">
-            <div>
-              <h2 className="text-sm font-semibold text-[#102120] flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
-                <span>Tren Penjualan 7 Hari</span>
-              </h2>
-              <p className="text-xs text-[#556b68] mt-1">Nilai total tagihan transaksi aktif</p>
+          <div className="flex flex-col gap-3 mb-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-[#102120] flex items-center gap-2">
+                  <TrendingUp className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+                  <span>Tren Penjualan · {RANGE_PRESET_LABEL[trendRange]}</span>
+                </h2>
+                <p className="text-xs text-[#556b68] mt-1 tabular-nums">
+                  {formatRupiah(stats.trend.totalAmount)} · {stats.trend.count} transaksi aktif
+                  {canViewHpp ? ` · Laba bersih ${formatRupiah(stats.trend.netProfitTotal)}` : ''}
+                </p>
+              </div>
+            </div>
+            <div
+              className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 overflow-x-auto no-scrollbar max-w-full self-start h-[44px]"
+              role="group"
+              aria-label="Filter rentang tren penjualan"
+            >
+              {RANGE_PRESET_OPTIONS.map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => handleChangeTrendRange(opt.key)}
+                  className={`h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    trendRange === opt.key
+                      ? 'bg-white text-[#102120] shadow-xs'
+                      : 'text-[#556b68] hover:text-[#102120]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
           </div>
-          <div className="h-[224px] w-full">
+
+          <div className="h-[240px] w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={stats.chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="tealGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#0F766E" stopOpacity={0.24} />
-                    <stop offset="95%" stopColor="#0F766E" stopOpacity={0.01} />
-                  </linearGradient>
-                </defs>
-                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#697f7c' }} axisLine={false} tickLine={false} />
+              <ComposedChart data={stats.trend.data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                <XAxis
+                  dataKey="label"
+                  tick={{ fontSize: 11, fill: '#697f7c' }}
+                  axisLine={false}
+                  tickLine={false}
+                  minTickGap={20}
+                />
                 <YAxis
                   tick={{ fontSize: 11, fill: '#697f7c' }}
                   axisLine={false}
                   tickLine={false}
                   width={56}
-                  tickFormatter={(v) => (v >= 1000000 ? `${(v / 1000000).toFixed(1)}jt` : v >= 1000 ? `${Math.round(v / 1000)}rb` : String(v))}
-                />
-                <Tooltip
-                  formatter={(v) => formatRupiah(Number(v))}
-                  contentStyle={{
-                    borderRadius: 12,
-                    border: '1px solid rgba(16,33,32,0.08)',
-                    boxShadow: '0 8px 24px -10px rgba(15,45,43,0.18)',
-                    fontSize: 12,
+                  tickFormatter={(v) => {
+                    const num = Number(v) || 0;
+                    const abs = Math.abs(num);
+                    const prefix = num < 0 ? '-' : '';
+                    if (abs >= 1000000) return `${prefix}${(abs / 1000000).toFixed(1)}jt`;
+                    if (abs >= 1000) return `${prefix}${Math.round(abs / 1000)}rb`;
+                    return String(num);
                   }}
                 />
-                <Area
-                  type="monotone"
-                  dataKey="total"
-                  stroke="#0F766E"
-                  strokeWidth={2}
-                  fill="url(#tealGrad)"
+                {stats.trend.hasNegativeProfit && canViewHpp && (
+                  <ReferenceLine y={0} stroke="rgba(16,33,32,0.2)" />
+                )}
+                <Tooltip
+                  wrapperStyle={{ outline: 'none', zIndex: 20 }}
+                  cursor={{ fill: 'rgba(15, 118, 110, 0.06)' }}
+                  content={
+                    <TrendTooltip
+                      bucketUnit={stats.trend.bucketUnit}
+                      canViewHpp={canViewHpp}
+                      dailyCmp={stats.dailyCmp}
+                      activeShift={activeShift}
+                    />
+                  }
                 />
-              </AreaChart>
+                <Bar dataKey="tunai" name="Tunai" stackId="pay" fill="#0F766E" maxBarSize={36} />
+                <Bar dataKey="nonTunai" name="QRIS / Transfer" stackId="pay" fill="#0284c7" maxBarSize={36} />
+                <Bar dataKey="unpaid" name="Belum Lunas" stackId="pay" fill="#f59e0b" maxBarSize={36} radius={[4, 4, 0, 0]} />
+                <Line
+                  type="monotone"
+                  dataKey="avg"
+                  name={`Rata-rata / ${stats.trend.bucketUnit}`}
+                  stroke="#102120"
+                  strokeDasharray="4 4"
+                  strokeWidth={1.75}
+                  dot={false}
+                />
+                {canViewHpp && (
+                  <Line
+                    type="monotone"
+                    dataKey="netProfit"
+                    name="Laba Bersih"
+                    stroke="#16a34a"
+                    strokeWidth={2}
+                    dot={false}
+                  />
+                )}
+              </ComposedChart>
             </ResponsiveContainer>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 mt-3 text-[11px] text-[#556b68]">
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-xs bg-[#0F766E]" />
+              Tunai
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-xs bg-[#0284c7]" />
+              QRIS / Transfer
+            </span>
+            {stats.trend.unpaidTotal > 0 && (
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-xs bg-[#f59e0b]" />
+                Belum Lunas
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1">
+              <span className="w-3 border-t-2 border-dashed border-[#102120]" />
+              Rata-rata /{stats.trend.bucketUnit}
+            </span>
+            {canViewHpp && (
+              <span className="inline-flex items-center gap-1">
+                <span className="w-3 border-t-2 border-[#16a34a]" />
+                Laba Bersih
+              </span>
+            )}
           </div>
         </div>
 
@@ -351,48 +534,62 @@ export const HomeView: React.FC<{
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-[#102120]/8 text-xs text-[#556b68]">
-                  <th className="py-3 text-left font-medium">Dokumen</th>
-                  <th className="py-3 text-left font-medium">Pelanggan</th>
+                  <th className="py-3 text-left font-medium">Item</th>
+                  <th className="py-3 text-left font-medium">Qty</th>
                   <th className="py-3 text-left font-medium">Status</th>
                   <th className="py-3 text-right font-medium">Total</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#102120]/6">
-                {recentTx.map((tx) => (
-                  <tr key={tx.id} className="hover:bg-[#f4f8f7]">
-                    <td className="py-3 pr-3">
-                      <div className="font-medium text-[#102120] tabular-nums">{tx.docNumber}</div>
-                      <div className="text-xs text-[#697f7c]">
-                        {tx.docType === 'sale' ? 'Kasir Cepat' : tx.docType === 'order' ? 'Order' : 'Invoice'} ·{' '}
-                        {formatDateTimeID(tx.createdAt, business.timezone)}
-                      </div>
-                    </td>
-                    <td className="py-3 pr-3 text-[#3c524f]">{tx.customerName || 'Umum'}</td>
-                    <td className="py-3 pr-3">
-                      <span
-                        className={`text-xs font-medium ${
-                          tx.voided
-                            ? 'text-rose-700'
+                {recentTx.map((tx) => {
+                  const firstLine = tx.lines[0];
+                  const itemTitle = firstLine
+                    ? `${firstLine.name}${firstLine.variantName ? ` — ${firstLine.variantName}` : ''}${
+                        tx.lines.length > 1 ? ` +${tx.lines.length - 1}` : ''
+                      }`
+                    : 'Transaksi';
+                  const totalQty = tx.lines.reduce((s, l) => s + (Number(l.qty) || 0), 0);
+                  const qtyText =
+                    tx.lines.length === 1 && firstLine
+                      ? `${formatQty(firstLine.qty, true)} ${firstLine.unit}`
+                      : `${formatQty(totalQty, true)} item`;
+                  return (
+                    <tr key={tx.id} className="hover:bg-[#f4f8f7]">
+                      <td className="py-3 pr-3 min-w-[160px]">
+                        <div className="font-medium text-[#102120]">{itemTitle}</div>
+                        <div className="text-xs text-[#697f7c] tabular-nums">
+                          {formatDateTimeID(tx.createdAt, business.timezone)}
+                        </div>
+                      </td>
+                      <td className="py-3 pr-3 text-[#3c524f] tabular-nums whitespace-nowrap">
+                        {qtyText}
+                      </td>
+                      <td className="py-3 pr-3 whitespace-nowrap">
+                        <span
+                          className={`text-xs font-medium ${
+                            tx.voided
+                              ? 'text-rose-700'
+                              : tx.paymentStatus === 'paid'
+                              ? 'text-[#0F766E]'
+                              : 'text-amber-700'
+                          }`}
+                        >
+                          {tx.voided
+                            ? 'Void'
                             : tx.paymentStatus === 'paid'
-                            ? 'text-[#0F766E]'
-                            : 'text-amber-700'
-                        }`}
-                      >
-                        {tx.voided
-                          ? 'Void'
-                          : tx.paymentStatus === 'paid'
-                          ? 'Lunas'
-                          : tx.paymentStatus === 'partial'
-                          ? 'DP / Sebagian'
-                          : 'Belum Bayar'}
-                        {tx.orderStatus && !tx.voided ? ` · ${tx.orderStatus}` : ''}
-                      </span>
-                    </td>
-                    <td className="py-3 text-right font-semibold tabular-nums text-[#102120]">
-                      {formatRupiah(tx.summary.grandTotal)}
-                    </td>
-                  </tr>
-                ))}
+                            ? 'Lunas'
+                            : tx.paymentStatus === 'partial'
+                            ? 'DP / Sebagian'
+                            : 'Belum Bayar'}
+                          {tx.orderStatus && !tx.voided ? ` · ${tx.orderStatus}` : ''}
+                        </span>
+                      </td>
+                      <td className="py-3 text-right font-semibold tabular-nums text-[#102120] whitespace-nowrap">
+                        {formatRupiah(tx.summary.grandTotal)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

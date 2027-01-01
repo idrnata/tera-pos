@@ -434,7 +434,7 @@ export const CatalogView: React.FC<{
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="hidden md:block">
         <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Katalog Universal</h1>
         <p className="text-xs text-[#556b68] mt-1">
@@ -545,114 +545,99 @@ export const CatalogView: React.FC<{
             return (
               <div
                 key={item.id}
-                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#f4f8f7]/60 transition-colors"
+                onClick={canManageCatalog ? () => openEdit(item) : undefined}
+                className={`px-3 py-2 sm:px-4 flex items-center justify-between gap-2 hover:bg-[#f4f8f7]/70 transition-colors ${
+                  canManageCatalog ? 'cursor-pointer' : ''
+                }`}
               >
                 <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {item.mode === 'direct' ? (
-                      <Boxes className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
-                    ) : (
-                      <Wrench className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
-                    )}
-                    <h3 className="text-sm font-semibold text-[#102120] truncate">{item.name}</h3>
-                    {business.enablePassThrough && item.isPassThrough && (
-                      <span className="text-xs font-medium text-amber-700 shrink-0">Titipan</span>
-                    )}
+                  <div className="flex items-baseline justify-between gap-2 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <h3 className="text-sm font-medium text-[#102120] truncate">{item.name}</h3>
+                      {business.enablePassThrough && item.isPassThrough && (
+                        <span className="text-[11px] font-medium text-amber-700 shrink-0">Titipan</span>
+                      )}
+                    </div>
+                    <div className="text-right tabular-nums whitespace-nowrap shrink-0">
+                      <span className="text-sm font-semibold text-[#102120]">
+                        {range.isRange
+                          ? `${formatRupiah(range.min)} – ${formatRupiah(range.max)}`
+                          : formatRupiah(range.min)}
+                      </span>
+                      <span className="text-[11px] text-[#556b68]">/{item.unit}</span>
+                    </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#556b68] tabular-nums pl-6">
-                    <span>{MODE_LABEL[item.mode]}</span>
+                  <div className="flex items-center gap-x-2 text-xs text-[#556b68] tabular-nums truncate">
+                    <span className="shrink-0">{MODE_LABEL[item.mode]}</span>
                     {item.category && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{item.category}</span>
-                      </>
+                      <span className="truncate">· {item.category}</span>
                     )}
                     {hasVars && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{item.variants?.length} varian</span>
-                      </>
-                    )}
-                    {canViewHpp && !item.isPassThrough && !range.isRange && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>HPP {formatRupiah(item.hpp)}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="text-[#0F766E] font-medium">Margin {margin}%</span>
-                      </>
+                      <span className="shrink-0">· {item.variants?.length} var</span>
                     )}
                     {item.mode === 'direct' ? (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className={low ? 'text-rose-700 font-medium' : ''}>
-                          Stok {formatQty(totalStock, !!item.allowDecimal)} {item.unit}
-                        </span>
-                        {!hasVars && item.supplierName && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>{item.supplierName}</span>
-                          </>
-                        )}
-                      </>
+                      <span className={`shrink-0 ${low ? 'text-rose-700 font-medium' : ''}`}>
+                        · Stok {formatQty(totalStock, !!item.allowDecimal)} {item.unit}
+                      </span>
                     ) : (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{item.mode === 'recipe' ? `${item.recipe?.length ?? 0} komponen` : 'Non-stok'}</span>
-                      </>
+                      <span className="shrink-0">
+                        · {item.mode === 'recipe' ? `${item.recipe?.length ?? 0} komponen` : 'Non-stok'}
+                      </span>
+                    )}
+                    {canViewHpp && !item.isPassThrough && !range.isRange && (
+                      <span className="shrink-0 text-[#0F766E] font-medium">
+                        · {margin}% <span className="hidden sm:inline text-[#556b68] font-normal">(HPP {formatRupiah(item.hpp)})</span>
+                      </span>
+                    )}
+                    {item.mode === 'direct' && !hasVars && item.supplierName && (
+                      <span className="hidden md:inline truncate">· {item.supplierName}</span>
                     )}
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between sm:justify-end gap-3 pl-6 sm:pl-0 shrink-0">
-                  <div className="text-left sm:text-right tabular-nums">
-                    <span className="text-sm font-bold text-[#102120]">
-                      {range.isRange
-                        ? `${formatRupiah(range.min)} – ${formatRupiah(range.max)}`
-                        : formatRupiah(range.min)}
-                    </span>
-                    <span className="text-xs text-[#556b68]"> / {item.unit}</span>
-                  </div>
-                  {canManageCatalog && (
-                    <div className="flex items-center gap-1">
-                      {item.mode === 'direct' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const firstVar = item.variants?.[0];
-                            setStockItem(item);
-                            setAdjVariantId(firstVar ? firstVar.id : '');
-                            setAdjType('restock');
-                            setAdjQty('');
-                            setAdjCost(String(firstVar?.hpp ?? item.hpp ?? 0));
-                            setAdjSupplierId(firstVar?.supplierId || item.supplierId || '');
-                            setAdjNotes('');
-                          }}
-                          aria-label={`Stok / Opname ${item.name}`}
-                          title="Stok / Opname"
-                          className="min-h-[44px] min-w-[44px] rounded-xl bg-white border border-[#102120]/12 text-[#102120] flex items-center justify-center hover:bg-[#f4f8f7] transition-colors"
-                        >
-                          <ArrowDownToLine className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
-                        </button>
-                      )}
+                {canManageCatalog && (
+                  <div
+                    className="flex items-center gap-1 shrink-0"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {item.mode === 'direct' && (
                       <button
                         type="button"
-                        onClick={() => openEdit(item)}
-                        aria-label={`Ubah ${item.name}`}
-                        title="Ubah"
-                        className="min-h-[44px] px-3 rounded-xl text-xs font-medium text-[#3c524f] hover:bg-[#102120]/5 inline-flex items-center gap-2 transition-colors"
+                        onClick={() => {
+                          const firstVar = item.variants?.[0];
+                          setStockItem(item);
+                          setAdjVariantId(firstVar ? firstVar.id : '');
+                          setAdjType('restock');
+                          setAdjQty('');
+                          setAdjCost(String(firstVar?.hpp ?? item.hpp ?? 0));
+                          setAdjSupplierId(firstVar?.supplierId || item.supplierId || '');
+                          setAdjNotes('');
+                        }}
+                        aria-label={`Stok / Opname ${item.name}`}
+                        title="Stok / Opname"
+                        className="min-h-[44px] min-w-[44px] rounded-xl bg-white border border-[#102120]/12 text-[#102120] flex items-center justify-center hover:bg-[#f4f8f7] transition-colors"
                       >
-                        <Edit3 className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
-                        <span className="hidden sm:inline">Ubah</span>
+                        <ArrowDownToLine className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
                       </button>
-                    </div>
-                  )}
-                </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openEdit(item)}
+                      aria-label={`Ubah ${item.name}`}
+                      title="Ubah"
+                      className="min-h-[44px] min-w-[44px] sm:px-3 rounded-xl text-xs font-medium text-[#3c524f] hover:bg-[#102120]/5 inline-flex items-center justify-center gap-2 transition-colors"
+                    >
+                      <Edit3 className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
+                      <span className="hidden sm:inline">Ubah</span>
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })}
         </div>
       ) : (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
           {filtered.map((item) => {
             const range = getItemPriceRange(item);
             const totalStock = getItemTotalStock(item);
@@ -663,93 +648,60 @@ export const CatalogView: React.FC<{
                 : 0;
             const hasVars = (item.variants?.length ?? 0) > 0;
             return (
-              <div key={item.id} className="solid-card rounded-2xl p-4 flex flex-col justify-between gap-3">
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-xs text-[#556b68] flex flex-wrap items-center gap-1">
-                        <span>{MODE_LABEL[item.mode]}</span>
-                        {item.category && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>{item.category}</span>
-                          </>
-                        )}
-                        {business.enablePassThrough && item.isPassThrough && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="text-amber-700 font-medium">Titipan</span>
-                          </>
-                        )}
-                      </div>
-                      <h3 className="text-sm font-semibold text-[#102120] mt-1 truncate">
-                        {item.name}
-                      </h3>
+              <div
+                key={item.id}
+                onClick={canManageCatalog ? () => openEdit(item) : undefined}
+                className={`solid-card rounded-2xl p-3 flex flex-col justify-between gap-2 transition-colors ${
+                  canManageCatalog ? 'cursor-pointer hover:bg-[#f4f8f7]/40' : ''
+                }`}
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <div className="text-[11px] text-[#556b68] truncate">
+                      {MODE_LABEL[item.mode]}
+                      {item.category ? ` · ${item.category}` : ''}
+                      {business.enablePassThrough && item.isPassThrough ? ' · Titipan' : ''}
                     </div>
                     {item.mode === 'direct' ? (
-                      <Boxes className="w-4 h-4 text-[#556b68] shrink-0 mt-1" strokeWidth={1.75} />
+                      <Boxes className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
                     ) : (
-                      <Wrench className="w-4 h-4 text-[#556b68] shrink-0 mt-1" strokeWidth={1.75} />
+                      <Wrench className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
                     )}
                   </div>
 
-                  <div className="mt-3 flex items-baseline justify-between gap-2 tabular-nums">
-                    <div>
-                      <span className={range.isRange ? 'text-base font-bold text-[#102120]' : 'text-lg font-bold text-[#102120]'}>
-                        {range.isRange
-                          ? `${formatRupiah(range.min)} – ${formatRupiah(range.max)}`
-                          : formatRupiah(range.min)}
-                      </span>
-                      <span className="text-xs text-[#556b68]"> / {item.unit}</span>
-                    </div>
-                    {canViewHpp && !item.isPassThrough && !range.isRange && (
-                      <span className="text-xs font-medium text-[#0F766E]">
-                        Margin {margin}%
-                      </span>
-                    )}
+                  <h3 className="text-sm font-semibold text-[#102120] truncate">
+                    {item.name}
+                  </h3>
+
+                  <div className="tabular-nums truncate">
+                    <span className="text-sm font-bold text-[#102120]">
+                      {range.isRange
+                        ? `${formatRupiah(range.min)}–${formatRupiah(range.max)}`
+                        : formatRupiah(range.min)}
+                    </span>
+                    <span className="text-[11px] text-[#556b68]">/{item.unit}</span>
                   </div>
 
-                  <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#556b68] tabular-nums">
+                  <div className="text-[11px] text-[#556b68] tabular-nums truncate">
+                    {item.mode === 'direct' ? (
+                      <span className={low ? 'text-rose-700 font-medium' : ''}>
+                        Stok {formatQty(totalStock, !!item.allowDecimal)} {item.unit}
+                      </span>
+                    ) : (
+                      <span>{item.mode === 'recipe' ? `${item.recipe?.length ?? 0} komponen` : 'Non-stok'}</span>
+                    )}
+                    {hasVars && <span> · {item.variants?.length} var</span>}
                     {canViewHpp && !item.isPassThrough && !range.isRange && (
-                      <span>HPP {formatRupiah(item.hpp)}</span>
-                    )}
-                    {item.mode === 'direct' && (
-                      <>
-                        {canViewHpp && !range.isRange && <span aria-hidden="true">·</span>}
-                        <span className={low ? 'text-rose-700 font-medium' : ''}>
-                          Stok {formatQty(totalStock, !!item.allowDecimal)} {item.unit}
-                        </span>
-                      </>
-                    )}
-                    {item.allowDecimal && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>Desimal</span>
-                      </>
-                    )}
-                    {(item.minOrder ?? 1) > 1 && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>Min {item.minOrder} {item.unit}</span>
-                      </>
-                    )}
-                    {hasVars && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{item.variants?.length} varian</span>
-                      </>
-                    )}
-                    {item.mode === 'direct' && !hasVars && item.supplierName && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="truncate max-w-[160px]">{item.supplierName}</span>
-                      </>
+                      <span className="text-[#0F766E] font-medium"> · {margin}%</span>
                     )}
                   </div>
                 </div>
 
                 {canManageCatalog && (
-                  <div className="flex items-center justify-between gap-2 pt-3 border-t border-[#102120]/7">
+                  <div
+                    className="flex items-center justify-between gap-1 pt-2 border-t border-[#102120]/7"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     {item.mode === 'direct' ? (
                       <button
                         type="button"
@@ -763,22 +715,25 @@ export const CatalogView: React.FC<{
                           setAdjSupplierId(firstVar?.supplierId || item.supplierId || '');
                           setAdjNotes('');
                         }}
-                        className="min-h-[44px] px-3 rounded-xl bg-white border border-[#102120]/12 text-[#102120] text-xs font-medium inline-flex items-center gap-2 hover:bg-[#f4f8f7] transition-colors"
+                        className="min-h-[36px] flex-1 px-2 rounded-lg bg-white border border-[#102120]/12 text-[#102120] text-xs font-medium inline-flex items-center justify-center gap-1 hover:bg-[#f4f8f7] transition-colors"
                       >
-                        <ArrowDownToLine className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
-                        <span>Stok / Opname</span>
+                        <ArrowDownToLine className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
+                        <span>Stok</span>
                       </button>
                     ) : (
-                      <span className="text-xs text-[#556b68]">
-                        {item.mode === 'recipe' ? `${item.recipe?.length ?? 0} komponen` : 'Non-stok'}
+                      <span className="text-[11px] text-[#697f7c] truncate">
+                        {canViewHpp && !item.isPassThrough && !range.isRange
+                          ? `HPP ${formatRupiah(item.hpp)}`
+                          : MODE_LABEL[item.mode]}
                       </span>
                     )}
                     <button
                       type="button"
                       onClick={() => openEdit(item)}
-                      className="min-h-[44px] px-3 rounded-xl text-xs font-medium text-[#3c524f] hover:bg-[#f4f8f7] inline-flex items-center gap-2 transition-colors"
+                      aria-label={`Ubah ${item.name}`}
+                      className="min-h-[36px] px-2 rounded-lg text-xs font-medium text-[#3c524f] hover:bg-[#f4f8f7] inline-flex items-center justify-center gap-1 transition-colors shrink-0"
                     >
-                      <Edit3 className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
+                      <Edit3 className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
                       <span>Ubah</span>
                     </button>
                   </div>
