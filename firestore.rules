@@ -106,7 +106,7 @@ service cloud.firestore {
     }
 
     function isValidBusiness(data) {
-      return data.keys().hasAll(['ownerId', 'name', 'taxEnabled', 'taxLabel', 'taxRate', 'taxMode', 'updatedAt']) &&
+      return data.keys().hasAll(['ownerId', 'name', 'updatedAt']) &&
         data.ownerId is string && isValidId(data.ownerId) &&
         (!( 'businessCode' in data ) || data.businessCode == null || data.businessCode == '' || (data.businessCode is string && data.businessCode.size() >= 3 && data.businessCode.size() <= 32 && data.businessCode.matches('^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$'))) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
@@ -117,10 +117,10 @@ service cloud.firestore {
         isOptString(data, 'bankInfo', 500) &&
         isOptString(data, 'receiptFooter', 500) &&
         (!( 'timezone' in data ) || data.timezone == null || (data.timezone in ['', 'Asia/Jakarta', 'Asia/Makassar', 'Asia/Jayapura'])) &&
-        data.taxEnabled is bool &&
-        data.taxLabel is string && data.taxLabel.size() <= 60 &&
-        data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 100 &&
-        data.taxMode in ['exclusive', 'inclusive'] &&
+        isOptBool(data, 'taxEnabled') &&
+        isOptString(data, 'taxLabel', 60) &&
+        (!( 'taxRate' in data ) || data.taxRate == null || (data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 100)) &&
+        (!( 'taxMode' in data ) || data.taxMode == null || (data.taxMode in ['exclusive', 'inclusive'])) &&
         isOptBool(data, 'serviceEnabled') &&
         isOptString(data, 'serviceLabel', 60) &&
         isOptNumber(data, 'serviceRate') &&
@@ -460,6 +460,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isPlatformAdmin());
       allow create: if isVerified() && isValidId(businessId) &&
         isValidBusiness(incoming()) &&
+        incoming().keys().hasAll(['ownerId', 'name', 'taxEnabled', 'taxLabel', 'taxRate', 'taxMode', 'createdAt', 'updatedAt']) &&
         incoming().keys().hasOnly([
           'ownerId', 'businessCode', 'name', 'category', 'address', 'phone', 'npwp', 'bankInfo', 'receiptFooter',
           'timezone', 'taxEnabled', 'taxLabel', 'taxRate', 'taxMode',
@@ -473,6 +474,10 @@ service cloud.firestore {
           'qrisFeeEnabled', 'qrisFeeType', 'qrisFeeValue',
           'createdAt', 'updatedAt'
         ]) &&
+        incoming().taxEnabled is bool &&
+        incoming().taxLabel is string && incoming().taxLabel.size() <= 60 &&
+        incoming().taxRate is number && incoming().taxRate >= 0 && incoming().taxRate <= 100 &&
+        incoming().taxMode in ['exclusive', 'inclusive'] &&
         incoming().ownerId == request.auth.uid &&
         incoming().createdAt is timestamp &&
         incoming().createdAt == request.time &&
@@ -719,8 +724,10 @@ service cloud.firestore {
       }
 
       match /staff/{staffId} {
-        allow get: if isValidId(businessId) && isValidId(staffId) &&
-          canReadBusinessChild(businessId, existing().ownerId, ['owner', 'admin']);
+        allow get: if isValidId(businessId) && isValidId(staffId) && (
+          (resource == null && isVerifiedOwner(businessId)) ||
+          (resource != null && canReadBusinessChild(businessId, existing().ownerId, ['owner', 'admin']))
+        );
         allow list: if canReadBusinessChild(businessId, existing().ownerId, ['owner', 'admin']);
         allow create: if isVerified() && isValidId(businessId) && isValidId(staffId) &&
           isValidStaffMember(incoming(), businessId) &&

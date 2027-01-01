@@ -5,6 +5,7 @@ import { QRISModal } from '../components/QRISModal';
 import { hashPin } from '../lib/crypto';
 import { decodeQRFromImageFile, validateQRIS } from '../lib/qris';
 import { auth } from '../lib/firebase';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { SAMPLE_TEMPLATES, type SampleSeedTemplate } from '../lib/sampleData';
 import {
   deriveDefaultBusinessCode,
@@ -219,13 +220,17 @@ export const SettingsView: React.FC<{
       }
       await onUpdateBusiness(patch);
     } catch (err) {
-      onToast(formatSettingsError(err, 'Gagal menyimpan pengaturan usaha.'), 'error');
+      onToast(formatSettingsError(err, 'Gagal menyimpan pengaturan usaha.', patch), 'error');
     } finally {
       setSavingSettings(false);
     }
   };
 
-  const formatSettingsError = (err: unknown, fallback: string): string => {
+  const formatSettingsError = (
+    err: unknown,
+    fallback: string,
+    attemptedPatch?: Partial<Omit<Business, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>>
+  ): string => {
     const raw = err instanceof Error ? err.message : fallback;
     if (raw.startsWith('{')) {
       try {
@@ -235,6 +240,7 @@ export const SettingsView: React.FC<{
           authInfo?: { userId?: string | null; emailVerified?: boolean | null };
         };
         if (parsed.error) {
+          const merged: Business = { ...business, ...(attemptedPatch || {}) };
           const checks: string[] = [];
           const uid = auth.currentUser?.uid || parsed.authInfo?.userId || '';
           const verified = Boolean(auth.currentUser?.emailVerified ?? parsed.authInfo?.emailVerified);
@@ -242,63 +248,98 @@ export const SettingsView: React.FC<{
             checks.push(`uid!=owner(${uid.slice(0, 6)}/${String(business.ownerId).slice(0, 6)})`);
           }
           if (!verified) {
-            checks.push(`emailVerified=false`);
+            checks.push('emailVerified=false');
           }
-          if (!cfg.name?.trim() || cfg.name.trim().length > 120) {
-            checks.push(`name=${String(cfg.name).length}`);
+          if (!/^[a-zA-Z0-9_-]{1,128}$/.test(business.id)) {
+            checks.push(`bizId=${business.id}`);
           }
-          const normCode = normalizeBusinessCode(cfg.businessCode || effectiveDefaultCode);
-          if (!isValidBusinessCode(normCode)) {
-            checks.push(`code=${normCode}`);
+          if (!/^[a-zA-Z0-9_-]{1,128}$/.test(String(merged.ownerId || ''))) {
+            checks.push(`ownerId=${String(merged.ownerId)}`);
           }
-          if (typeof cfg.taxEnabled !== 'boolean') {
-            checks.push(`taxEnabled=${typeof cfg.taxEnabled}`);
+          if (!merged.name?.trim() || merged.name.trim().length > 120) {
+            checks.push(`name=${String(merged.name).length}`);
           }
-          if (typeof cfg.taxLabel !== 'string' || cfg.taxLabel.length > 60) {
-            checks.push(`taxLabel=${typeof cfg.taxLabel}:${String(cfg.taxLabel).length}`);
+          if (merged.businessCode !== undefined && merged.businessCode !== null && merged.businessCode !== '') {
+            const normCode = normalizeBusinessCode(String(merged.businessCode));
+            if (!isValidBusinessCode(normCode) || String(merged.businessCode) !== normCode) {
+              checks.push(`code=${String(merged.businessCode)}`);
+            }
           }
-          if (typeof cfg.taxRate !== 'number' || Number.isNaN(cfg.taxRate) || cfg.taxRate < 0 || cfg.taxRate > 100) {
-            checks.push(`taxRate=${String(cfg.taxRate)}`);
+          const checkOptStr = (key: keyof Business, maxLen: number) => {
+            const v = merged[key];
+            if (v !== undefined && v !== null && (typeof v !== 'string' || v.length > maxLen)) {
+              checks.push(`${String(key)}=${typeof v}:${typeof v === 'string' ? v.length : ''}`);
+            }
+          };
+          const checkOptNum = (key: keyof Business) => {
+            const v = merged[key];
+            if (v !== undefined && v !== null && (typeof v !== 'number' || Number.isNaN(v))) {
+              checks.push(`${String(key)}=${String(v)}`);
+            }
+          };
+          const checkOptBool = (key: keyof Business) => {
+            const v = merged[key];
+            if (v !== undefined && v !== null && typeof v !== 'boolean') {
+              checks.push(`${String(key)}=${typeof v}`);
+            }
+          };
+          checkOptStr('category', 120);
+          checkOptStr('address', 500);
+          checkOptStr('phone', 60);
+          checkOptStr('npwp', 60);
+          checkOptStr('bankInfo', 500);
+          checkOptStr('receiptFooter', 500);
+          checkOptStr('taxLabel', 60);
+          checkOptStr('serviceLabel', 60);
+          checkOptStr('pphLabel', 60);
+          checkOptStr('prefixSale', 24);
+          checkOptStr('prefixOrder', 24);
+          checkOptStr('prefixInvoice', 24);
+          checkOptStr('prefixQuotation', 24);
+          checkOptStr('managerPinHash', 128);
+          checkOptStr('qrisStaticPayload', 4096);
+          checkOptStr('qrisMerchantName', 120);
+          checkOptStr('qrisMerchantCity', 80);
+          checkOptBool('taxEnabled');
+          checkOptBool('serviceEnabled');
+          checkOptBool('serviceTaxable');
+          checkOptBool('pphEnabled');
+          checkOptBool('roundingEnabled');
+          checkOptBool('allowStackDiscount');
+          checkOptBool('enableOrderStatus');
+          checkOptBool('enableInvoices');
+          checkOptBool('enableShifts');
+          checkOptBool('enablePassThrough');
+          checkOptBool('qrisFeeEnabled');
+          checkOptNum('serviceRate');
+          checkOptNum('pphRate');
+          checkOptNum('roundingStep');
+          checkOptNum('nextSequence');
+          checkOptNum('qrisFeeValue');
+          if (merged.taxRate !== undefined && merged.taxRate !== null && (typeof merged.taxRate !== 'number' || Number.isNaN(merged.taxRate) || merged.taxRate < 0 || merged.taxRate > 100)) {
+            checks.push(`taxRate=${String(merged.taxRate)}`);
           }
-          if (cfg.taxMode !== 'exclusive' && cfg.taxMode !== 'inclusive') {
-            checks.push(`taxMode=${String(cfg.taxMode)}`);
+          if (merged.taxMode !== undefined && merged.taxMode !== null && merged.taxMode !== 'exclusive' && merged.taxMode !== 'inclusive') {
+            checks.push(`taxMode=${String(merged.taxMode)}`);
           }
-          if (cfg.timezone && !['Asia/Jakarta', 'Asia/Makassar', 'Asia/Jayapura'].includes(cfg.timezone)) {
-            checks.push(`tz=${String(cfg.timezone)}`);
+          if (merged.timezone !== undefined && merged.timezone !== null && String(merged.timezone) !== '' && !['Asia/Jakarta', 'Asia/Makassar', 'Asia/Jayapura'].includes(String(merged.timezone))) {
+            checks.push(`tz=${String(merged.timezone)}`);
           }
-          if (cfg.qrisFeeType && !['fixed', 'percentage'].includes(cfg.qrisFeeType)) {
-            checks.push(`qrisFeeType=${String(cfg.qrisFeeType)}`);
+          if (merged.qrisFeeType !== undefined && merged.qrisFeeType !== null && (merged.qrisFeeType as string) !== '' && !['fixed', 'percentage'].includes(String(merged.qrisFeeType))) {
+            checks.push(`qrisFeeType=${String(merged.qrisFeeType)}`);
           }
-          if ((cfg.qrisStaticPayload || '').length > 4096) {
-            checks.push(`qrisLen=${(cfg.qrisStaticPayload || '').length}`);
+          if (merged.orderStatuses !== undefined && merged.orderStatuses !== null && (!Array.isArray(merged.orderStatuses) || merged.orderStatuses.length > 20)) {
+            checks.push(`statuses=${Array.isArray(merged.orderStatuses) ? merged.orderStatuses.length : typeof merged.orderStatuses}`);
           }
-          if (typeof business.bankInfo === 'string' && business.bankInfo.length > 500) {
-            checks.push(`bankLen=${business.bankInfo.length}`);
-          } else if (business.bankInfo !== undefined && business.bankInfo !== null && typeof business.bankInfo !== 'string') {
-            checks.push(`bankType=${typeof business.bankInfo}`);
+          const dbSuffix = String(firebaseConfig.firestoreDatabaseId || '').slice(-6);
+          if (!uid || uid !== business.ownerId) {
+            return `Akun aktif (${auth.currentUser?.email || uid || 'kosong'}) bukan pemilik dokumen ${parsed.path || 'usaha'} ini.`;
           }
-          if (business.managerPinHash !== undefined && business.managerPinHash !== null && (typeof business.managerPinHash !== 'string' || business.managerPinHash.length > 128)) {
-            checks.push(`pin=${typeof business.managerPinHash}`);
+          if (!verified) {
+            return `Email akun (${auth.currentUser?.email || uid}) belum terverifikasi untuk menulis ke database.`;
           }
-          if (business.orderStatuses && (!Array.isArray(business.orderStatuses) || business.orderStatuses.length > 20)) {
-            checks.push(`statuses=${Array.isArray(business.orderStatuses) ? business.orderStatuses.length : typeof business.orderStatuses}`);
-          }
-          if (business.nextSequence !== undefined && business.nextSequence !== null && typeof business.nextSequence !== 'number') {
-            checks.push(`nextSeq=${typeof business.nextSequence}`);
-          }
-          const createdType =
-            business.createdAt === undefined
-              ? 'undef'
-              : business.createdAt === null
-                ? 'null'
-                : typeof business.createdAt === 'object' && 'toDate' in (business.createdAt as object)
-                  ? 'ts'
-                  : typeof business.createdAt;
-          if (!['undef', 'null', 'ts', 'string'].includes(createdType)) {
-            checks.push(`created=${createdType}`);
-          }
-          const diag = checks.length > 0 ? checks.join(', ') : `ok|${parsed.error.slice(0, 48)}`;
-          return `Izin ditolak (${parsed.path || 'database'}) [${diag}]. Pastikan masuk sebagai Pemilik usaha ini.`;
+          const diag = checks.length > 0 ? checks.join(', ') : `rule-reject(${dbSuffix})|${parsed.error.slice(0, 60)}`;
+          return `Database menolak penyimpanan (${parsed.path || 'businesses'}) [${diag}].`;
         }
       } catch {
         // keep raw message
@@ -405,7 +446,7 @@ export const SettingsView: React.FC<{
       setStUsername('');
       setStPassword('');
     } catch (err) {
-      onToast(formatSettingsError(err, 'Gagal membuat akun tim.'), 'error');
+      onToast(formatSettingsError(err, 'Gagal membuat akun tim.', { businessCode: cleanCode }), 'error');
     } finally {
       setCreatingStaff(false);
     }
