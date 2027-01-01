@@ -700,6 +700,8 @@ service cloud.firestore {
           isValidInventoryMovement(incoming(), businessId) &&
           canCreateForBusiness(businessId, ['owner', 'admin', 'cashier']) &&
           incoming().createdAt == request.time;
+        allow delete: if isVerified() && isValidId(businessId) && isValidId(movementId) &&
+          existing().ownerId == request.auth.uid && ownsBusiness(businessId);
       }
 
       match /expenses/{expenseId} {
@@ -746,6 +748,8 @@ service cloud.firestore {
             (incoming().status == 'closed' &&
               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'actualCash', 'expectedCash', 'difference', 'closedAt', 'notes', 'updatedAt']))
           );
+        allow delete: if isVerified() && isValidId(businessId) && isValidId(shiftId) &&
+          existing().ownerId == request.auth.uid && ownsBusiness(businessId);
       }
 
       match /staff/{staffId} {

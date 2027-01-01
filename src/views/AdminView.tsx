@@ -4,6 +4,7 @@ import { formatDateTimeID } from '../lib/calculator';
 import { fetchAllBusinessesAdmin, fetchAllUsersAdmin } from '../lib/store';
 import type { Business, UserProfile } from '../types/models';
 import { EmptyState, inputCls, secondaryBtnCls } from '../components/UI';
+import { readStoredEnum, VIEW_STATE_KEYS, writeStoredValue } from '../lib/viewState';
 
 export const AdminView: React.FC<{
   adminEmail: string;
@@ -14,7 +15,17 @@ export const AdminView: React.FC<{
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const [activeTab, setActiveTab] = useState<'businesses' | 'users'>('businesses');
+  const [activeTab, setActiveTab] = useState<'businesses' | 'users'>(() =>
+    readStoredEnum<'businesses' | 'users'>(
+      VIEW_STATE_KEYS.adminSubTab,
+      ['businesses', 'users'],
+      'businesses'
+    )
+  );
+  const handleChangeActiveTab = (next: 'businesses' | 'users') => {
+    setActiveTab(next);
+    writeStoredValue(VIEW_STATE_KEYS.adminSubTab, next);
+  };
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -139,7 +150,7 @@ export const AdminView: React.FC<{
         <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1">
           <button
             type="button"
-            onClick={() => setActiveTab('businesses')}
+            onClick={() => handleChangeActiveTab('businesses')}
             className={`min-h-[36px] px-4 rounded-lg text-xs font-semibold transition-colors ${
               activeTab === 'businesses' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
             }`}
@@ -148,7 +159,7 @@ export const AdminView: React.FC<{
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('users')}
+            onClick={() => handleChangeActiveTab('users')}
             className={`min-h-[36px] px-4 rounded-lg text-xs font-semibold transition-colors ${
               activeTab === 'users' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
             }`}

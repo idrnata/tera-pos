@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   getRedirectResult,
   onAuthStateChanged,
@@ -15,7 +15,7 @@ import {
   ShieldCheck,
   ShoppingCart,
 } from 'lucide-react';
-import { isPlatformAdminEmail, isPreviewEnvironment } from './lib/admin';
+import { isPlatformAdminEmail } from './lib/admin';
 import { BusinessOnboarding, SignInScreen } from './components/AuthOnboarding';
 import { DocumentModal, type PrintableDocument } from './components/DocumentModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -34,6 +34,12 @@ import {
 } from './lib/staffAuth';
 import type { BusinessBundle } from './lib/store';
 import { buildTesterDataset } from './lib/testerData';
+import {
+  readStoredEnum,
+  readStoredString,
+  VIEW_STATE_KEYS,
+  writeStoredValue,
+} from './lib/viewState';
 import {
   APP_BRAND,
   type AppTab,
@@ -79,6 +85,23 @@ const EMPTY_BUNDLE: BusinessBundle = {
   staff: [],
 };
 
+const ALL_APP_TABS: readonly AppTab[] = [
+  'home',
+  'pos',
+  'catalog',
+  'reports',
+  'business',
+  'settings',
+  'admin',
+];
+
+const BUSINESS_SUB_TABS: readonly BusinessSubTab[] = [
+  'contacts',
+  'expenses',
+  'shifts',
+  'simulation',
+];
+
 function MainApp() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -103,12 +126,36 @@ function MainApp() {
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
 
-  const [tab, setTab] = useState<AppTab>('home');
-  const [businessSubTab, setBusinessSubTab] = useState<BusinessSubTab>('contacts');
+  const [tab, setTab] = useState<AppTab>(() =>
+    readStoredEnum<AppTab>(VIEW_STATE_KEYS.lastTab, ALL_APP_TABS, 'home')
+  );
+  const [businessSubTab, setBusinessSubTab] = useState<BusinessSubTab>(() =>
+    readStoredEnum<BusinessSubTab>(
+      VIEW_STATE_KEYS.businessSubTab,
+      BUSINESS_SUB_TABS,
+      'contacts'
+    )
+  );
   const [businessSubTabTick, setBusinessSubTabTick] = useState(0);
   const [activeRole, setActiveRole] = useState<StaffRole>('owner');
   const [previewDoc, setPreviewDoc] = useState<PrintableDocument | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' | 'info' } | null>(null);
+  const loadedBundleKeyRef = useRef('');
+  const [loadedBundleKey, setLoadedBundleKey] = useState('');
+
+  useEffect(() => {
+    writeStoredValue(VIEW_STATE_KEYS.lastTab, tab);
+  }, [tab]);
+
+  useEffect(() => {
+    writeStoredValue(VIEW_STATE_KEYS.businessSubTab, businessSubTab);
+  }, [businessSubTab]);
+
+  useEffect(() => {
+    if (activeBusinessId) {
+      writeStoredValue(VIEW_STATE_KEYS.lastBusinessId, activeBusinessId);
+    }
+  }, [activeBusinessId]);
 
   const openBusinessSimulation = useCallback(() => {
     setBusinessSubTab('simulation');
@@ -176,6 +223,8 @@ function MainApp() {
           setBusinesses([]);
           setActiveBusinessId('');
           setActiveRole('owner');
+          loadedBundleKeyRef.current = '';
+          setLoadedBundleKey('');
         }
         return;
       }
@@ -205,7 +254,6 @@ function MainApp() {
           setBusinesses([biz]);
           setActiveBusinessId(biz.id);
           setActiveRole(membership.role);
-          setTab(membership.role === 'staff' ? 'pos' : 'home');
           return;
         }
 
@@ -215,10 +263,13 @@ function MainApp() {
         const list = await activeBackend.fetchBusinesses(u.uid);
         setBusinesses(list);
         if (list.length > 0) {
+          const storedBizId = readStoredString(VIEW_STATE_KEYS.lastBusinessId);
           const preferred =
             profile?.activeBusinessId && list.some((b) => b.id === profile.activeBusinessId)
               ? profile.activeBusinessId
-              : list[0].id;
+              : storedBizId && list.some((b) => b.id === storedBizId)
+                ? storedBizId
+                : list[0].id;
           setActiveBusinessId(preferred);
         }
       } catch {
@@ -239,12 +290,20 @@ function MainApp() {
   const reloadBundle = useCallback(
     async (ownerId: string, bizId: string, role: StaffRole) => {
       if (!ownerId || !bizId) return;
-      setDataLoading(true);
+      const key = `${ownerId}:${bizId}`;
+      const isInitialForBiz = loadedBundleKeyRef.current !== key;
+      if (isInitialForBiz) {
+        setDataLoading(true);
+      }
       try {
         const bundle = await activeBackend.fetchBusinessBundle(ownerId, bizId, role);
         applyBundle(bundle);
+        loadedBundleKeyRef.current = key;
+        setLoadedBundleKey(key);
       } finally {
-        setDataLoading(false);
+        if (isInitialForBiz) {
+          setDataLoading(false);
+        }
       }
     },
     [applyBundle]
@@ -253,7 +312,10 @@ function MainApp() {
   useEffect(() => {
     if (!activeBusinessId) return;
     if (isTesterMode) {
+      const testerKey = `tester_local_uid:${activeBusinessId}`;
       applyBundle(testerBundles[activeBusinessId] || EMPTY_BUNDLE);
+      loadedBundleKeyRef.current = testerKey;
+      setLoadedBundleKey(testerKey);
       return;
     }
     const ownerId = staffMembership?.ownerId || activeBusinessOwnerId;
@@ -279,7 +341,6 @@ function MainApp() {
   const isOwnerSession = isTesterMode || !isStaffSession;
   const effectiveRole: StaffRole = staffMembership ? staffMembership.role : activeRole;
   const isAdmin = !isTesterMode && !isStaffSession && isPlatformAdminEmail(user?.email);
-  const showTesterInPreview = isPreviewEnvironment();
 
   const canViewHpp = isStaffSession
     ? Boolean(staffMembership?.canViewHpp)
@@ -317,12 +378,17 @@ function MainApp() {
     ];
   }, [visibleNavItems]);
 
+  const expectedBundleKey = activeBusiness
+    ? `${isTesterMode ? 'tester_local_uid' : staffMembership?.ownerId || activeBusiness.ownerId}:${activeBusiness.id}`
+    : '';
+
   useEffect(() => {
+    if (!authReady || (!user && !isTesterMode) || dataLoading) return;
     if (tab === 'settings' || (tab === 'admin' && isAdmin)) return;
     if (!visibleNavItems.some((n) => n.id === tab)) {
       setTab(visibleNavItems[0]?.id || 'pos');
     }
-  }, [tab, visibleNavItems, isAdmin]);
+  }, [authReady, user, isTesterMode, dataLoading, tab, visibleNavItems, isAdmin]);
 
   const handleEnterTesterMode = () => {
     const dataset = buildTesterDataset();
@@ -331,6 +397,9 @@ function MainApp() {
     setBusinesses(dataset.businesses);
     setTesterBundles(dataset.bundles);
     const firstId = dataset.businesses[0].id;
+    const testerKey = `tester_local_uid:${firstId}`;
+    loadedBundleKeyRef.current = testerKey;
+    setLoadedBundleKey(testerKey);
     setActiveBusinessId(firstId);
     applyBundle(dataset.bundles[firstId]);
     setActiveRole('owner');
@@ -339,6 +408,8 @@ function MainApp() {
   };
 
   const handleExitSession = async () => {
+    loadedBundleKeyRef.current = '';
+    setLoadedBundleKey('');
     if (isTesterMode) {
       setIsTesterMode(false);
       setBusinesses([]);
@@ -351,6 +422,7 @@ function MainApp() {
     }
     setStaffMembership(null);
     setActiveRole('owner');
+    setTab('home');
     await activeBackend.signOut();
   };
 
@@ -619,8 +691,6 @@ function MainApp() {
           onSignIn={handleSignIn}
           onSignInRedirect={handleSignInRedirect}
           onStaffSignIn={handleStaffSignIn}
-          onEnterTester={handleEnterTesterMode}
-          showTester={showTesterInPreview}
           loading={authBusy}
           error={authError}
         />
@@ -869,7 +939,7 @@ function MainApp() {
               adminEmail={user?.email || ''}
               onToast={showToast}
             />
-          ) : !activeBusiness || dataLoading ? (
+          ) : !activeBusiness || (expectedBundleKey !== '' && loadedBundleKey !== expectedBundleKey) ? (
             <div className="py-20 text-center text-sm text-[#59706d]">Menyiapkan ruang kerja...</div>
           ) : tab === 'home' ? (
             <HomeView
@@ -1450,8 +1520,10 @@ function MainApp() {
               expenses={expenses}
               shifts={shifts}
               canViewHpp={canViewHpp}
+              canDeleteLogs={isOwnerSession && effectiveRole === 'owner'}
               requestedSubTab={businessSubTab}
               requestedSubTabTick={businessSubTabTick}
+              onSubTabChange={setBusinessSubTab}
               onSaveCustomer={async (payload) => {
                 if (isTesterMode) {
                   const now = new Date().toISOString();
@@ -1630,6 +1702,32 @@ function MainApp() {
                 );
                 await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
                 showToast(`Harga ${item.name} diperbarui.`);
+              }}
+              onDeleteShift={async (shiftId) => {
+                if (isTesterMode) {
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    shifts: prev.shifts.filter((s) => s.id !== shiftId),
+                  }));
+                  showToast('Riwayat shift dihapus.', 'info');
+                  return;
+                }
+                await activeBackend.deleteShift(activeBusiness.id, shiftId);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
+                showToast('Riwayat shift dihapus.', 'info');
+              }}
+              onDeleteMovement={async (movementId) => {
+                if (isTesterMode) {
+                  updateTesterBundle(activeBusiness.id, (prev) => ({
+                    ...prev,
+                    movements: prev.movements.filter((m) => m.id !== movementId),
+                  }));
+                  showToast('Log mutasi dihapus.', 'info');
+                  return;
+                }
+                await activeBackend.deleteInventoryMovement(activeBusiness.id, movementId);
+                await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
+                showToast('Log mutasi dihapus.', 'info');
               }}
               onPreviewDoc={setPreviewDoc}
             />

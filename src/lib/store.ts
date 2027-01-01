@@ -1332,6 +1332,24 @@ export async function closeShift(
   }
 }
 
+export async function deleteShift(businessId: string, shiftId: string): Promise<void> {
+  const path = `businesses/${businessId}/shifts/${shiftId}`;
+  try {
+    await deleteDoc(doc(db, 'businesses', businessId, 'shifts', shiftId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteInventoryMovement(businessId: string, movementId: string): Promise<void> {
+  const path = `businesses/${businessId}/inventoryMovements/${movementId}`;
+  try {
+    await deleteDoc(doc(db, 'businesses', businessId, 'inventoryMovements', movementId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
 // ---- Staff ----
 export async function saveStaffMember(
   uid: string,

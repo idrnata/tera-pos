@@ -24,6 +24,7 @@ import type {
   Quotation,
 } from '../types/models';
 import { NumericInput } from '../components/NumericInput';
+import { readStoredEnum, VIEW_STATE_KEYS, writeStoredValue } from '../lib/viewState';
 import type { PrintableDocument } from '../components/DocumentModal';
 import {
   Field,
@@ -62,7 +63,17 @@ export const SimulationView: React.FC<{
   onPreviewDoc,
   embedded = false,
 }) => {
-  const [subTab, setSubTab] = useState<'quotation' | 'hpp'>('quotation');
+  const [subTab, setSubTab] = useState<'quotation' | 'hpp'>(() =>
+    readStoredEnum<'quotation' | 'hpp'>(
+      VIEW_STATE_KEYS.simulationSubTab,
+      ['quotation', 'hpp'],
+      'quotation'
+    )
+  );
+  const handleChangeSubTab = (next: 'quotation' | 'hpp') => {
+    setSubTab(next);
+    writeStoredValue(VIEW_STATE_KEYS.simulationSubTab, next);
+  };
 
   // Quotation state
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
@@ -200,7 +211,7 @@ export const SimulationView: React.FC<{
     setLines(q.lines);
     setCharges(q.charges ?? []);
     setSettings(q.settings);
-    setSubTab('quotation');
+    handleChangeSubTab('quotation');
   };
 
   return (
@@ -217,7 +228,7 @@ export const SimulationView: React.FC<{
         <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1">
           <button
             type="button"
-            onClick={() => setSubTab('quotation')}
+            onClick={() => handleChangeSubTab('quotation')}
             className={`min-h-[36px] px-3 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
               subTab === 'quotation' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
             }`}
@@ -227,7 +238,7 @@ export const SimulationView: React.FC<{
           </button>
           <button
             type="button"
-            onClick={() => setSubTab('hpp')}
+            onClick={() => handleChangeSubTab('hpp')}
             className={`min-h-[36px] px-3 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
               subTab === 'hpp' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
             }`}

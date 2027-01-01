@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { NumericInput } from '../components/NumericInput';
 import { QRISModal } from '../components/QRISModal';
+import { readStoredEnum, VIEW_STATE_KEYS, writeStoredValue } from '../lib/viewState';
 import {
   calculateBilling,
   defaultBillingSettingsFromBusiness,
@@ -136,9 +137,19 @@ export const POSView: React.FC<{
   onPreviewDoc,
   onToast,
 }) => {
-  const [subTab, setSubTab] = useState<'register' | 'history'>(
-    activeRole === 'staff' ? 'history' : 'register'
+  const [subTab, setSubTab] = useState<'register' | 'history'>(() =>
+    activeRole === 'staff'
+      ? 'history'
+      : readStoredEnum<'register' | 'history'>(
+          VIEW_STATE_KEYS.posSubTab,
+          ['register', 'history'],
+          'register'
+        )
   );
+  const handleChangeSubTab = (next: 'register' | 'history') => {
+    setSubTab(next);
+    writeStoredValue(VIEW_STATE_KEYS.posSubTab, next);
+  };
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => {
     try {
@@ -188,7 +199,17 @@ export const POSView: React.FC<{
   const [savingQuickCust, setSavingQuickCust] = useState(false);
 
   // History / Order / Void / Shift modals
-  const [historyFilter, setHistoryFilter] = useState<'all' | 'active_order' | 'unpaid' | 'voided'>('all');
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'active_order' | 'unpaid' | 'voided'>(() =>
+    readStoredEnum<'all' | 'active_order' | 'unpaid' | 'voided'>(
+      VIEW_STATE_KEYS.posHistoryFilter,
+      ['all', 'active_order', 'unpaid', 'voided'],
+      'all'
+    )
+  );
+  const handleChangeHistoryFilter = (next: 'all' | 'active_order' | 'unpaid' | 'voided') => {
+    setHistoryFilter(next);
+    writeStoredValue(VIEW_STATE_KEYS.posHistoryFilter, next);
+  };
   const [payTx, setPayTx] = useState<Transaction | null>(null);
   const [payMethod, setPayMethod] = useState('Tunai');
   const [payAmount, setPayAmount] = useState('');
@@ -762,7 +783,7 @@ export const POSView: React.FC<{
           {activeRole !== 'staff' && (
             <button
               type="button"
-              onClick={() => setSubTab('register')}
+              onClick={() => handleChangeSubTab('register')}
               className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                 subTab === 'register' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
               }`}
@@ -772,7 +793,7 @@ export const POSView: React.FC<{
           )}
           <button
             type="button"
-            onClick={() => setSubTab('history')}
+            onClick={() => handleChangeSubTab('history')}
             className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
               subTab === 'history' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
             }`}
@@ -983,7 +1004,7 @@ export const POSView: React.FC<{
               <button
                 key={key}
                 type="button"
-                onClick={() => setHistoryFilter(key)}
+                onClick={() => handleChangeHistoryFilter(key)}
                 className={`min-h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap ${
                   historyFilter === key ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
                 }`}

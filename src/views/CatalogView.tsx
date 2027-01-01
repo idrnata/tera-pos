@@ -29,6 +29,7 @@ import type {
   RecipeComponent,
   Supplier,
 } from '../types/models';
+import { readStoredEnum, VIEW_STATE_KEYS, writeStoredValue } from '../lib/viewState';
 import { NumericInput } from '../components/NumericInput';
 import { PriceMarkupInput } from '../components/PriceMarkupInput';
 import {
@@ -85,7 +86,17 @@ export const CatalogView: React.FC<{
   onAdjustStock,
 }) => {
   const [search, setSearch] = useState('');
-  const [modeFilter, setModeFilter] = useState<'all' | ItemMode>('all');
+  const [modeFilter, setModeFilter] = useState<'all' | ItemMode>(() =>
+    readStoredEnum<'all' | ItemMode>(
+      VIEW_STATE_KEYS.catalogModeFilter,
+      ['all', 'direct', 'recipe', 'service'],
+      'all'
+    )
+  );
+  const handleChangeModeFilter = (next: 'all' | ItemMode) => {
+    setModeFilter(next);
+    writeStoredValue(VIEW_STATE_KEYS.catalogModeFilter, next);
+  };
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => {
     try {
       return localStorage.getItem('tera_catalog_view_mode') === 'list' ? 'list' : 'grid';
@@ -449,7 +460,7 @@ export const CatalogView: React.FC<{
               <button
                 key={m}
                 type="button"
-                onClick={() => setModeFilter(m)}
+                onClick={() => handleChangeModeFilter(m)}
                 className={`h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
                   modeFilter === m ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
                 }`}

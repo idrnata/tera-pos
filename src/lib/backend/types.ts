@@ -155,6 +155,8 @@ export interface BackendAdapter {
   openShift(ownerId: string, businessId: string, cashierName: string, openingCash: number): Promise<string>;
   addShiftCashLog(businessId: string, shift: Shift, type: 'in' | 'out', amount: number, reason: string): Promise<void>;
   closeShift(businessId: string, shift: Shift, actualCash: number, notes?: string): Promise<void>;
+  deleteShift(businessId: string, shiftId: string): Promise<void>;
+  deleteInventoryMovement(businessId: string, movementId: string): Promise<void>;
   createStaffWithAccount(input: CreateStaffAccountInput): Promise<{ staffId: string; authUid: string; businessCode: string }>;
   updateStaffWithMembership(params: {
     businessId: string;

@@ -26,15 +26,20 @@ import type {
   Supplier,
 } from '../types/models';
 import {
+  dangerBtnCls,
   EmptyState,
   Field,
   inputCls,
+  Modal,
   primaryBtnCls,
+  secondaryBtnCls,
   selectCls,
 } from '../components/UI';
 import { SimulationView } from './SimulationView';
+import { readStoredEnum, VIEW_STATE_KEYS, writeStoredValue } from '../lib/viewState';
 
 export type BusinessSubTab = 'contacts' | 'expenses' | 'shifts' | 'simulation';
+const BUSINESS_SUB_TABS: readonly BusinessSubTab[] = ['contacts', 'expenses', 'shifts', 'simulation'];
 
 export const BusinessView: React.FC<{
   business: Business;
@@ -46,8 +51,10 @@ export const BusinessView: React.FC<{
   expenses: Expense[];
   shifts: Shift[];
   canViewHpp: boolean;
+  canDeleteLogs?: boolean;
   requestedSubTab?: BusinessSubTab;
   requestedSubTabTick?: number;
+  onSubTabChange?: (next: BusinessSubTab) => void;
   onSaveCustomer: (payload: Omit<Customer, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   onDeleteCustomer: (id: string) => Promise<void>;
   onSaveSupplier: (payload: Omit<Supplier, 'id' | 'businessId' | 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<void>;
@@ -61,6 +68,8 @@ export const BusinessView: React.FC<{
   onDeleteQuotation: (id: string) => Promise<void>;
   onConvertToTransaction: (q: Quotation) => Promise<void>;
   onApplyPriceToItem: (itemId: string, newPrice: number) => Promise<void>;
+  onDeleteShift?: (shiftId: string) => Promise<void>;
+  onDeleteMovement?: (movementId: string) => Promise<void>;
   onPreviewDoc: (docData: PrintableDocument) => void;
 }> = ({
   business,
@@ -72,8 +81,10 @@ export const BusinessView: React.FC<{
   expenses,
   shifts,
   canViewHpp,
+  canDeleteLogs = false,
   requestedSubTab,
   requestedSubTabTick,
+  onSubTabChange,
   onSaveCustomer,
   onDeleteCustomer,
   onSaveSupplier,
@@ -84,13 +95,28 @@ export const BusinessView: React.FC<{
   onDeleteQuotation,
   onConvertToTransaction,
   onApplyPriceToItem,
+  onDeleteShift,
+  onDeleteMovement,
   onPreviewDoc,
 }) => {
-  const [subTab, setSubTab] = useState<BusinessSubTab>(requestedSubTab || 'contacts');
+  const [subTab, setSubTab] = useState<BusinessSubTab>(() =>
+    readStoredEnum<BusinessSubTab>(
+      VIEW_STATE_KEYS.businessSubTab,
+      BUSINESS_SUB_TABS,
+      requestedSubTab || 'contacts'
+    )
+  );
+
+  const handleChangeSubTab = (next: BusinessSubTab) => {
+    setSubTab(next);
+    writeStoredValue(VIEW_STATE_KEYS.businessSubTab, next);
+    onSubTabChange?.(next);
+  };
 
   useEffect(() => {
     if (requestedSubTab) {
       setSubTab(requestedSubTab);
+      writeStoredValue(VIEW_STATE_KEYS.businessSubTab, requestedSubTab);
     }
   }, [requestedSubTab, requestedSubTabTick]);
 
@@ -107,6 +133,29 @@ export const BusinessView: React.FC<{
   const [eCat, setECat] = useState('Operasional');
   const [eAmt, setEAmt] = useState('');
   const [eDate, setEDate] = useState(todayDateInput());
+
+  // Owner log deletion confirmation
+  const [deleteTarget, setDeleteTarget] = useState<
+    | { kind: 'shift'; id: string; label: string }
+    | { kind: 'movement'; id: string; label: string }
+    | null
+  >(null);
+  const [deletingLog, setDeletingLog] = useState(false);
+
+  const handleConfirmDeleteLog = async () => {
+    if (!deleteTarget) return;
+    setDeletingLog(true);
+    try {
+      if (deleteTarget.kind === 'shift' && onDeleteShift) {
+        await onDeleteShift(deleteTarget.id);
+      } else if (deleteTarget.kind === 'movement' && onDeleteMovement) {
+        await onDeleteMovement(deleteTarget.id);
+      }
+      setDeleteTarget(null);
+    } finally {
+      setDeletingLog(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -130,7 +179,7 @@ export const BusinessView: React.FC<{
           <button
             key={key}
             type="button"
-            onClick={() => setSubTab(key)}
+            onClick={() => handleChangeSubTab(key)}
             className={`min-h-[36px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
               subTab === key ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
             }`}
@@ -315,17 +364,36 @@ export const BusinessView: React.FC<{
             ) : (
               <div className="divide-y divide-[#102120]/7 text-sm tabular-nums">
                 {shifts.map((s) => (
-                  <div key={s.id} className="py-3 flex justify-between gap-3">
-                    <div>
+                  <div key={s.id} className="py-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
                       <div className="font-medium text-[#102120]">{s.cashierName} · {s.status === 'open' ? 'Aktif' : 'Tutup'}</div>
                       <div className="text-xs text-[#556b68]">{formatDateTimeID(s.createdAt, business.timezone)}</div>
                     </div>
-                    <div className="text-right">
-                      <div>Ekspektasi {formatRupiah(s.expectedCash ?? s.openingCash)}</div>
-                      {s.status === 'closed' && (
-                        <div className={`text-xs font-medium ${(s.difference ?? 0) === 0 ? 'text-[#0F766E]' : 'text-amber-700'}`}>
-                          Selisih {formatRupiah(s.difference ?? 0)}
-                        </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="text-right">
+                        <div>Ekspektasi {formatRupiah(s.expectedCash ?? s.openingCash)}</div>
+                        {s.status === 'closed' && (
+                          <div className={`text-xs font-medium ${(s.difference ?? 0) === 0 ? 'text-[#0F766E]' : 'text-amber-700'}`}>
+                            Selisih {formatRupiah(s.difference ?? 0)}
+                          </div>
+                        )}
+                      </div>
+                      {canDeleteLogs && onDeleteShift && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteTarget({
+                              kind: 'shift',
+                              id: s.id,
+                              label: `Shift ${s.cashierName} (${formatDateTimeID(s.createdAt, business.timezone)})`,
+                            })
+                          }
+                          aria-label={`Hapus riwayat shift ${s.cashierName}`}
+                          title="Hapus riwayat shift"
+                          className="min-h-[44px] min-w-[44px] flex items-center justify-center text-rose-600 rounded-xl hover:bg-rose-50 transition-colors shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                        </button>
                       )}
                     </div>
                   </div>
@@ -341,13 +409,32 @@ export const BusinessView: React.FC<{
             ) : (
               <div className="divide-y divide-[#102120]/7 text-xs tabular-nums">
                 {movements.slice(0, 25).map((m) => (
-                  <div key={m.id} className="py-3 flex justify-between gap-2">
-                    <div>
+                  <div key={m.id} className="py-3 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
                       <div className="font-medium text-[#102120]">{m.itemName}</div>
                       <div className="text-[#556b68]">{m.type} {m.referenceDoc ? `· ${m.referenceDoc}` : ''} {m.notes ? `· ${m.notes}` : ''}</div>
                     </div>
-                    <div className={`font-semibold shrink-0 ${m.qtyDelta >= 0 ? 'text-[#0F766E]' : 'text-rose-700'}`}>
-                      {m.qtyDelta > 0 ? '+' : ''}{m.qtyDelta} {m.unit}
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className={`font-semibold shrink-0 ${m.qtyDelta >= 0 ? 'text-[#0F766E]' : 'text-rose-700'}`}>
+                        {m.qtyDelta > 0 ? '+' : ''}{m.qtyDelta} {m.unit}
+                      </div>
+                      {canDeleteLogs && onDeleteMovement && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteTarget({
+                              kind: 'movement',
+                              id: m.id,
+                              label: `Log ${m.type} ${m.itemName} (${m.qtyDelta > 0 ? '+' : ''}${m.qtyDelta} ${m.unit || ''})`,
+                            })
+                          }
+                          aria-label={`Hapus log mutasi ${m.itemName}`}
+                          title="Hapus log mutasi"
+                          className="min-h-[44px] min-w-[44px] flex items-center justify-center text-rose-600 rounded-xl hover:bg-rose-50 transition-colors shrink-0"
+                        >
+                          <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -372,6 +459,41 @@ export const BusinessView: React.FC<{
           onPreviewDoc={onPreviewDoc}
         />
       )}
+
+      <Modal
+        open={!!deleteTarget}
+        onClose={() => !deletingLog && setDeleteTarget(null)}
+        title={deleteTarget?.kind === 'shift' ? 'Hapus Riwayat Shift' : 'Hapus Log Mutasi'}
+        subtitle={deleteTarget?.label}
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl p-4 bg-rose-50 border border-rose-200 text-xs text-rose-800 leading-relaxed">
+            {deleteTarget?.kind === 'shift'
+              ? 'Riwayat shift ini akan dihapus permanen tanpa mengubah transaksi yang sudah tercatat.'
+              : 'Catatan log mutasi ini akan dihapus permanen tanpa mengubah jumlah stok barang saat ini.'}
+          </div>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              disabled={deletingLog}
+              onClick={() => setDeleteTarget(null)}
+              className={secondaryBtnCls}
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={deletingLog}
+              onClick={handleConfirmDeleteLog}
+              className={dangerBtnCls}
+            >
+              <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+              <span>{deletingLog ? 'Menghapus...' : 'Ya, Hapus'}</span>
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 };

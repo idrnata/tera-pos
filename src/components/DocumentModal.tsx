@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, FileText, Printer, Receipt, Share2 } from 'lucide-react';
+import { Check, Copy, Download, FileText, Printer, Receipt, Share2 } from 'lucide-react';
 import {
   buildWhatsAppSummary,
   formatDateTimeID,
@@ -7,6 +7,11 @@ import {
   formatRupiah,
 } from '../lib/calculator';
 import { calcQRISFeeAmount, convertQRIS, renderQRDataUrl } from '../lib/qris';
+import {
+  copyReceiptImage,
+  downloadReceiptBlob,
+  renderReceiptBlob,
+} from '../lib/receiptImage';
 import type {
   BillingLine,
   BillingSettings,
@@ -45,6 +50,8 @@ export const DocumentModal: React.FC<{
 }> = ({ open, onClose, business, docData, onCopied }) => {
   const [format, setFormat] = useState<'thermal58' | 'thermal80' | 'a4'>('thermal80');
   const [copied, setCopied] = useState(false);
+  const [copiedImg, setCopiedImg] = useState(false);
+  const [imgBusy, setImgBusy] = useState<'copy' | 'save' | null>(null);
   const [qrisImg, setQrisImg] = useState<string>('');
 
   const payableAmount = useMemo(() => {
@@ -141,6 +148,49 @@ export const DocumentModal: React.FC<{
     }
   };
 
+  const handleSaveImage = async () => {
+    setImgBusy('save');
+    try {
+      const { blob, filename } = await renderReceiptBlob({
+        business,
+        docData,
+        format,
+        qrisImg,
+      });
+      downloadReceiptBlob(blob, filename);
+      onCopied?.(`Gambar ${docData.docLabel} disimpan (${filename}).`);
+    } catch {
+      onCopied?.('Gagal membuat gambar struk.');
+    } finally {
+      setImgBusy(null);
+    }
+  };
+
+  const handleCopyImage = async () => {
+    setImgBusy('copy');
+    try {
+      const result = await copyReceiptImage({
+        business,
+        docData,
+        format,
+        qrisImg,
+      });
+      if (result === 'copied') {
+        setCopiedImg(true);
+        onCopied?.('Gambar struk disalin. Tinggal tempel di WhatsApp atau chat.');
+        setTimeout(() => setCopiedImg(false), 2000);
+      } else if (result === 'shared') {
+        onCopied?.('Gambar struk siap dibagikan.');
+      } else if (result === 'downloaded') {
+        onCopied?.('Browser tidak mendukung salin gambar langsung, file PNG diunduh.');
+      }
+    } catch {
+      onCopied?.('Gagal menyalin gambar struk.');
+    } finally {
+      setImgBusy(null);
+    }
+  };
+
   const widthClass =
     format === 'thermal58'
       ? 'max-w-[260px]'
@@ -157,12 +207,12 @@ export const DocumentModal: React.FC<{
       maxWidth="max-w-3xl"
     >
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 no-print">
-          <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1">
+        <div className="space-y-3 no-print">
+          <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 overflow-x-auto no-scrollbar max-w-full">
             <button
               type="button"
               onClick={() => setFormat('thermal58')}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
                 format === 'thermal58' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
               }`}
             >
@@ -172,7 +222,7 @@ export const DocumentModal: React.FC<{
             <button
               type="button"
               onClick={() => setFormat('thermal80')}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
                 format === 'thermal80' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
               }`}
             >
@@ -182,7 +232,7 @@ export const DocumentModal: React.FC<{
             <button
               type="button"
               onClick={() => setFormat('a4')}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
                 format === 'a4' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
               }`}
             >
@@ -190,14 +240,34 @@ export const DocumentModal: React.FC<{
               Invoice A4
             </button>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
             <button type="button" onClick={handleCopyWA} className={secondaryBtnCls}>
-              {copied ? <Check className="w-4 h-4 text-emerald-700" strokeWidth={1.75} /> : <Share2 className="w-4 h-4" strokeWidth={1.75} />}
-              <span>{copied ? 'Tersalin' : 'Salin Teks WA'}</span>
+              {copied ? <Check className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} /> : <Share2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />}
+              <span className="truncate">{copied ? 'Tersalin' : 'Salin Teks WA'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyImage}
+              disabled={imgBusy !== null}
+              className={secondaryBtnCls}
+            >
+              {copiedImg ? <Check className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} /> : <Copy className="w-4 h-4 shrink-0" strokeWidth={1.75} />}
+              <span className="truncate">
+                {imgBusy === 'copy' ? 'Memproses...' : copiedImg ? 'Tersalin' : 'Salin Gambar'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveImage}
+              disabled={imgBusy !== null}
+              className={secondaryBtnCls}
+            >
+              <Download className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+              <span className="truncate">{imgBusy === 'save' ? 'Menyimpan...' : 'Simpan Gambar'}</span>
             </button>
             <button type="button" onClick={() => window.print()} className={primaryBtnCls}>
-              <Printer className="w-4 h-4" strokeWidth={1.75} />
-              <span>Cetak / PDF</span>
+              <Printer className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+              <span className="truncate">Cetak / PDF</span>
             </button>
           </div>
         </div>
@@ -458,9 +528,9 @@ export const DocumentModal: React.FC<{
           </div>
         </div>
 
-        <div className="flex items-center justify-center gap-2 text-xs text-[#556b68] no-print">
-          <Copy className="w-4 h-4" strokeWidth={1.75} />
-          <span>Salin teks WhatsApp atau gunakan Cetak / Simpan sebagai PDF.</span>
+        <div className="flex items-center justify-center gap-2 text-xs text-[#556b68] text-center no-print">
+          <Copy className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+          <span>Salin teks WA, salin/simpan gambar PNG, atau cetak / PDF.</span>
         </div>
       </div>
     </Modal>
