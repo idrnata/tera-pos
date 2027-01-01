@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDownToLine,
   Boxes,
   Edit3,
   LayoutGrid,
   List,
+  MoreVertical,
   Package,
   Plus,
   Search,
@@ -115,7 +117,29 @@ export const CatalogView: React.FC<{
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<CatalogItem | null>(null);
   const [stockItem, setStockItem] = useState<CatalogItem | null>(null);
+  const [catalogActionMenu, setCatalogActionMenu] = useState<{
+    item: CatalogItem;
+    right: number;
+    top?: number;
+    bottom?: number;
+  } | null>(null);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!catalogActionMenu) return;
+    const close = () => setCatalogActionMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [catalogActionMenu]);
 
   // Form states (Progressive Disclosure)
   const [name, setName] = useState('');
@@ -600,35 +624,33 @@ export const CatalogView: React.FC<{
                     className="flex items-center gap-1 shrink-0"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    {item.mode === 'direct' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const firstVar = item.variants?.[0];
-                          setStockItem(item);
-                          setAdjVariantId(firstVar ? firstVar.id : '');
-                          setAdjType('restock');
-                          setAdjQty('');
-                          setAdjCost(String(firstVar?.hpp ?? item.hpp ?? 0));
-                          setAdjSupplierId(firstVar?.supplierId || item.supplierId || '');
-                          setAdjNotes('');
-                        }}
-                        aria-label={`Stok / Opname ${item.name}`}
-                        title="Stok / Opname"
-                        className="min-h-[44px] min-w-[44px] rounded-xl bg-white border border-[#102120]/12 text-[#102120] flex items-center justify-center hover:bg-[#f4f8f7] transition-colors"
-                      >
-                        <ArrowDownToLine className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
-                      </button>
-                    )}
                     <button
                       type="button"
-                      onClick={() => openEdit(item)}
-                      aria-label={`Ubah ${item.name}`}
-                      title="Ubah"
-                      className="min-h-[44px] min-w-[44px] sm:px-3 rounded-xl text-xs font-medium text-[#3c524f] hover:bg-[#102120]/5 inline-flex items-center justify-center gap-2 transition-colors"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (catalogActionMenu?.item.id === item.id) {
+                          setCatalogActionMenu(null);
+                          return;
+                        }
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const right = Math.max(12, window.innerWidth - rect.right);
+                        const estimatedHeight = item.mode === 'direct' ? 144 : 96;
+                        const spaceBelow = window.innerHeight - rect.bottom - 84;
+                        if (spaceBelow >= estimatedHeight) {
+                          setCatalogActionMenu({ item, right, top: rect.bottom + 4 });
+                        } else {
+                          setCatalogActionMenu({ item, right, bottom: window.innerHeight - rect.top + 4 });
+                        }
+                      }}
+                      aria-label={`Aksi ${item.name}`}
+                      aria-expanded={catalogActionMenu?.item.id === item.id}
+                      className={`inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-xl transition-colors ${
+                        catalogActionMenu?.item.id === item.id
+                          ? 'bg-[#102120]/8 text-[#102120]'
+                          : 'text-[#556b68] hover:text-[#102120] hover:bg-[#102120]/6'
+                      }`}
                     >
-                      <Edit3 className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
-                      <span className="hidden sm:inline">Ubah</span>
+                      <MoreVertical className="w-4 h-4" strokeWidth={1.75} />
                     </button>
                   </div>
                 )}
@@ -699,42 +721,36 @@ export const CatalogView: React.FC<{
 
                 {canManageCatalog && (
                   <div
-                    className="flex items-center justify-between gap-1 pt-2 border-t border-[#102120]/7"
+                    className="flex items-center justify-end pt-2 border-t border-[#102120]/7"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    {item.mode === 'direct' ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const firstVar = item.variants?.[0];
-                          setStockItem(item);
-                          setAdjVariantId(firstVar ? firstVar.id : '');
-                          setAdjType('restock');
-                          setAdjQty('');
-                          setAdjCost(String(firstVar?.hpp ?? item.hpp ?? 0));
-                          setAdjSupplierId(firstVar?.supplierId || item.supplierId || '');
-                          setAdjNotes('');
-                        }}
-                        className="min-h-[36px] flex-1 px-2 rounded-lg bg-white border border-[#102120]/12 text-[#102120] text-xs font-medium inline-flex items-center justify-center gap-1 hover:bg-[#f4f8f7] transition-colors"
-                      >
-                        <ArrowDownToLine className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
-                        <span>Stok</span>
-                      </button>
-                    ) : (
-                      <span className="text-[11px] text-[#697f7c] truncate">
-                        {canViewHpp && !item.isPassThrough && !range.isRange
-                          ? `HPP ${formatRupiah(item.hpp)}`
-                          : MODE_LABEL[item.mode]}
-                      </span>
-                    )}
                     <button
                       type="button"
-                      onClick={() => openEdit(item)}
-                      aria-label={`Ubah ${item.name}`}
-                      className="min-h-[36px] px-2 rounded-lg text-xs font-medium text-[#3c524f] hover:bg-[#f4f8f7] inline-flex items-center justify-center gap-1 transition-colors shrink-0"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (catalogActionMenu?.item.id === item.id) {
+                          setCatalogActionMenu(null);
+                          return;
+                        }
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const right = Math.max(12, window.innerWidth - rect.right);
+                        const estimatedHeight = item.mode === 'direct' ? 144 : 96;
+                        const spaceBelow = window.innerHeight - rect.bottom - 84;
+                        if (spaceBelow >= estimatedHeight) {
+                          setCatalogActionMenu({ item, right, top: rect.bottom + 4 });
+                        } else {
+                          setCatalogActionMenu({ item, right, bottom: window.innerHeight - rect.top + 4 });
+                        }
+                      }}
+                      aria-label={`Aksi ${item.name}`}
+                      aria-expanded={catalogActionMenu?.item.id === item.id}
+                      className={`inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-xl transition-colors ${
+                        catalogActionMenu?.item.id === item.id
+                          ? 'bg-[#102120]/8 text-[#102120]'
+                          : 'text-[#556b68] hover:text-[#102120] hover:bg-[#102120]/6'
+                      }`}
                     >
-                      <Edit3 className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
-                      <span>Ubah</span>
+                      <MoreVertical className="w-4 h-4" strokeWidth={1.75} />
                     </button>
                   </div>
                 )}
@@ -743,6 +759,67 @@ export const CatalogView: React.FC<{
           })}
         </div>
       )}
+
+      {/* Compact Floating Liquid Glass 3-Dot Action Popover for Catalog */}
+      {catalogActionMenu &&
+        createPortal(
+          <>
+            <div
+              className="fixed inset-0 z-40"
+              aria-hidden="true"
+              onClick={() => setCatalogActionMenu(null)}
+            />
+            <div
+              role="menu"
+              style={{
+                position: 'fixed',
+                right: catalogActionMenu.right,
+                top: catalogActionMenu.top,
+                bottom: catalogActionMenu.bottom,
+                zIndex: 50,
+              }}
+              className="liquid-glass-pill rounded-2xl p-1 min-w-[176px]"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const it = catalogActionMenu.item;
+                  setCatalogActionMenu(null);
+                  openEdit(it);
+                }}
+                className="w-full min-h-[44px] px-3 rounded-xl text-sm font-medium text-[#102120] flex items-center gap-3 hover:bg-[#102120]/6 transition-colors text-left"
+              >
+                <Edit3 className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
+                <span>Ubah Item</span>
+              </button>
+
+              {catalogActionMenu.item.mode === 'direct' && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const it = catalogActionMenu.item;
+                    setCatalogActionMenu(null);
+                    const firstVar = it.variants?.[0];
+                    setStockItem(it);
+                    setAdjVariantId(firstVar ? firstVar.id : '');
+                    setAdjType('restock');
+                    setAdjQty('');
+                    setAdjCost(String(firstVar?.hpp ?? it.hpp ?? 0));
+                    setAdjSupplierId(firstVar?.supplierId || it.supplierId || '');
+                    setAdjNotes('');
+                  }}
+                  className="w-full min-h-[44px] px-3 rounded-xl text-sm font-medium text-[#0F766E] flex items-center gap-3 hover:bg-[#0F766E]/8 transition-colors text-left"
+                >
+                  <ArrowDownToLine className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                  <span>Stok / Opname</span>
+                </button>
+              )}
+            </div>
+          </>,
+          document.body
+        )}
 
       {/* Item Editor Modal — Progressive Disclosure */}
       <Modal
