@@ -564,7 +564,7 @@ service cloud.firestore {
       allow update: if isSignedIn() && isValidId(businessId) &&
         isValidBusinessUpdate(incoming()) &&
         incoming().ownerId == existing().ownerId &&
-        (!( 'createdAt' in existing() ) || incoming().createdAt == existing().createdAt) &&
+        (!( 'createdAt' in existing() ) || !( 'createdAt' in incoming() ) || incoming().createdAt == existing().createdAt) &&
         incoming().updatedAt == request.time &&
         (
           (
@@ -721,9 +721,10 @@ service cloud.firestore {
           incoming().updatedAt == request.time;
         allow update: if isValidId(businessId) && isValidId(transactionId) &&
           isValidTransactionUpdate(incoming(), businessId) &&
-          existing().voided == false &&
+          (!( 'voided' in existing() ) || existing().voided == false) &&
           (!( 'ownerId' in existing() ) || !( 'ownerId' in incoming() ) || incoming().ownerId == existing().ownerId) &&
           (!( 'businessId' in existing() ) || !( 'businessId' in incoming() ) || incoming().businessId == existing().businessId) &&
+          (!( 'createdAt' in existing() ) || !( 'createdAt' in incoming() ) || incoming().createdAt == existing().createdAt) &&
           incoming().updatedAt == request.time &&
           (
             (
@@ -744,7 +745,7 @@ service cloud.firestore {
               canUpdateBusinessChild(businessId, ('ownerId' in existing() ? existing().ownerId : ''), ['owner', 'admin']) &&
               incoming().voided == false &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'businessId', 'ownerId', 'docNumber', 'voided', 'createdAt',
+                'voided',
                 'docType', 'channel', 'customerId', 'customerName', 'customerPhone', 'customerTaxId',
                 'tableOrRef', 'orderStatus', 'estimatedFinish', 'dueDate',
                 'lines', 'charges', 'settings', 'summary',

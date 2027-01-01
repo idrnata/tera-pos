@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { AlertCircle, Plus, Trash2 } from 'lucide-react';
 import {
   calculateBilling,
   formatQty,
@@ -9,6 +9,8 @@ import {
   roundQty,
 } from '../lib/calculator';
 import { makeId } from '../lib/crypto';
+import { formatFirestoreErrorMessage } from '../lib/firebase';
+import { evaluateNumericExpression } from '../lib/numberInput';
 import type {
   BillingLine,
   BillingSettings,
@@ -75,7 +77,8 @@ export const EditTransactionModal: React.FC<{
     oldCustomer: Customer | null,
     newCustomer: Customer | null
   ) => Promise<void>;
-}> = ({ open, tx, business, items, customers, onClose, onSave }) => {
+  onToast?: (msg: string, tone?: 'success' | 'error' | 'info') => void;
+}> = ({ open, tx, business, items, customers, onClose, onSave, onToast }) => {
   const [channel, setChannel] = useState<Channel>('takeaway');
   const [customerId, setCustomerId] = useState('');
   const [tableOrRef, setTableOrRef] = useState('');
@@ -87,6 +90,7 @@ export const EditTransactionModal: React.FC<{
   const [payments, setPayments] = useState<PaymentDraft[]>([]);
   const [pickItemKey, setPickItemKey] = useState('');
   const [busy, setBusy] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   useEffect(() => {
     if (!open || !tx) return;
@@ -109,6 +113,7 @@ export const EditTransactionModal: React.FC<{
         : [{ id: makeId('pay'), method: 'Tunai', amount: '0' }])
     );
     setPickItemKey('');
+    setSaveError('');
   }, [open, tx]);
 
   const catalogOptions = useMemo(() => {
@@ -146,7 +151,11 @@ export const EditTransactionModal: React.FC<{
   }, [lines, settings, tx]);
 
   const totalEnteredPay = useMemo(
-    () => payments.reduce((s, p) => s + Math.max(0, Math.round(Number(p.amount) || 0)), 0),
+    () =>
+      payments.reduce(
+        (s, p) => s + Math.max(0, Math.round(evaluateNumericExpression(p.amount) ?? 0)),
+        0
+      ),
     [payments]
   );
 
@@ -303,6 +312,7 @@ export const EditTransactionModal: React.FC<{
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!tx || !settings || !summary || lines.length === 0) return;
+    setSaveError('');
     setBusy(true);
     try {
       const normalizedLines: BillingLine[] = lines.map((l) => {
@@ -316,7 +326,7 @@ export const EditTransactionModal: React.FC<{
         .map((p) => ({
           id: p.id || makeId('pay'),
           method: p.method || 'Tunai',
-          amount: Math.max(0, Math.round(Number(p.amount) || 0)),
+          amount: Math.max(0, Math.round(evaluateNumericExpression(p.amount) ?? 0)),
           paidAt: p.paidAt || nowIso,
         }))
         .filter((p) => p.amount > 0);
@@ -358,6 +368,10 @@ export const EditTransactionModal: React.FC<{
         selectedCustomer
       );
       onClose();
+    } catch (err) {
+      const msg = formatFirestoreErrorMessage(err, 'Gagal menyimpan perubahan transaksi.');
+      setSaveError(msg);
+      onToast?.(msg, 'error');
     } finally {
       setBusy(false);
     }
@@ -769,6 +783,16 @@ export const EditTransactionModal: React.FC<{
             </span>
           </div>
         </div>
+
+        {saveError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 leading-relaxed"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-[1px]" strokeWidth={1.75} />
+            <span>{saveError}</span>
+          </div>
+        )}
 
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className={secondaryBtnCls}>

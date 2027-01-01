@@ -79,6 +79,33 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function formatFirestoreErrorMessage(error: unknown, fallback: string): string {
+  const raw = error instanceof Error ? error.message : String(error || '');
+  let detail = raw;
+  try {
+    const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
+    if (parsed && typeof parsed.error === 'string') {
+      detail = parsed.error;
+    }
+  } catch {
+    // not JSON
+  }
+  const lower = detail.toLowerCase();
+  if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
+    return 'Akses ditolak oleh aturan Firestore (permission-denied). Pastikan firestore.rules terbaru sudah di-deploy dan peran akun diizinkan.';
+  }
+  if (lower.includes('unauthenticated')) {
+    return 'Sesi login sudah berakhir. Silakan keluar lalu masuk kembali.';
+  }
+  if (lower.includes('unavailable') || lower.includes('client is offline') || lower.includes('could not reach')) {
+    return 'Koneksi ke database terputus sementara. Periksa internet lalu coba lagi.';
+  }
+  if (lower.includes('invalid-argument') || lower.includes('failed-precondition')) {
+    return `${fallback} Data tidak sesuai aturan database.`;
+  }
+  return fallback;
+}
+
 function isOfflineOrUnavailable(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const msg = error.message.toLowerCase();

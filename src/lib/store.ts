@@ -48,7 +48,13 @@ function clean<T extends Record<string, unknown>>(obj: T): Record<string, unknow
     if (v !== undefined) {
       if (Array.isArray(v)) {
         out[k] = v.map((item) =>
-          item && typeof item === 'object' && !('toDate' in item)
+          item &&
+          typeof item === 'object' &&
+          !Array.isArray(item) &&
+          !(item instanceof Date) &&
+          !(item instanceof FieldValue) &&
+          !('toDate' in item) &&
+          !('_methodName' in item)
             ? clean(item as Record<string, unknown>)
             : item
         );
@@ -67,6 +73,16 @@ function clean<T extends Record<string, unknown>>(obj: T): Record<string, unknow
     }
   }
   return out;
+}
+
+function clampText(value: unknown, maxLen: number): string {
+  if (value === null || value === undefined) return '';
+  return String(value).slice(0, maxLen);
+}
+
+function safeNum(value: unknown, fallback = 0): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
 }
 
 export async function ensureUserProfile(user: {
@@ -660,19 +676,19 @@ export async function recordInventoryAdjustment(params: {
     clean({
       businessId,
       ownerId: uid,
-      itemId: item.id,
-      itemName: targetVariant ? `${item.name} (${targetVariant.name})` : item.name,
+      itemId: clampText(item.id, 128),
+      itemName: clampText(targetVariant ? `${item.name} (${targetVariant.name})` : item.name, 140),
       type,
-      qtyDelta,
-      unit: item.unit,
-      unitCost: unitCost ?? currentHpp,
-      totalCost,
-      newAvgHpp,
-      newStock,
-      supplierId,
-      supplierName,
-      notes,
-      createdBy,
+      qtyDelta: safeNum(qtyDelta),
+      unit: clampText(item.unit, 24),
+      unitCost: safeNum(unitCost ?? currentHpp),
+      totalCost: safeNum(totalCost),
+      newAvgHpp: safeNum(newAvgHpp),
+      newStock: safeNum(newStock),
+      supplierId: supplierId ? clampText(supplierId, 128) : undefined,
+      supplierName: supplierName ? clampText(supplierName, 120) : undefined,
+      notes: notes ? clampText(notes, 300) : undefined,
+      createdBy: clampText(createdBy || 'Owner', 120),
       createdAt: serverTimestamp(),
     })
   );
@@ -774,6 +790,18 @@ export async function createTransactionAtomic(params: {
     doc(db, 'businesses', business.id, 'transactions', txId),
     clean({
       ...payload,
+      docNumber: clampText(payload.docNumber, 64),
+      customerName: payload.customerName !== undefined ? clampText(payload.customerName, 120) : undefined,
+      customerPhone: payload.customerPhone !== undefined ? clampText(payload.customerPhone, 40) : undefined,
+      customerTaxId: payload.customerTaxId !== undefined ? clampText(payload.customerTaxId, 40) : undefined,
+      tableOrRef: payload.tableOrRef !== undefined ? clampText(payload.tableOrRef, 80) : undefined,
+      orderStatus: payload.orderStatus !== undefined ? clampText(payload.orderStatus, 60) : undefined,
+      estimatedFinish: payload.estimatedFinish !== undefined ? clampText(payload.estimatedFinish, 40) : undefined,
+      dueDate: payload.dueDate !== undefined ? clampText(payload.dueDate, 40) : undefined,
+      notes: payload.notes !== undefined ? clampText(payload.notes, 500) : undefined,
+      cashierName: clampText(payload.cashierName || 'Owner', 120),
+      paidTotal: Math.max(0, Math.round(safeNum(payload.paidTotal))),
+      balanceDue: Math.round(safeNum(payload.balanceDue)),
       businessId: business.id,
       ownerId: uid,
       voided: false,
@@ -784,7 +812,7 @@ export async function createTransactionAtomic(params: {
 
   // Increment business document sequence
   batch.update(doc(db, 'businesses', business.id), {
-    nextSequence: (business.nextSequence ?? 1) + 1,
+    nextSequence: safeNum(business.nextSequence, 1) + 1,
     updatedAt: serverTimestamp(),
   });
 
@@ -843,23 +871,23 @@ export async function createTransactionAtomic(params: {
           clean({
             businessId: business.id,
             ownerId: uid,
-            itemId: item.id,
-            itemName: vObj ? `${item.name} (${vObj.name})` : item.name,
+            itemId: clampText(item.id, 128),
+            itemName: clampText(vObj ? `${item.name} (${vObj.name})` : item.name, 140),
             type: 'sale',
-            qtyDelta: -used,
-            unit: item.unit,
-            unitCost,
-            totalCost: Math.round(used * unitCost),
-            newAvgHpp: unitCost,
-            newStock: vObj?.stock ?? nextItemStock,
-            referenceDoc: payload.docNumber,
-            createdBy: payload.cashierName || 'Owner',
+            qtyDelta: -safeNum(used),
+            unit: clampText(item.unit, 24),
+            unitCost: safeNum(unitCost),
+            totalCost: Math.round(safeNum(used) * safeNum(unitCost)),
+            newAvgHpp: safeNum(unitCost),
+            newStock: safeNum(vObj?.stock ?? nextItemStock),
+            referenceDoc: clampText(payload.docNumber, 80),
+            createdBy: clampText(payload.cashierName || 'Owner', 120),
             createdAt: serverTimestamp(),
           })
         );
       });
     } else if (totalQty > 0) {
-      const newStock = Math.max(0, roundQty((item.stock ?? 0) - totalQty));
+      const newStock = Math.max(0, roundQty(safeNum(item.stock) - totalQty));
       batch.update(doc(db, 'businesses', business.id, 'items', item.id), {
         stock: newStock,
         updatedAt: serverTimestamp(),
@@ -870,17 +898,17 @@ export async function createTransactionAtomic(params: {
         clean({
           businessId: business.id,
           ownerId: uid,
-          itemId: item.id,
-          itemName: item.name,
+          itemId: clampText(item.id, 128),
+          itemName: clampText(item.name, 140),
           type: 'sale',
-          qtyDelta: -totalQty,
-          unit: item.unit,
-          unitCost: item.hpp,
-          totalCost: Math.round(totalQty * item.hpp),
-          newAvgHpp: item.hpp,
-          newStock,
-          referenceDoc: payload.docNumber,
-          createdBy: payload.cashierName || 'Owner',
+          qtyDelta: -safeNum(totalQty),
+          unit: clampText(item.unit, 24),
+          unitCost: safeNum(item.hpp),
+          totalCost: Math.round(safeNum(totalQty) * safeNum(item.hpp)),
+          newAvgHpp: safeNum(item.hpp),
+          newStock: safeNum(newStock),
+          referenceDoc: clampText(payload.docNumber, 80),
+          createdBy: clampText(payload.cashierName || 'Owner', 120),
           createdAt: serverTimestamp(),
         })
       );
@@ -927,8 +955,15 @@ export async function updateTransactionOrderStatus(
   patch: { orderStatus?: string; estimatedFinish?: string; tableOrRef?: string; notes?: string }
 ): Promise<void> {
   const path = `businesses/${businessId}/transactions/${txId}`;
+  const sanitizedPatch = clean({
+    orderStatus: patch.orderStatus !== undefined ? clampText(patch.orderStatus, 60) : undefined,
+    estimatedFinish: patch.estimatedFinish !== undefined ? clampText(patch.estimatedFinish, 40) : undefined,
+    tableOrRef: patch.tableOrRef !== undefined ? clampText(patch.tableOrRef, 80) : undefined,
+    notes: patch.notes !== undefined ? clampText(patch.notes, 500) : undefined,
+    updatedAt: serverTimestamp(),
+  });
   try {
-    await updateDoc(doc(db, 'businesses', businessId, 'transactions', txId), clean({ ...patch, updatedAt: serverTimestamp() }));
+    await updateDoc(doc(db, 'businesses', businessId, 'transactions', txId), sanitizedPatch);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -1042,24 +1077,24 @@ export async function voidTransactionAtomic(params: {
           clean({
             businessId,
             ownerId: uid,
-            itemId: item.id,
-            itemName: vObj ? `${item.name} (${vObj.name})` : item.name,
+            itemId: clampText(item.id, 128),
+            itemName: clampText(vObj ? `${item.name} (${vObj.name})` : item.name, 140),
             type: 'void_return',
-            qtyDelta: ret,
-            unit: item.unit,
-            unitCost,
-            totalCost: Math.round(ret * unitCost),
-            newAvgHpp: unitCost,
-            newStock: vObj?.stock ?? nextItemStock,
-            referenceDoc: tx.docNumber,
-            notes: `Void: ${reason}`,
-            createdBy: voidedBy,
+            qtyDelta: safeNum(ret),
+            unit: clampText(item.unit, 24),
+            unitCost: safeNum(unitCost),
+            totalCost: Math.round(safeNum(ret) * safeNum(unitCost)),
+            newAvgHpp: safeNum(unitCost),
+            newStock: safeNum(vObj?.stock ?? nextItemStock),
+            referenceDoc: clampText(tx.docNumber, 80),
+            notes: clampText(`Void: ${reason}`, 300),
+            createdBy: clampText(voidedBy || 'Owner', 120),
             createdAt: serverTimestamp(),
           })
         );
       });
     } else if (totalQty > 0) {
-      const restored = roundQty((item.stock ?? 0) + totalQty);
+      const restored = roundQty(safeNum(item.stock) + totalQty);
       batch.update(doc(db, 'businesses', businessId, 'items', item.id), {
         stock: restored,
         updatedAt: serverTimestamp(),
@@ -1070,18 +1105,18 @@ export async function voidTransactionAtomic(params: {
         clean({
           businessId,
           ownerId: uid,
-          itemId: item.id,
-          itemName: item.name,
+          itemId: clampText(item.id, 128),
+          itemName: clampText(item.name, 140),
           type: 'void_return',
-          qtyDelta: totalQty,
-          unit: item.unit,
-          unitCost: item.hpp,
-          totalCost: Math.round(totalQty * item.hpp),
-          newAvgHpp: item.hpp,
-          newStock: restored,
-          referenceDoc: tx.docNumber,
-          notes: `Void: ${reason}`,
-          createdBy: voidedBy,
+          qtyDelta: safeNum(totalQty),
+          unit: clampText(item.unit, 24),
+          unitCost: safeNum(item.hpp),
+          totalCost: Math.round(safeNum(totalQty) * safeNum(item.hpp)),
+          newAvgHpp: safeNum(item.hpp),
+          newStock: safeNum(restored),
+          referenceDoc: clampText(tx.docNumber, 80),
+          notes: clampText(`Void: ${reason}`, 300),
+          createdBy: clampText(voidedBy || 'Owner', 120),
           createdAt: serverTimestamp(),
         })
       );
@@ -1236,27 +1271,25 @@ export async function updateTransactionAtomic(params: {
   batch.update(
     doc(db, 'businesses', businessId, 'transactions', oldTx.id),
     clean({
-      businessId,
-      ownerId: oldTx.ownerId,
       docType: patch.docType,
       channel: patch.channel,
-      customerId: patch.customerId ?? '',
-      customerName: patch.customerName ?? '',
-      customerPhone: patch.customerPhone ?? '',
-      customerTaxId: patch.customerTaxId ?? '',
-      tableOrRef: patch.tableOrRef ?? '',
-      orderStatus: patch.orderStatus ?? '',
-      estimatedFinish: patch.estimatedFinish ?? '',
-      dueDate: patch.dueDate ?? '',
+      customerId: clampText(patch.customerId ?? '', 128),
+      customerName: clampText(patch.customerName ?? '', 120),
+      customerPhone: clampText(patch.customerPhone ?? '', 40),
+      customerTaxId: clampText(patch.customerTaxId ?? '', 40),
+      tableOrRef: clampText(patch.tableOrRef ?? '', 80),
+      orderStatus: clampText(patch.orderStatus ?? '', 60),
+      estimatedFinish: clampText(patch.estimatedFinish ?? '', 40),
+      dueDate: clampText(patch.dueDate ?? '', 40),
       lines: patch.lines,
       charges: patch.charges,
       settings: patch.settings,
       summary: patch.summary,
       payments: patch.payments,
-      paidTotal: patch.paidTotal,
-      balanceDue: patch.balanceDue,
+      paidTotal: Math.max(0, Math.round(safeNum(patch.paidTotal))),
+      balanceDue: Math.round(safeNum(patch.balanceDue)),
       paymentStatus: patch.paymentStatus,
-      notes: patch.notes ?? '',
+      notes: clampText(patch.notes ?? '', 500),
       updatedAt: serverTimestamp(),
     })
   );
@@ -1301,10 +1334,10 @@ export async function updateTransactionAtomic(params: {
       const nextVariants = item.variants.map((v) => {
         const d = variantDelta.get(v.id) ?? 0;
         if (d === 0) return v;
-        return { ...v, stock: roundQty((v.stock ?? 0) + d) };
+        return { ...v, stock: Math.max(0, roundQty(safeNum(v.stock) + d)) };
       });
       const sumStock = roundQty(
-        nextVariants.reduce((sum, v) => sum + Math.max(0, Number(v.stock) || 0), 0)
+        nextVariants.reduce((sum, v) => sum + Math.max(0, safeNum(v.stock)), 0)
       );
       const nextItemStock =
         totalDelta !== 0 ? roundQty(Math.max(0, sumStock + totalDelta)) : sumStock;
@@ -1314,7 +1347,7 @@ export async function updateTransactionAtomic(params: {
       );
     } else if (totalDelta !== 0) {
       batch.update(doc(db, 'businesses', businessId, 'items', item.id), {
-        stock: roundQty((item.stock ?? 0) + totalDelta),
+        stock: Math.max(0, roundQty(safeNum(item.stock) + totalDelta)),
         updatedAt: serverTimestamp(),
       });
     }

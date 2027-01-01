@@ -23,6 +23,8 @@ import { EditTransactionModal, type TransactionEditPatch } from '../components/E
 import { NumericInput } from '../components/NumericInput';
 import { QRISModal } from '../components/QRISModal';
 import { parseRecordDate } from '../lib/dateRange';
+import { formatFirestoreErrorMessage } from '../lib/firebase';
+import { evaluateNumericExpression } from '../lib/numberInput';
 import { readStoredEnum, VIEW_STATE_KEYS, writeStoredValue } from '../lib/viewState';
 import {
   calculateBilling,
@@ -648,7 +650,10 @@ export const POSView: React.FC<{
     setCheckoutOpen(true);
   };
 
-  const totalEnteredPay = payments.reduce((s, p) => s + Math.max(0, Number(p.amount) || 0), 0);
+  const totalEnteredPay = payments.reduce(
+    (s, p) => s + Math.max(0, Math.round(evaluateNumericExpression(p.amount) ?? 0)),
+    0
+  );
   const changeAmount = Math.max(0, totalEnteredPay - summary.grandTotal);
   const balanceDuePreview = Math.max(0, summary.grandTotal - totalEnteredPay);
 
@@ -692,7 +697,7 @@ export const POSView: React.FC<{
 
       const finalPayments: PaymentEntry[] = payments
         .map((p) => {
-          const amt = Math.max(0, Number(p.amount) || 0);
+          const amt = Math.max(0, Math.round(evaluateNumericExpression(p.amount) ?? 0));
           return { id: p.id, method: p.method, amount: amt, paidAt: new Date().toISOString() };
         })
         .filter((p) => p.amount > 0);
@@ -771,6 +776,8 @@ export const POSView: React.FC<{
         balanceDue,
         notes: payload.notes,
       });
+    } catch (err) {
+      onToast(formatFirestoreErrorMessage(err, 'Gagal menyimpan transaksi baru.'), 'error');
     } finally {
       setBusy(false);
     }
@@ -793,6 +800,8 @@ export const POSView: React.FC<{
       setVoidTx(null);
       setVoidReason('');
       setVoidPin('');
+    } catch (err) {
+      onToast(formatFirestoreErrorMessage(err, 'Gagal membatalkan (void) transaksi.'), 'error');
     } finally {
       setBusy(false);
     }
@@ -805,6 +814,8 @@ export const POSView: React.FC<{
       const cust = customers.find((c) => c.id === deleteTx.customerId) || null;
       await onDeleteTransaction(deleteTx, cust);
       setDeleteTx(null);
+    } catch (err) {
+      onToast(formatFirestoreErrorMessage(err, 'Gagal menghapus transaksi.'), 'error');
     } finally {
       setBusy(false);
     }
@@ -1682,7 +1693,7 @@ export const POSView: React.FC<{
               </button>
             </div>
             {payments.map((p, idx) => {
-              const rowAmount = Math.max(0, Number(p.amount) || 0);
+              const rowAmount = Math.max(0, Math.round(evaluateNumericExpression(p.amount) ?? 0));
               const showQrisBtn = p.method === 'QRIS' && rowAmount > 0 && !!business.qrisStaticPayload;
               return (
                 <div key={p.id} className="space-y-2">
@@ -1810,7 +1821,10 @@ export const POSView: React.FC<{
           onSubmit={async (e) => {
             e.preventDefault();
             if (!payTx) return;
-            const amt = Math.min(payTx.balanceDue, Math.max(0, Number(payAmount) || 0));
+            const amt = Math.min(
+              payTx.balanceDue,
+              Math.max(0, Math.round(evaluateNumericExpression(payAmount) ?? 0))
+            );
             if (amt <= 0) return;
             setBusy(true);
             try {
@@ -1821,6 +1835,8 @@ export const POSView: React.FC<{
                 cust
               );
               setPayTx(null);
+            } catch (err) {
+              onToast(formatFirestoreErrorMessage(err, 'Gagal mencatat pembayaran.'), 'error');
             } finally {
               setBusy(false);
             }
@@ -1954,8 +1970,12 @@ export const POSView: React.FC<{
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              await onOpenShift(Math.max(0, Number(openingCash) || 0));
-              setShiftModalOpen(false);
+              try {
+                await onOpenShift(Math.max(0, Math.round(evaluateNumericExpression(openingCash) ?? 0)));
+                setShiftModalOpen(false);
+              } catch (err) {
+                onToast(formatFirestoreErrorMessage(err, 'Gagal membuka shift kasir.'), 'error');
+              }
             }}
             className="space-y-4"
           >
@@ -1998,9 +2018,18 @@ export const POSView: React.FC<{
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!cashLogAmount || !cashLogReason.trim()) return;
-                await onAddCashLog(activeShift, cashLogType, Number(cashLogAmount) || 0, cashLogReason.trim());
-                setCashLogAmount('');
-                setCashLogReason('');
+                try {
+                  await onAddCashLog(
+                    activeShift,
+                    cashLogType,
+                    Math.max(0, Math.round(evaluateNumericExpression(cashLogAmount) ?? 0)),
+                    cashLogReason.trim()
+                  );
+                  setCashLogAmount('');
+                  setCashLogReason('');
+                } catch (err) {
+                  onToast(formatFirestoreErrorMessage(err, 'Gagal mencatat arus kas shift.'), 'error');
+                }
               }}
               className="space-y-3"
             >
@@ -2035,9 +2064,16 @@ export const POSView: React.FC<{
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                await onCloseShift(activeShift, Math.max(0, Number(actualCash) || 0));
-                setActualCash('');
-                setShiftModalOpen(false);
+                try {
+                  await onCloseShift(
+                    activeShift,
+                    Math.max(0, Math.round(evaluateNumericExpression(actualCash) ?? 0))
+                  );
+                  setActualCash('');
+                  setShiftModalOpen(false);
+                } catch (err) {
+                  onToast(formatFirestoreErrorMessage(err, 'Gagal menutup shift kasir.'), 'error');
+                }
               }}
               className="space-y-3 pt-3 border-t border-[#102120]/10"
             >
@@ -2080,6 +2116,7 @@ export const POSView: React.FC<{
           customers={customers}
           onClose={() => setEditTx(null)}
           onSave={onUpdateTransaction}
+          onToast={onToast}
         />
       )}
 
@@ -2116,10 +2153,14 @@ export const POSView: React.FC<{
                           type="button"
                           onClick={async () => {
                             const txId = actionMenu.tx.id;
-                            await onUpdateOrderStatus(txId, st);
-                            setActionMenu((prev) =>
-                              prev ? { ...prev, tx: { ...prev.tx, orderStatus: st } } : null
-                            );
+                            try {
+                              await onUpdateOrderStatus(txId, st);
+                              setActionMenu((prev) =>
+                                prev ? { ...prev, tx: { ...prev.tx, orderStatus: st } } : null
+                              );
+                            } catch (err) {
+                              onToast(formatFirestoreErrorMessage(err, 'Gagal memperbarui status order.'), 'error');
+                            }
                           }}
                           className={`min-h-[36px] px-2 rounded-lg text-xs font-medium border transition-colors ${
                             actionMenu.tx.orderStatus === st
@@ -2207,11 +2248,11 @@ export const POSView: React.FC<{
                   </button>
                 )}
 
-              {(!actionMenu.tx.voided || (activeRole === 'owner' && onDeleteTransaction)) && (
+              {((!actionMenu.tx.voided && activeRole !== 'staff') || (activeRole === 'owner' && onDeleteTransaction)) && (
                 <div className="my-1 border-t border-[#102120]/8" />
               )}
 
-              {!actionMenu.tx.voided && (
+              {!actionMenu.tx.voided && activeRole !== 'staff' && (
                 <button
                   type="button"
                   role="menuitem"
@@ -2290,6 +2331,8 @@ export const POSView: React.FC<{
                 })
               );
               setQuickCustOpen(false);
+            } catch (err) {
+              onToast(formatFirestoreErrorMessage(err, 'Gagal menyimpan pelanggan.'), 'error');
             } finally {
               setSavingQuickCust(false);
             }
