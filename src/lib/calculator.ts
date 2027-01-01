@@ -241,7 +241,14 @@ export function calculateBilling(
     const effectiveQty = minOrder > 0 && safeQty > 0 && safeQty < minOrder ? minOrder : safeQty;
     const unitPrice = Math.max(0, Number(line.unitPrice) || 0);
     const unitHpp = Math.max(0, Number(line.unitHpp) || 0);
-    const grossTotal = roundMoney(unitPrice * effectiveQty);
+    const hasExactTarget =
+      line.entryMode === 'amount' &&
+      typeof line.targetAmount === 'number' &&
+      line.targetAmount > 0 &&
+      unitPrice > 0;
+    const grossTotal = hasExactTarget
+      ? roundMoney(line.targetAmount as number)
+      : roundMoney(unitPrice * effectiveQty);
 
     let itemDiscountAmount = 0;
     if (!line.isPassThrough && line.discountValue > 0) {

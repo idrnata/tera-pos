@@ -30,6 +30,7 @@ import {
   isItemLowStock,
   resolveEffectiveUnitHpp,
   resolveEffectiveUnitPrice,
+  roundQty,
 } from '../lib/calculator';
 import { formatDocNumber, hashPin, makeId } from '../lib/crypto';
 import type {
@@ -285,6 +286,8 @@ export const POSView: React.FC<{
           i === idx
             ? {
                 ...x,
+                entryMode: 'qty',
+                targetAmount: undefined,
                 qty: nextQty,
                 effectiveQty: x.minOrder > 0 && nextQty < x.minOrder ? x.minOrder : nextQty,
                 unitPrice,
@@ -342,9 +345,19 @@ export const POSView: React.FC<{
         const item = items.find((i) => i.id === l.itemId);
         if (!item) return l;
         const variant = item.variants?.find((v) => v.id === l.variantId) || null;
+        const nextUnitPrice = resolveEffectiveUnitPrice(item, l.qty, nextChannel, nextTier, variant);
+        if (l.entryMode === 'amount' && typeof l.targetAmount === 'number' && l.targetAmount > 0 && nextUnitPrice > 0) {
+          const nextQty = roundQty(l.targetAmount / nextUnitPrice);
+          return {
+            ...l,
+            unitPrice: nextUnitPrice,
+            qty: nextQty,
+            effectiveQty: nextQty,
+          };
+        }
         return {
           ...l,
-          unitPrice: resolveEffectiveUnitPrice(item, l.qty, nextChannel, nextTier, variant),
+          unitPrice: nextUnitPrice,
         };
       })
     );
@@ -364,12 +377,62 @@ export const POSView: React.FC<{
             : l.unitPrice;
           return {
             ...l,
+            entryMode: 'qty',
+            targetAmount: undefined,
             qty,
             effectiveQty: l.minOrder > 0 && qty < l.minOrder ? l.minOrder : qty,
             unitPrice,
           };
         })
         .filter(Boolean) as BillingLine[]
+    );
+  };
+
+  const setLineEntryMode = (id: string, nextMode: 'qty' | 'amount') => {
+    setLines((prev) =>
+      prev.map((l) => {
+        if (l.id !== id) return l;
+        if (nextMode === 'amount') {
+          if (l.unitPrice <= 0) return l;
+          const currentAmount =
+            l.entryMode === 'amount' && typeof l.targetAmount === 'number'
+              ? l.targetAmount
+              : Math.round(l.unitPrice * l.effectiveQty);
+          const nextQty = roundQty(currentAmount / l.unitPrice);
+          return {
+            ...l,
+            entryMode: 'amount',
+            targetAmount: currentAmount,
+            qty: nextQty,
+            effectiveQty: nextQty,
+          };
+        }
+        const safeQty = Math.max(0, l.qty);
+        return {
+          ...l,
+          entryMode: 'qty',
+          targetAmount: undefined,
+          qty: safeQty,
+          effectiveQty: l.minOrder > 0 && safeQty > 0 && safeQty < l.minOrder ? l.minOrder : safeQty,
+        };
+      })
+    );
+  };
+
+  const updateLineAmount = (id: string, amountRaw: number) => {
+    const targetAmount = Math.max(0, Math.round(amountRaw));
+    setLines((prev) =>
+      prev.map((l) => {
+        if (l.id !== id) return l;
+        const nextQty = l.unitPrice > 0 && targetAmount > 0 ? roundQty(targetAmount / l.unitPrice) : 0;
+        return {
+          ...l,
+          entryMode: 'amount',
+          targetAmount,
+          qty: nextQty,
+          effectiveQty: nextQty,
+        };
+      })
     );
   };
 
@@ -447,6 +510,10 @@ export const POSView: React.FC<{
   const submitCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
     if (lines.length === 0) return;
+    if (lines.some((l) => l.qty <= 0)) {
+      onToast('Isi jumlah item atau nominal harga lebih dari 0.', 'error');
+      return;
+    }
     if (balanceDuePreview > 0 && !selectedCustomer && docType === 'sale') {
       onToast('Pilih pelanggan/klien untuk mencatat pembayaran DP / kasbon.', 'error');
       return;
@@ -667,6 +734,7 @@ export const POSView: React.FC<{
         ) : (
           lines.map((l, idx) => {
             const res = summary.lineResults[idx];
+            const isAmountMode = l.entryMode === 'amount';
             return (
               <div key={l.id} className="p-3 rounded-xl inset-surface space-y-2">
                 <div className="flex items-start justify-between gap-2">
@@ -677,7 +745,7 @@ export const POSView: React.FC<{
                     </div>
                     <div className="text-xs text-[#556b68] tabular-nums">
                       {formatRupiah(l.unitPrice)} / {l.unit}
-                      {l.minOrder > 0 && l.qty < l.minOrder ? ` · Ditagih min ${l.minOrder}` : ''}
+                      {!isAmountMode && l.minOrder > 0 && l.qty < l.minOrder ? ` · Ditagih min ${l.minOrder}` : ''}
                     </div>
                   </div>
                   <div className="text-sm font-semibold text-[#102120] tabular-nums shrink-0">
@@ -685,41 +753,93 @@ export const POSView: React.FC<{
                   </div>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <div className="inline-flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => updateLineQty(l.id, l.qty - 1)}
-                      className="h-[36px] w-9 rounded-lg bg-white border border-[#102120]/10 flex items-center justify-center text-[#102120]"
+                  {l.unitPrice > 0 && !l.isPassThrough ? (
+                    <div
+                      className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1"
+                      role="group"
+                      aria-label={`Mode input ${l.name}`}
                     >
-                      <Minus className="w-4 h-4" strokeWidth={1.75} />
-                    </button>
-                    <NumericInput
-                      allowDecimal
-                      compact
-                      min={0}
-                      value={l.qty}
-                      onValueChange={(qty) => updateLineQty(l.id, qty)}
-                      hideCalcButton
-                      wrapperClassName="w-16"
-                      className="px-1 text-center"
-                      ariaLabel={`Qty ${l.name}`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => updateLineQty(l.id, l.qty + 1)}
-                      className="h-[36px] w-9 rounded-lg bg-white border border-[#102120]/10 flex items-center justify-center text-[#102120]"
-                    >
-                      <Plus className="w-4 h-4" strokeWidth={1.75} />
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        onClick={() => setLineEntryMode(l.id, 'qty')}
+                        className={`h-[36px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                          !isAmountMode ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
+                        }`}
+                      >
+                        Item
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLineEntryMode(l.id, 'amount')}
+                        className={`h-[36px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                          isAmountMode ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
+                        }`}
+                      >
+                        Harga
+                      </button>
+                    </div>
+                  ) : (
+                    <div />
+                  )}
                   <button
                     type="button"
                     onClick={() => setLines((arr) => arr.filter((x) => x.id !== l.id))}
-                    className="h-[36px] w-9 rounded-lg flex items-center justify-center text-rose-600 hover:bg-rose-50"
+                    aria-label={`Hapus ${l.name}`}
+                    className="h-[36px] w-9 rounded-lg flex items-center justify-center text-rose-600 hover:bg-rose-50 shrink-0"
                   >
                     <Trash2 className="w-4 h-4" strokeWidth={1.75} />
                   </button>
                 </div>
+                {isAmountMode ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-1 min-w-[160px]">
+                      <span className="text-xs font-medium text-[#556b68] shrink-0">Rp</span>
+                      <NumericInput
+                        compact
+                        min={0}
+                        value={l.targetAmount ?? 0}
+                        onValueChange={(amt) => updateLineAmount(l.id, amt)}
+                        calcTitle={`Nominal ${l.name}`}
+                        wrapperClassName="flex-1 min-w-0"
+                        ariaLabel={`Nominal harga ${l.name}`}
+                      />
+                    </div>
+                    <span className="text-xs font-medium text-[#0F766E] tabular-nums whitespace-nowrap">
+                      = {formatQty(l.qty, true)} {l.unit}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => updateLineQty(l.id, l.qty - 1)}
+                        className="h-[36px] w-9 rounded-lg bg-white border border-[#102120]/10 flex items-center justify-center text-[#102120]"
+                      >
+                        <Minus className="w-4 h-4" strokeWidth={1.75} />
+                      </button>
+                      <NumericInput
+                        allowDecimal
+                        compact
+                        min={0}
+                        value={l.qty}
+                        onValueChange={(qty) => updateLineQty(l.id, qty)}
+                        hideCalcButton
+                        wrapperClassName="w-16"
+                        className="px-1 text-center"
+                        ariaLabel={`Qty ${l.name}`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => updateLineQty(l.id, l.qty + 1)}
+                        className="h-[36px] w-9 rounded-lg bg-white border border-[#102120]/10 flex items-center justify-center text-[#102120]"
+                      >
+                        <Plus className="w-4 h-4" strokeWidth={1.75} />
+                      </button>
+                    </div>
+                    <span className="text-xs text-[#556b68] truncate">{l.unit}</span>
+                  </div>
+                )}
               </div>
             );
           })

@@ -199,6 +199,8 @@ export interface BillingLine {
   discountable: boolean;
   pphApplicable: boolean;
   isPassThrough: boolean;
+  entryMode?: 'qty' | 'amount';
+  targetAmount?: number;
   notes?: string;
 }
 
