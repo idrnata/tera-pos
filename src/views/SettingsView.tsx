@@ -556,7 +556,10 @@ export const SettingsView: React.FC<{
   };
 
   const publicCatalogSlug = normalizeBusinessCode(cfg.businessCode || effectiveDefaultCode);
-  const publicCatalogUrl = `${window.location.origin}/?toko=${publicCatalogSlug}`;
+  const rawCustomDomain = (cfg.publicCatalogCustomDomain || '').trim();
+  const publicCatalogUrl = rawCustomDomain
+    ? `${rawCustomDomain.startsWith('http') ? rawCustomDomain.replace(/\/+$/, '') : `https://${rawCustomDomain.replace(/\/+$/, '')}`}/?toko=${publicCatalogSlug}`
+    : `${window.location.origin}/?toko=${publicCatalogSlug}`;
 
   const handleCopyPublicUrl = async () => {
     try {
@@ -939,6 +942,19 @@ export const SettingsView: React.FC<{
                   />
                 </Field>
               </div>
+
+              <Field
+                label="Custom Domain / Base URL (Opsional)"
+                hint="Misal: https://toko.vercel.app atau domain kustom Anda. Kosongkan untuk memakai domain aplikasi saat ini."
+              >
+                <input
+                  type="text"
+                  value={cfg.publicCatalogCustomDomain || ''}
+                  onChange={(e) => setCfg({ ...cfg, publicCatalogCustomDomain: e.target.value })}
+                  placeholder="https://toko-anda.vercel.app"
+                  className={inputCls}
+                />
+              </Field>
 
               <div className="inset-surface rounded-xl px-4 divide-y divide-[#102120]/7">
                 <SwitchRow

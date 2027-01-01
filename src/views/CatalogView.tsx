@@ -886,16 +886,6 @@ export const CatalogView: React.FC<{
                   canManageCatalog ? 'cursor-pointer' : ''
                 }`}
               >
-                {item.imageUrl && (
-                  <div className="w-11 h-11 rounded-xl overflow-hidden bg-[#eef3f2] border border-[#102120]/10 shrink-0">
-                    <img
-                      src={item.imageUrl}
-                      alt={item.name}
-                      loading="lazy"
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                )}
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-baseline justify-between gap-2 min-w-0">
                     <div className="flex items-center gap-2 min-w-0">
