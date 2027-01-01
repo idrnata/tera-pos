@@ -58,9 +58,11 @@ service cloud.firestore {
     }
 
     function ownsBusiness(businessId) {
-      return isSignedIn() &&
-        exists(/databases/$(database)/documents/businesses/$(businessId)) &&
-        businessOwnerId(businessId) == request.auth.uid;
+      return isSignedIn() && (
+        isPlatformAdmin() ||
+        (exists(/databases/$(database)/documents/businesses/$(businessId)) &&
+         businessOwnerId(businessId) == request.auth.uid)
+      );
     }
 
     function isVerifiedOwner(businessId) {
@@ -76,19 +78,21 @@ service cloud.firestore {
     }
 
     function canCreateForBusiness(businessId, allowedRoles) {
-      return (isVerifiedOwner(businessId) && incoming().ownerId == request.auth.uid) ||
+      return (isVerifiedOwner(businessId) && (incoming().ownerId == request.auth.uid || isPlatformAdmin())) ||
         (isActiveStaffMember(businessId, allowedRoles) && incoming().ownerId == businessOwnerId(businessId));
     }
 
     function canReadBusinessChild(businessId, ownerIdValue, allowedRoles) {
       return isSignedIn() && (
-        ownerIdValue == request.auth.uid ||
+        ownsBusiness(businessId) ||
+        (ownerIdValue is string && ownerIdValue == request.auth.uid) ||
         isActiveStaffMember(businessId, allowedRoles)
       );
     }
 
     function canUpdateBusinessChild(businessId, ownerIdValue, allowedRoles) {
-      return (isVerified() && ownerIdValue == request.auth.uid && ownsBusiness(businessId)) ||
+      return isVerifiedOwner(businessId) ||
+        (isVerified() && ownerIdValue is string && ownerIdValue == request.auth.uid) ||
         isActiveStaffMember(businessId, allowedRoles);
     }
 
@@ -177,14 +181,15 @@ service cloud.firestore {
     }
 
     function isValidCatalogItem(data, businessId) {
-      return data.keys().hasAll(['businessId', 'ownerId', 'name', 'mode', 'unit', 'price', 'hpp', 'active', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasAll(['businessId', 'ownerId', 'name', 'mode', 'unit', 'price', 'hpp', 'active', 'updatedAt']) &&
         data.keys().hasOnly([
-          'businessId', 'ownerId', 'name', 'category', 'mode', 'unit', 'allowDecimal', 'minOrder',
+          'id', 'businessId', 'ownerId', 'name', 'category', 'mode', 'unit', 'allowDecimal', 'minOrder',
           'buyUnit', 'buyToBaseFactor', 'barcode', 'price', 'hpp', 'manualHpp',
           'stock', 'minStock', 'yieldPercent', 'directCost',
           'taxable', 'discountable', 'pphApplicable', 'isPassThrough', 'active',
           'variants', 'priceTiers', 'channelPrices', 'recipe', 'supplierId', 'supplierName', 'createdAt', 'updatedAt'
         ]) &&
+        isOptString(data, 'id', 128) &&
         data.businessId is string && data.businessId == businessId &&
         data.ownerId is string && isValidId(data.ownerId) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
@@ -214,16 +219,17 @@ service cloud.firestore {
         isOptBoundedList(data, 'recipe', 40) &&
         isOptString(data, 'supplierId', 128) &&
         isOptString(data, 'supplierName', 120) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        (!( 'createdAt' in data ) || data.createdAt is timestamp || (data.createdAt is string && data.createdAt.size() <= 60)) &&
+        (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 60));
     }
 
     function isValidCustomer(data, businessId) {
-      return data.keys().hasAll(['businessId', 'ownerId', 'name', 'tier', 'receivableBalance', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasAll(['businessId', 'ownerId', 'name', 'tier', 'receivableBalance', 'updatedAt']) &&
         data.keys().hasOnly([
-          'businessId', 'ownerId', 'name', 'phone', 'address', 'taxId', 'tier', 'notes',
+          'id', 'businessId', 'ownerId', 'name', 'phone', 'address', 'taxId', 'tier', 'notes',
           'receivableBalance', 'createdAt', 'updatedAt'
         ]) &&
+        isOptString(data, 'id', 128) &&
         data.businessId is string && data.businessId == businessId &&
         data.ownerId is string && isValidId(data.ownerId) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
@@ -233,30 +239,32 @@ service cloud.firestore {
         data.tier in ['retail', 'member', 'wholesale'] &&
         isOptString(data, 'notes', 400) &&
         data.receivableBalance is number &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        (!( 'createdAt' in data ) || data.createdAt is timestamp || (data.createdAt is string && data.createdAt.size() <= 60)) &&
+        (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 60));
     }
 
     function isValidSupplier(data, businessId) {
-      return data.keys().hasAll(['businessId', 'ownerId', 'name', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['businessId', 'ownerId', 'name', 'phone', 'address', 'notes', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasAll(['businessId', 'ownerId', 'name', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'businessId', 'ownerId', 'name', 'phone', 'address', 'notes', 'createdAt', 'updatedAt']) &&
+        isOptString(data, 'id', 128) &&
         data.businessId is string && data.businessId == businessId &&
         data.ownerId is string && isValidId(data.ownerId) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         isOptString(data, 'phone', 40) &&
         isOptString(data, 'address', 300) &&
         isOptString(data, 'notes', 400) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        (!( 'createdAt' in data ) || data.createdAt is timestamp || (data.createdAt is string && data.createdAt.size() <= 60)) &&
+        (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 60));
     }
 
     function isValidQuotation(data, businessId) {
-      return data.keys().hasAll(['businessId', 'ownerId', 'docNumber', 'lines', 'summary', 'status', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasAll(['businessId', 'ownerId', 'docNumber', 'lines', 'summary', 'status', 'updatedAt']) &&
         data.keys().hasOnly([
-          'businessId', 'ownerId', 'docNumber', 'title', 'customerId', 'customerName', 'customerPhone',
+          'id', 'businessId', 'ownerId', 'docNumber', 'title', 'customerId', 'customerName', 'customerPhone',
           'channel', 'lines', 'charges', 'settings', 'summary', 'notes', 'status', 'convertedTransactionId',
           'createdAt', 'updatedAt'
         ]) &&
+        isOptString(data, 'id', 128) &&
         data.businessId is string && data.businessId == businessId &&
         data.ownerId is string && isValidId(data.ownerId) &&
         data.docNumber is string && data.docNumber.size() >= 1 && data.docNumber.size() <= 64 &&
@@ -264,7 +272,7 @@ service cloud.firestore {
         isOptString(data, 'customerId', 128) &&
         isOptString(data, 'customerName', 120) &&
         isOptString(data, 'customerPhone', 40) &&
-        (!( 'channel' in data ) || (data.channel in ['dine_in', 'takeaway', 'online'])) &&
+        (!( 'channel' in data ) || data.channel == null || data.channel == '' || (data.channel in ['dine_in', 'takeaway', 'online'])) &&
         data.lines is list && data.lines.size() <= 100 &&
         isOptBoundedList(data, 'charges', 20) &&
         isOptMap(data, 'settings') &&
@@ -272,24 +280,25 @@ service cloud.firestore {
         isOptString(data, 'notes', 500) &&
         data.status in ['draft', 'converted'] &&
         isOptString(data, 'convertedTransactionId', 128) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        (!( 'createdAt' in data ) || data.createdAt is timestamp || (data.createdAt is string && data.createdAt.size() <= 60)) &&
+        (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 60));
     }
 
     function isValidTransaction(data, businessId) {
-      return data.keys().hasAll(['businessId', 'ownerId', 'docNumber', 'docType', 'lines', 'summary', 'payments', 'paidTotal', 'balanceDue', 'paymentStatus', 'voided', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasAll(['businessId', 'ownerId', 'docNumber', 'docType', 'lines', 'summary', 'payments', 'paidTotal', 'balanceDue', 'paymentStatus', 'updatedAt']) &&
         data.keys().hasOnly([
-          'businessId', 'ownerId', 'docNumber', 'docType', 'channel', 'customerId', 'customerName',
+          'id', 'businessId', 'ownerId', 'docNumber', 'docType', 'channel', 'customerId', 'customerName',
           'customerPhone', 'customerTaxId', 'tableOrRef', 'orderStatus', 'estimatedFinish', 'dueDate',
           'lines', 'charges', 'settings', 'summary', 'payments', 'paidTotal', 'balanceDue', 'paymentStatus',
           'notes', 'shiftId', 'cashierName', 'voided', 'voidReason', 'voidedBy', 'voidedAt',
           'createdAt', 'updatedAt'
         ]) &&
+        isOptString(data, 'id', 128) &&
         data.businessId is string && data.businessId == businessId &&
         data.ownerId is string && isValidId(data.ownerId) &&
         data.docNumber is string && data.docNumber.size() >= 1 && data.docNumber.size() <= 64 &&
         data.docType in ['sale', 'order', 'invoice'] &&
-        (!( 'channel' in data ) || (data.channel in ['dine_in', 'takeaway', 'online'])) &&
+        (!( 'channel' in data ) || data.channel == null || data.channel == '' || (data.channel in ['dine_in', 'takeaway', 'online'])) &&
         isOptString(data, 'customerId', 128) &&
         isOptString(data, 'customerName', 120) &&
         isOptString(data, 'customerPhone', 40) &&
@@ -309,28 +318,29 @@ service cloud.firestore {
         isOptString(data, 'notes', 500) &&
         isOptString(data, 'shiftId', 128) &&
         isOptString(data, 'cashierName', 120) &&
-        data.voided is bool &&
+        isOptBool(data, 'voided') &&
         isOptString(data, 'voidReason', 300) &&
         isOptString(data, 'voidedBy', 120) &&
         isOptString(data, 'voidedAt', 60) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        (!( 'createdAt' in data ) || data.createdAt is timestamp || (data.createdAt is string && data.createdAt.size() <= 60)) &&
+        (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 60));
     }
 
     function isValidTransactionUpdate(data, businessId) {
-      return data.keys().hasAll(['businessId', 'ownerId', 'docNumber', 'docType', 'lines', 'summary', 'payments', 'paidTotal', 'balanceDue', 'paymentStatus', 'voided', 'updatedAt']) &&
+      return data.keys().hasAll(['docNumber', 'docType', 'lines', 'summary', 'payments', 'paidTotal', 'balanceDue', 'paymentStatus', 'updatedAt']) &&
         data.keys().hasOnly([
-          'businessId', 'ownerId', 'docNumber', 'docType', 'channel', 'customerId', 'customerName',
+          'id', 'businessId', 'ownerId', 'docNumber', 'docType', 'channel', 'customerId', 'customerName',
           'customerPhone', 'customerTaxId', 'tableOrRef', 'orderStatus', 'estimatedFinish', 'dueDate',
           'lines', 'charges', 'settings', 'summary', 'payments', 'paidTotal', 'balanceDue', 'paymentStatus',
           'notes', 'shiftId', 'cashierName', 'voided', 'voidReason', 'voidedBy', 'voidedAt',
           'createdAt', 'updatedAt'
         ]) &&
-        data.businessId is string && data.businessId == businessId &&
-        data.ownerId is string && isValidId(data.ownerId) &&
+        isOptString(data, 'id', 128) &&
+        (!( 'businessId' in data ) || (data.businessId is string && data.businessId == businessId)) &&
+        (!( 'ownerId' in data ) || (data.ownerId is string && isValidId(data.ownerId))) &&
         data.docNumber is string && data.docNumber.size() >= 1 && data.docNumber.size() <= 64 &&
         data.docType in ['sale', 'order', 'invoice'] &&
-        (!( 'channel' in data ) || (data.channel in ['dine_in', 'takeaway', 'online'])) &&
+        (!( 'channel' in data ) || data.channel == null || data.channel == '' || (data.channel in ['dine_in', 'takeaway', 'online'])) &&
         isOptString(data, 'customerId', 128) &&
         isOptString(data, 'customerName', 120) &&
         isOptString(data, 'customerPhone', 40) &&
@@ -350,12 +360,12 @@ service cloud.firestore {
         isOptString(data, 'notes', 500) &&
         isOptString(data, 'shiftId', 128) &&
         isOptString(data, 'cashierName', 120) &&
-        data.voided is bool &&
+        isOptBool(data, 'voided') &&
         isOptString(data, 'voidReason', 300) &&
         isOptString(data, 'voidedBy', 120) &&
         isOptString(data, 'voidedAt', 60) &&
-        (!( 'createdAt' in data ) || data.createdAt is timestamp) &&
-        data.updatedAt is timestamp;
+        (!( 'createdAt' in data ) || data.createdAt is timestamp || (data.createdAt is string && data.createdAt.size() <= 60)) &&
+        (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 60));
     }
 
     function isValidInventoryMovement(data, businessId) {
@@ -385,11 +395,12 @@ service cloud.firestore {
     }
 
     function isValidExpense(data, businessId) {
-      return data.keys().hasAll(['businessId', 'ownerId', 'title', 'category', 'amount', 'date', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasAll(['businessId', 'ownerId', 'title', 'category', 'amount', 'date', 'updatedAt']) &&
         data.keys().hasOnly([
-          'businessId', 'ownerId', 'title', 'category', 'amount', 'date',
+          'id', 'businessId', 'ownerId', 'title', 'category', 'amount', 'date',
           'paymentMethod', 'notes', 'createdAt', 'updatedAt'
         ]) &&
+        isOptString(data, 'id', 128) &&
         data.businessId is string && data.businessId == businessId &&
         data.ownerId is string && isValidId(data.ownerId) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
@@ -398,17 +409,18 @@ service cloud.firestore {
         data.date is string && data.date.size() <= 20 &&
         isOptString(data, 'paymentMethod', 40) &&
         isOptString(data, 'notes', 300) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        (!( 'createdAt' in data ) || data.createdAt is timestamp || (data.createdAt is string && data.createdAt.size() <= 60)) &&
+        (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 60));
     }
 
     function isValidShift(data, businessId) {
-      return data.keys().hasAll(['businessId', 'ownerId', 'cashierName', 'openingCash', 'status', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasAll(['businessId', 'ownerId', 'cashierName', 'openingCash', 'status', 'updatedAt']) &&
         data.keys().hasOnly([
-          'businessId', 'ownerId', 'cashierName', 'openingCash', 'cashSales', 'cashIn', 'cashOut',
+          'id', 'businessId', 'ownerId', 'cashierName', 'openingCash', 'cashSales', 'cashIn', 'cashOut',
           'roundingDiff', 'expectedCash', 'actualCash', 'difference', 'cashLogs',
           'status', 'closedAt', 'notes', 'createdAt', 'updatedAt'
         ]) &&
+        isOptString(data, 'id', 128) &&
         data.businessId is string && data.businessId == businessId &&
         data.ownerId is string && isValidId(data.ownerId) &&
         data.cashierName is string && data.cashierName.size() >= 1 && data.cashierName.size() <= 120 &&
@@ -424,16 +436,17 @@ service cloud.firestore {
         data.status in ['open', 'closed'] &&
         isOptString(data, 'closedAt', 60) &&
         isOptString(data, 'notes', 300) &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        (!( 'createdAt' in data ) || data.createdAt is timestamp || (data.createdAt is string && data.createdAt.size() <= 60)) &&
+        (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 60));
     }
 
     function isValidStaffMember(data, businessId) {
-      return data.keys().hasAll(['businessId', 'ownerId', 'name', 'role', 'maxDiscountPercent', 'canViewHpp', 'active', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasAll(['businessId', 'ownerId', 'name', 'role', 'maxDiscountPercent', 'canViewHpp', 'active', 'updatedAt']) &&
         data.keys().hasOnly([
-          'businessId', 'ownerId', 'name', 'username', 'authUid', 'email', 'role', 'maxDiscountPercent',
+          'id', 'businessId', 'ownerId', 'name', 'username', 'authUid', 'email', 'role', 'maxDiscountPercent',
           'canViewHpp', 'active', 'createdAt', 'updatedAt'
         ]) &&
+        isOptString(data, 'id', 128) &&
         data.businessId is string && data.businessId == businessId &&
         data.ownerId is string && isValidId(data.ownerId) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
@@ -444,8 +457,8 @@ service cloud.firestore {
         data.maxDiscountPercent is number && data.maxDiscountPercent >= 0 && data.maxDiscountPercent <= 100 &&
         data.canViewHpp is bool &&
         data.active is bool &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        (!( 'createdAt' in data ) || data.createdAt is timestamp || (data.createdAt is string && data.createdAt.size() <= 60)) &&
+        (data.updatedAt is timestamp || (data.updatedAt is string && data.updatedAt.size() <= 60));
     }
 
     function isValidStaffMembership(data, memberUid) {
@@ -589,15 +602,15 @@ service cloud.firestore {
           incoming().updatedAt == request.time;
         allow update: if isValidId(businessId) && isValidId(itemId) &&
           isValidCatalogItem(incoming(), businessId) &&
-          incoming().ownerId == existing().ownerId &&
-          incoming().businessId == existing().businessId &&
-          incoming().createdAt == existing().createdAt &&
+          (!( 'ownerId' in existing() ) || !( 'ownerId' in incoming() ) || incoming().ownerId == existing().ownerId) &&
+          (!( 'businessId' in existing() ) || !( 'businessId' in incoming() ) || incoming().businessId == existing().businessId) &&
+          (!( 'createdAt' in existing() ) || !( 'createdAt' in incoming() ) || incoming().createdAt == existing().createdAt) &&
           incoming().updatedAt == request.time &&
           (
             (
-              canUpdateBusinessChild(businessId, existing().ownerId, ['owner', 'admin']) &&
+              canUpdateBusinessChild(businessId, ('ownerId' in existing() ? existing().ownerId : ''), ['owner', 'admin']) &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'name', 'category', 'mode', 'unit', 'allowDecimal', 'minOrder',
+                'id', 'name', 'category', 'mode', 'unit', 'allowDecimal', 'minOrder',
                 'buyUnit', 'buyToBaseFactor', 'barcode', 'price', 'hpp', 'manualHpp',
                 'stock', 'minStock', 'yieldPercent', 'directCost',
                 'taxable', 'discountable', 'pphApplicable', 'isPassThrough', 'active',
@@ -605,18 +618,18 @@ service cloud.firestore {
               ])
             ) ||
             (
-              isActiveStaffMember(businessId, ['cashier']) &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'variants', 'updatedAt'])
+              canUpdateBusinessChild(businessId, ('ownerId' in existing() ? existing().ownerId : ''), ['owner', 'admin', 'cashier']) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['id', 'stock', 'variants', 'updatedAt'])
             )
           );
         allow delete: if isValidId(businessId) && isValidId(itemId) &&
-          canUpdateBusinessChild(businessId, existing().ownerId, ['owner', 'admin']);
+          canUpdateBusinessChild(businessId, ('ownerId' in existing() ? existing().ownerId : ''), ['owner', 'admin']);
       }
 
       match /customers/{customerId} {
         allow get: if isValidId(businessId) && isValidId(customerId) &&
-          canReadBusinessChild(businessId, existing().ownerId, ['owner', 'admin', 'cashier']);
-        allow list: if canReadBusinessChild(businessId, existing().ownerId, ['owner', 'admin', 'cashier']);
+          canReadBusinessChild(businessId, ('ownerId' in existing() ? existing().ownerId : ''), ['owner', 'admin', 'cashier']);
+        allow list: if canReadBusinessChild(businessId, ('ownerId' in resource.data ? resource.data.ownerId : ''), ['owner', 'admin', 'cashier']);
         allow create: if isValidId(businessId) && isValidId(customerId) &&
           isValidCustomer(incoming(), businessId) &&
           canCreateForBusiness(businessId, ['owner', 'admin', 'cashier']) &&
@@ -624,20 +637,20 @@ service cloud.firestore {
           incoming().updatedAt == request.time;
         allow update: if isValidId(businessId) && isValidId(customerId) &&
           isValidCustomer(incoming(), businessId) &&
-          incoming().ownerId == existing().ownerId &&
-          incoming().businessId == existing().businessId &&
-          incoming().createdAt == existing().createdAt &&
+          (!( 'ownerId' in existing() ) || !( 'ownerId' in incoming() ) || incoming().ownerId == existing().ownerId) &&
+          (!( 'businessId' in existing() ) || !( 'businessId' in incoming() ) || incoming().businessId == existing().businessId) &&
+          (!( 'createdAt' in existing() ) || !( 'createdAt' in incoming() ) || incoming().createdAt == existing().createdAt) &&
           incoming().updatedAt == request.time &&
           (
             (
-              canUpdateBusinessChild(businessId, existing().ownerId, ['owner', 'admin']) &&
+              canUpdateBusinessChild(businessId, ('ownerId' in existing() ? existing().ownerId : ''), ['owner', 'admin']) &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'name', 'phone', 'address', 'taxId', 'tier', 'notes', 'receivableBalance', 'updatedAt'
+                'id', 'name', 'phone', 'address', 'taxId', 'tier', 'notes', 'receivableBalance', 'updatedAt'
               ])
             ) ||
             (
-              isActiveStaffMember(businessId, ['cashier']) &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['receivableBalance', 'updatedAt'])
+              canUpdateBusinessChild(businessId, ('ownerId' in existing() ? existing().ownerId : ''), ['owner', 'admin', 'cashier']) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['id', 'receivableBalance', 'updatedAt'])
             )
           );
         allow delete: if isValidId(businessId) && isValidId(customerId) &&
@@ -709,34 +722,34 @@ service cloud.firestore {
         allow update: if isValidId(businessId) && isValidId(transactionId) &&
           isValidTransactionUpdate(incoming(), businessId) &&
           existing().voided == false &&
-          incoming().ownerId == existing().ownerId &&
-          incoming().businessId == existing().businessId &&
+          (!( 'ownerId' in existing() ) || !( 'ownerId' in incoming() ) || incoming().ownerId == existing().ownerId) &&
+          (!( 'businessId' in existing() ) || !( 'businessId' in incoming() ) || incoming().businessId == existing().businessId) &&
           incoming().updatedAt == request.time &&
           (
             (
-              canUpdateBusinessChild(businessId, existing().ownerId, ['owner', 'admin', 'cashier', 'staff']) &&
+              canUpdateBusinessChild(businessId, ('ownerId' in existing() ? existing().ownerId : ''), ['owner', 'admin', 'cashier', 'staff']) &&
               incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'estimatedFinish', 'tableOrRef', 'notes', 'updatedAt'])
             ) ||
             (
-              canUpdateBusinessChild(businessId, existing().ownerId, ['owner', 'admin', 'cashier']) &&
+              canUpdateBusinessChild(businessId, ('ownerId' in existing() ? existing().ownerId : ''), ['owner', 'admin', 'cashier']) &&
               incoming().voided == false &&
               incoming().diff(existing()).affectedKeys().hasOnly(['payments', 'paidTotal', 'balanceDue', 'paymentStatus', 'updatedAt'])
             ) ||
             (
-              canUpdateBusinessChild(businessId, existing().ownerId, ['owner', 'admin', 'cashier']) &&
+              canUpdateBusinessChild(businessId, ('ownerId' in existing() ? existing().ownerId : ''), ['owner', 'admin', 'cashier']) &&
               incoming().voided == true &&
               incoming().diff(existing()).affectedKeys().hasOnly(['voided', 'voidReason', 'voidedBy', 'voidedAt', 'orderStatus', 'updatedAt'])
             ) ||
             (
-              canUpdateBusinessChild(businessId, existing().ownerId, ['owner', 'admin']) &&
+              canUpdateBusinessChild(businessId, ('ownerId' in existing() ? existing().ownerId : ''), ['owner', 'admin']) &&
               incoming().voided == false &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'businessId', 'ownerId',
+                'businessId', 'ownerId', 'docNumber', 'voided', 'createdAt',
                 'docType', 'channel', 'customerId', 'customerName', 'customerPhone', 'customerTaxId',
                 'tableOrRef', 'orderStatus', 'estimatedFinish', 'dueDate',
                 'lines', 'charges', 'settings', 'summary',
                 'payments', 'paidTotal', 'balanceDue', 'paymentStatus',
-                'notes', 'updatedAt'
+                'notes', 'shiftId', 'cashierName', 'updatedAt'
               ])
             )
           );
@@ -790,15 +803,15 @@ service cloud.firestore {
         allow update: if isValidId(businessId) && isValidId(shiftId) &&
           isValidShift(incoming(), businessId) &&
           existing().status == 'open' &&
-          incoming().ownerId == existing().ownerId &&
-          incoming().businessId == existing().businessId &&
-          incoming().createdAt == existing().createdAt &&
+          (!( 'ownerId' in existing() ) || !( 'ownerId' in incoming() ) || incoming().ownerId == existing().ownerId) &&
+          (!( 'businessId' in existing() ) || !( 'businessId' in incoming() ) || incoming().businessId == existing().businessId) &&
+          (!( 'createdAt' in existing() ) || !( 'createdAt' in incoming() ) || incoming().createdAt == existing().createdAt) &&
           incoming().updatedAt == request.time &&
-          canUpdateBusinessChild(businessId, existing().ownerId, ['owner', 'admin', 'cashier']) &&
+          canUpdateBusinessChild(businessId, ('ownerId' in existing() ? existing().ownerId : ''), ['owner', 'admin', 'cashier']) &&
           (
-            incoming().diff(existing()).affectedKeys().hasOnly(['cashSales', 'cashIn', 'cashOut', 'roundingDiff', 'expectedCash', 'cashLogs', 'notes', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['id', 'cashSales', 'cashIn', 'cashOut', 'roundingDiff', 'expectedCash', 'cashLogs', 'notes', 'updatedAt']) ||
             (incoming().status == 'closed' &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'actualCash', 'expectedCash', 'difference', 'closedAt', 'notes', 'updatedAt']))
+              incoming().diff(existing()).affectedKeys().hasOnly(['id', 'status', 'actualCash', 'expectedCash', 'difference', 'closedAt', 'notes', 'updatedAt']))
           );
         allow delete: if isVerified() && isValidId(businessId) && isValidId(shiftId) &&
           existing().ownerId == request.auth.uid && ownsBusiness(businessId);

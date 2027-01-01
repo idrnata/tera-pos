@@ -1238,8 +1238,6 @@ export async function updateTransactionAtomic(params: {
     clean({
       businessId,
       ownerId: oldTx.ownerId,
-      docNumber: oldTx.docNumber,
-      voided: oldTx.voided ?? false,
       docType: patch.docType,
       channel: patch.channel,
       customerId: patch.customerId ?? '',
@@ -1259,7 +1257,6 @@ export async function updateTransactionAtomic(params: {
       balanceDue: patch.balanceDue,
       paymentStatus: patch.paymentStatus,
       notes: patch.notes ?? '',
-      createdAt: oldTx.createdAt,
       updatedAt: serverTimestamp(),
     })
   );
