@@ -317,6 +317,47 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidTransactionUpdate(data, businessId) {
+      return data.keys().hasAll(['businessId', 'ownerId', 'docNumber', 'docType', 'lines', 'summary', 'payments', 'paidTotal', 'balanceDue', 'paymentStatus', 'voided', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'businessId', 'ownerId', 'docNumber', 'docType', 'channel', 'customerId', 'customerName',
+          'customerPhone', 'customerTaxId', 'tableOrRef', 'orderStatus', 'estimatedFinish', 'dueDate',
+          'lines', 'charges', 'settings', 'summary', 'payments', 'paidTotal', 'balanceDue', 'paymentStatus',
+          'notes', 'shiftId', 'cashierName', 'voided', 'voidReason', 'voidedBy', 'voidedAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.businessId is string && data.businessId == businessId &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.docNumber is string && data.docNumber.size() >= 1 && data.docNumber.size() <= 64 &&
+        data.docType in ['sale', 'order', 'invoice'] &&
+        (!( 'channel' in data ) || (data.channel in ['dine_in', 'takeaway', 'online'])) &&
+        isOptString(data, 'customerId', 128) &&
+        isOptString(data, 'customerName', 120) &&
+        isOptString(data, 'customerPhone', 40) &&
+        isOptString(data, 'customerTaxId', 40) &&
+        isOptString(data, 'tableOrRef', 80) &&
+        isOptString(data, 'orderStatus', 60) &&
+        isOptString(data, 'estimatedFinish', 40) &&
+        isOptString(data, 'dueDate', 40) &&
+        data.lines is list && data.lines.size() <= 100 &&
+        isOptBoundedList(data, 'charges', 20) &&
+        isOptMap(data, 'settings') &&
+        data.summary is map &&
+        data.payments is list && data.payments.size() <= 40 &&
+        data.paidTotal is number && data.paidTotal >= 0 &&
+        data.balanceDue is number &&
+        data.paymentStatus in ['unpaid', 'partial', 'paid'] &&
+        isOptString(data, 'notes', 500) &&
+        isOptString(data, 'shiftId', 128) &&
+        isOptString(data, 'cashierName', 120) &&
+        data.voided is bool &&
+        isOptString(data, 'voidReason', 300) &&
+        isOptString(data, 'voidedBy', 120) &&
+        isOptString(data, 'voidedAt', 60) &&
+        (!( 'createdAt' in data ) || data.createdAt is timestamp) &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidInventoryMovement(data, businessId) {
       return data.keys().hasAll(['businessId', 'ownerId', 'itemId', 'itemName', 'type', 'qtyDelta', 'newStock', 'createdAt']) &&
         data.keys().hasOnly([
@@ -666,11 +707,10 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time;
         allow update: if isValidId(businessId) && isValidId(transactionId) &&
-          isValidTransaction(incoming(), businessId) &&
+          isValidTransactionUpdate(incoming(), businessId) &&
           existing().voided == false &&
           incoming().ownerId == existing().ownerId &&
           incoming().businessId == existing().businessId &&
-          incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           (
             (
