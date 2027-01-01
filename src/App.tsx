@@ -843,6 +843,27 @@ function MainApp() {
             </div>
           )}
 
+          {isOwnerSession && activeRole !== 'owner' && (
+            <div className="mb-4 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+              <span>
+                Simulasi tampilan aktif: <span className="font-semibold">{activeRole === 'admin' ? 'Admin' : activeRole === 'cashier' ? 'Kasir' : activeRole === 'staff' ? 'Staf' : 'Owner'}</span>
+                {activeRole === 'cashier' && ' (tanpa HPP, maks diskon 10%)'}
+                {activeRole === 'staff' && ' (khusus daftar order Kasir)'}
+                {activeRole === 'admin' && ' (kelola katalog, HPP & laporan)'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveRole('owner');
+                  showToast('Kembali ke tampilan Owner.', 'info');
+                }}
+                className="font-semibold text-amber-900 underline whitespace-nowrap min-h-[36px] flex items-center"
+              >
+                Kembali ke Owner
+              </button>
+            </div>
+          )}
+
           {tab === 'admin' && isAdmin ? (
             <AdminView
               adminEmail={user?.email || ''}
@@ -1315,7 +1336,21 @@ function MainApp() {
               isOwnerSession={isOwnerSession}
               sessionActorName={actorName}
               sessionUsername={staffMembership?.username}
-              onChangeActiveRole={setActiveRole}
+              onChangeActiveRole={(nextRole) => {
+                setActiveRole(nextRole);
+                const roleLabel =
+                  nextRole === 'owner'
+                    ? 'Owner (akses penuh)'
+                    : nextRole === 'admin'
+                      ? 'Admin (katalog, HPP & laporan)'
+                      : nextRole === 'cashier'
+                        ? 'Kasir (tanpa HPP, maks diskon 10%)'
+                        : 'Staf (khusus daftar order Kasir)';
+                showToast(`Simulasi tampilan: ${roleLabel}.`, 'info');
+              }}
+              onOpenRolePreview={(role) => {
+                setTab(role === 'staff' || role === 'cashier' ? 'pos' : 'home');
+              }}
               onSwitchBusiness={handleSwitchBusiness}
               onCreateBusiness={(name, category, businessCode) =>
                 handleCreateBlankBusiness(name, category, false, 'PPN', 11, businessCode)

@@ -4,7 +4,8 @@ import { NumericInput } from '../components/NumericInput';
 import { QRISModal } from '../components/QRISModal';
 import { hashPin } from '../lib/crypto';
 import { decodeQRFromImageFile, validateQRIS } from '../lib/qris';
-import { auth } from '../lib/firebase';
+import { doc, getDocFromServer } from 'firebase/firestore';
+import { auth, db } from '../lib/firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { SAMPLE_TEMPLATES, type SampleSeedTemplate } from '../lib/sampleData';
 import {
@@ -36,6 +37,14 @@ const ROLE_LABELS: Record<StaffRole, string> = {
 };
 
 const ASSIGNABLE_STAFF_ROLES: ('admin' | 'cashier' | 'staff')[] = ['admin', 'cashier', 'staff'];
+const SIMULABLE_ROLES: ('owner' | 'admin' | 'cashier' | 'staff')[] = ['owner', 'admin', 'cashier', 'staff'];
+const ROLE_PREVIEW_HINTS: Record<StaffRole, string> = {
+  owner: 'Akses penuh: semua menu, HPP, pengaturan & hapus transaksi.',
+  admin: 'Kelola katalog, HPP, transaksi, dan laporan tanpa hapus usaha.',
+  cashier: 'Menu Beranda, Kasir & Katalog (tanpa HPP, maks diskon 10%).',
+  staff: 'Khusus daftar order di Kasir (tanpa HPP & tanpa checkout).',
+  customer: 'Akses terbatas.',
+};
 
 export const SettingsView: React.FC<{
   business: Business;
@@ -46,6 +55,7 @@ export const SettingsView: React.FC<{
   sessionActorName?: string;
   sessionUsername?: string;
   onChangeActiveRole: (role: StaffRole) => void;
+  onOpenRolePreview?: (role: StaffRole) => void;
   onSwitchBusiness: (businessId: string) => void;
   onCreateBusiness: (name: string, category: string, businessCode?: string) => Promise<void>;
   onLoadTemplate: (
@@ -81,6 +91,7 @@ export const SettingsView: React.FC<{
   sessionActorName,
   sessionUsername,
   onChangeActiveRole,
+  onOpenRolePreview,
   onSwitchBusiness,
   onCreateBusiness,
   onLoadTemplate,
@@ -118,6 +129,7 @@ export const SettingsView: React.FC<{
   const [tplCat, setTplCat] = useState('');
   const [tplErr, setTplErr] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
+  const [saveErrorDetail, setSaveErrorDetail] = useState('');
   const [deleteBizOpen, setDeleteBizOpen] = useState(false);
   const [deletingBiz, setDeletingBiz] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -213,17 +225,140 @@ export const SettingsView: React.FC<{
       patch.qrisMerchantCity = '';
     }
     setSavingSettings(true);
+    setSaveErrorDetail('');
     try {
       if (newPin.trim().length >= 4) {
         patch.managerPinHash = await hashPin(newPin.trim());
         setNewPin('');
       }
       await onUpdateBusiness(patch);
+      setSaveErrorDetail('');
     } catch (err) {
-      onToast(formatSettingsError(err, 'Gagal menyimpan pengaturan usaha.', patch), 'error');
+      const msg = await buildLiveSaveDiagnostic(err, 'Gagal menyimpan pengaturan usaha.', patch);
+      setSaveErrorDetail(msg);
+      onToast(msg, 'error');
     } finally {
       setSavingSettings(false);
     }
+  };
+
+  const buildLiveSaveDiagnostic = async (
+    err: unknown,
+    fallback: string,
+    attemptedPatch?: Partial<Omit<Business, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>>
+  ): Promise<string> => {
+    const baseMsg = formatSettingsError(err, fallback, attemptedPatch);
+    const extras: string[] = [];
+    try {
+      const user = auth.currentUser;
+      if (user) {
+        const token = await user.getIdTokenResult(false);
+        const claimVerified = token.claims.email_verified;
+        const provider = token.signInProvider || 'unknown';
+        if (claimVerified !== true) {
+          extras.push(`token.email_verified=${String(claimVerified)}`);
+        }
+        extras.push(`prov=${provider}`);
+      } else {
+        extras.push('auth=null');
+      }
+    } catch {
+      extras.push('token=err');
+    }
+    try {
+      const snap = await getDocFromServer(doc(db, 'businesses', business.id));
+      if (!snap.exists()) {
+        extras.push('srvDoc=missing');
+      } else {
+        const srv = snap.data() as Record<string, unknown>;
+        const uid = auth.currentUser?.uid || '';
+        if (srv.ownerId !== uid) {
+          extras.push(`srvOwner=${String(srv.ownerId || '').slice(0, 6)}!=${uid.slice(0, 6)}`);
+        }
+        const merged: Record<string, unknown> = { ...srv, ...(attemptedPatch || {}) };
+        const strLimits: Record<string, number> = {
+          name: 120,
+          category: 120,
+          address: 500,
+          phone: 60,
+          npwp: 60,
+          bankInfo: 500,
+          receiptFooter: 500,
+          taxLabel: 60,
+          serviceLabel: 60,
+          pphLabel: 60,
+          prefixSale: 24,
+          prefixOrder: 24,
+          prefixInvoice: 24,
+          prefixQuotation: 24,
+          managerPinHash: 128,
+          qrisStaticPayload: 4096,
+          qrisMerchantName: 120,
+          qrisMerchantCity: 80,
+        };
+        for (const [k, maxLen] of Object.entries(strLimits)) {
+          const v = merged[k];
+          if (v !== undefined && v !== null && (typeof v !== 'string' || v.length > maxLen)) {
+            extras.push(`srv.${k}=${typeof v}:${typeof v === 'string' ? v.length : ''}`);
+          }
+        }
+        const numKeys = ['taxRate', 'serviceRate', 'pphRate', 'roundingStep', 'nextSequence', 'qrisFeeValue'];
+        for (const k of numKeys) {
+          const v = merged[k];
+          if (v !== undefined && v !== null && (typeof v !== 'number' || Number.isNaN(v))) {
+            extras.push(`srv.${k}=${typeof v}:${String(v)}`);
+          }
+        }
+        const boolKeys = [
+          'taxEnabled', 'serviceEnabled', 'serviceTaxable', 'pphEnabled',
+          'roundingEnabled', 'allowStackDiscount', 'enableOrderStatus',
+          'enableInvoices', 'enableShifts', 'enablePassThrough', 'qrisFeeEnabled',
+        ];
+        for (const k of boolKeys) {
+          const v = merged[k];
+          if (v !== undefined && v !== null && typeof v !== 'boolean') {
+            extras.push(`srv.${k}=${typeof v}`);
+          }
+        }
+        if (merged.orderStatuses !== undefined && merged.orderStatuses !== null && (!Array.isArray(merged.orderStatuses) || merged.orderStatuses.length > 20)) {
+          extras.push(`srv.orderStatuses=${Array.isArray(merged.orderStatuses) ? merged.orderStatuses.length : typeof merged.orderStatuses}`);
+        }
+        if (typeof srv.businessCode === 'string' && srv.businessCode !== '' && !isValidBusinessCode(srv.businessCode)) {
+          extras.push(`srv.code=${srv.businessCode}`);
+        }
+        const allowedKeys = new Set([
+          'businessCode', 'name', 'category', 'address', 'phone', 'npwp', 'bankInfo', 'receiptFooter',
+          'timezone', 'taxEnabled', 'taxLabel', 'taxRate', 'taxMode',
+          'serviceEnabled', 'serviceLabel', 'serviceRate', 'serviceTaxable',
+          'pphEnabled', 'pphLabel', 'pphRate',
+          'roundingEnabled', 'roundingStep', 'allowStackDiscount',
+          'enableOrderStatus', 'enableInvoices', 'enableShifts', 'enablePassThrough', 'orderStatuses',
+          'prefixSale', 'prefixOrder', 'prefixInvoice', 'prefixQuotation', 'nextSequence',
+          'managerPinHash',
+          'qrisStaticPayload', 'qrisMerchantName', 'qrisMerchantCity',
+          'qrisFeeEnabled', 'qrisFeeType', 'qrisFeeValue',
+          'updatedAt',
+        ]);
+        const badPatchKeys = Object.keys(attemptedPatch || {}).filter((k) => !allowedKeys.has(k));
+        if (badPatchKeys.length > 0) {
+          extras.push(`badKeys=${badPatchKeys.join('|')}`);
+        }
+        const srvCreatedType =
+          srv.createdAt === undefined
+            ? 'undef'
+            : srv.createdAt === null
+              ? 'null'
+              : typeof srv.createdAt === 'object' && 'toDate' in (srv.createdAt as object)
+                ? 'ts'
+                : typeof srv.createdAt;
+        extras.push(`srv.created=${srvCreatedType}`);
+      }
+    } catch (readErr) {
+      extras.push(`srvRead=${readErr instanceof Error ? readErr.message.slice(0, 24) : 'err'}`);
+    }
+    const finalMsg = extras.length > 0 ? `${baseMsg} (${extras.join(', ')})` : baseMsg;
+    console.error('Save Business Diagnostic:', finalMsg);
+    return finalMsg;
   };
 
   const formatSettingsError = (
@@ -446,7 +581,9 @@ export const SettingsView: React.FC<{
       setStUsername('');
       setStPassword('');
     } catch (err) {
-      onToast(formatSettingsError(err, 'Gagal membuat akun tim.', { businessCode: cleanCode }), 'error');
+      const msg = await buildLiveSaveDiagnostic(err, 'Gagal membuat akun tim.', { businessCode: cleanCode });
+      setSaveErrorDetail(msg);
+      onToast(msg, 'error');
     } finally {
       setCreatingStaff(false);
     }
@@ -520,12 +657,27 @@ export const SettingsView: React.FC<{
             ))}
           </select>
         </Field>
-        <Field label="Simulasi Tampilan Role" hint="Uji tampilan Kasir (tanpa HPP) atau Staf sebagai Pemilik.">
-          <select value={activeRole} onChange={(e) => onChangeActiveRole(e.target.value as StaffRole)} className={selectCls}>
-            {(Object.keys(ROLE_LABELS) as StaffRole[]).map((r) => (
-              <option key={r} value={r}>{ROLE_LABELS[r]}</option>
-            ))}
-          </select>
+        <Field label="Simulasi Tampilan Role" hint={ROLE_PREVIEW_HINTS[activeRole]}>
+          <div className="flex items-center gap-2">
+            <select
+              value={SIMULABLE_ROLES.includes(activeRole as 'owner' | 'admin' | 'cashier' | 'staff') ? activeRole : 'owner'}
+              onChange={(e) => onChangeActiveRole(e.target.value as StaffRole)}
+              className={selectCls}
+            >
+              {SIMULABLE_ROLES.map((r) => (
+                <option key={r} value={r}>{ROLE_LABELS[r]}</option>
+              ))}
+            </select>
+            {activeRole !== 'owner' && onOpenRolePreview && (
+              <button
+                type="button"
+                onClick={() => onOpenRolePreview(activeRole)}
+                className={`${secondaryBtnCls} shrink-0 whitespace-nowrap`}
+              >
+                Lihat
+              </button>
+            )}
+          </div>
         </Field>
       </div>
 
@@ -785,6 +937,27 @@ export const SettingsView: React.FC<{
             <input type="password" inputMode="numeric" value={newPin} onChange={(e) => setNewPin(e.target.value)} placeholder="****" className={inputCls} />
           </Field>
         </div>
+
+        {saveErrorDetail && (
+          <div className="rounded-xl p-4 bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-2">
+            <div className="break-words leading-relaxed">{saveErrorDetail}</div>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(saveErrorDetail);
+                  onToast('Detail error disalin.', 'info');
+                } catch {
+                  onToast('Gagal menyalin otomatis. Tahan teks di atas untuk menyalin.', 'info');
+                }
+              }}
+              className="inline-flex items-center gap-2 min-h-[36px] px-3 rounded-lg bg-white border border-rose-200 text-rose-800 font-semibold hover:bg-rose-100 transition-colors"
+            >
+              <Copy className="w-4 h-4" strokeWidth={1.75} />
+              <span>Salin Detail Error</span>
+            </button>
+          </div>
+        )}
 
         <button type="submit" disabled={savingSettings} className={primaryBtnCls}>
           {savingSettings ? 'Menyimpan...' : 'Simpan Pengaturan Usaha'}

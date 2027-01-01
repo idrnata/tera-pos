@@ -151,6 +151,31 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidBusinessUpdate(data) {
+      return data.keys().hasAll(['ownerId', 'updatedAt']) &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        isOptString(data, 'name', 120) &&
+        isOptString(data, 'businessCode', 32) &&
+        isOptString(data, 'category', 120) &&
+        isOptString(data, 'address', 500) &&
+        isOptString(data, 'phone', 60) &&
+        isOptString(data, 'npwp', 60) &&
+        isOptString(data, 'bankInfo', 500) &&
+        isOptString(data, 'receiptFooter', 500) &&
+        isOptString(data, 'taxLabel', 60) &&
+        isOptString(data, 'serviceLabel', 60) &&
+        isOptString(data, 'pphLabel', 60) &&
+        isOptString(data, 'prefixSale', 24) &&
+        isOptString(data, 'prefixOrder', 24) &&
+        isOptString(data, 'prefixInvoice', 24) &&
+        isOptString(data, 'prefixQuotation', 24) &&
+        isOptString(data, 'managerPinHash', 128) &&
+        isOptString(data, 'qrisStaticPayload', 4096) &&
+        isOptString(data, 'qrisMerchantName', 120) &&
+        isOptString(data, 'qrisMerchantCity', 80) &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidCatalogItem(data, businessId) {
       return data.keys().hasAll(['businessId', 'ownerId', 'name', 'mode', 'unit', 'price', 'hpp', 'active', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
@@ -483,7 +508,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isSignedIn() && isValidId(businessId) &&
-        isValidBusiness(incoming()) &&
+        isValidBusinessUpdate(incoming()) &&
         incoming().ownerId == existing().ownerId &&
         (!( 'createdAt' in existing() ) || incoming().createdAt == existing().createdAt) &&
         incoming().updatedAt == request.time &&

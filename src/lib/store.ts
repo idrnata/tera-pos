@@ -32,7 +32,7 @@ import type {
 } from '../types/models';
 import { calcMovingAverageHpp, roundQty } from './calculator';
 import { makeId } from './crypto';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import type { SampleSeedTemplate } from './sampleData';
 import {
   deriveDefaultBusinessCode,
@@ -184,13 +184,44 @@ export async function updateBusiness(
   patch: Partial<Omit<Business, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>>
 ): Promise<void> {
   const path = `businesses/${businessId}`;
+  const data = clean({
+    ...patch,
+    updatedAt: serverTimestamp(),
+  });
   try {
-    const data = clean({
-      ...patch,
-      updatedAt: serverTimestamp(),
-    });
     await updateDoc(doc(db, 'businesses', businessId), data);
   } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    if (code === 'permission-denied' && auth.currentUser) {
+      try {
+        await auth.currentUser.getIdToken(true);
+        await updateDoc(doc(db, 'businesses', businessId), data);
+        return;
+      } catch (retryErr) {
+        try {
+          const token = await auth.currentUser.getIdTokenResult(false);
+          console.error(
+            'Business update rejected after token refresh:',
+            JSON.stringify({
+              path,
+              patchKeys: Object.keys(patch),
+              emailVerifiedClaim: token.claims.email_verified,
+              signInProvider: token.signInProvider,
+              code:
+                typeof retryErr === 'object' && retryErr !== null && 'code' in retryErr
+                  ? String((retryErr as { code?: unknown }).code || '')
+                  : '',
+            })
+          );
+        } catch {
+          // ignore diagnostic failure
+        }
+        handleFirestoreError(retryErr, OperationType.UPDATE, path);
+      }
+    }
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
