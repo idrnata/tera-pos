@@ -69,7 +69,6 @@ export interface Business {
   publicCatalogTagline?: string;
   publicCatalogAllowDelivery?: boolean;
   publicCatalogAllowPickup?: boolean;
-  publicCatalogCustomDomain?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
