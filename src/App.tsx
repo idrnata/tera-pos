@@ -163,7 +163,6 @@ function MainApp() {
     )
   );
   const [businessSubTabTick, setBusinessSubTabTick] = useState(0);
-  const [activeRole, setActiveRole] = useState<StaffRole>('owner');
   const [previewDoc, setPreviewDoc] = useState<PrintableDocument | null>(null);
   const [previewPublicCatalog, setPreviewPublicCatalog] = useState(false);
   const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' | 'info' } | null>(null);
@@ -251,7 +250,6 @@ function MainApp() {
           setStaffMembership(null);
           setBusinesses([]);
           setActiveBusinessId('');
-          setActiveRole('owner');
           loadedBundleKeyRef.current = '';
           setLoadedBundleKey('');
         }
@@ -282,12 +280,10 @@ function MainApp() {
           setStaffMembership(membership);
           setBusinesses([biz]);
           setActiveBusinessId(biz.id);
-          setActiveRole(membership.role);
           return;
         }
 
         setStaffMembership(null);
-        setActiveRole('owner');
         const profile = await activeBackend.ensureUserProfile(u);
         const list = await activeBackend.fetchBusinesses(u.uid);
         setBusinesses(list);
@@ -382,7 +378,7 @@ function MainApp() {
 
   const isStaffSession = !!staffMembership;
   const isOwnerSession = isTesterMode || !isStaffSession;
-  const effectiveRole: StaffRole = staffMembership ? staffMembership.role : activeRole;
+  const effectiveRole: StaffRole = staffMembership ? staffMembership.role : 'owner';
   const isAdmin = !isTesterMode && !isStaffSession && isPlatformAdminEmail(user?.email);
 
   const canViewHpp = isStaffSession
@@ -450,7 +446,6 @@ function MainApp() {
     setLoadedBundleKey(testerKey);
     setActiveBusinessId(firstId);
     applyBundle(dataset.bundles[firstId]);
-    setActiveRole('owner');
     setTab('home');
     showToast('Mode Tester aktif — 4 usaha & transaksi uji siap dicoba.');
   };
@@ -469,7 +464,6 @@ function MainApp() {
       return;
     }
     setStaffMembership(null);
-    setActiveRole('owner');
     setTab('home');
     await activeBackend.signOut();
   };
@@ -1020,27 +1014,6 @@ function MainApp() {
                 className="font-semibold text-[#0F766E] underline hover:text-[#0D625C] whitespace-nowrap"
               >
                 Keluar / Login Google
-              </button>
-            </div>
-          )}
-
-          {isOwnerSession && activeRole !== 'owner' && (
-            <div className="mb-4 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
-              <span>
-                Simulasi tampilan aktif: <span className="font-semibold">{activeRole === 'admin' ? 'Admin' : activeRole === 'cashier' ? 'Kasir' : activeRole === 'staff' ? 'Staf' : 'Owner'}</span>
-                {activeRole === 'cashier' && ' (tanpa HPP, maks diskon 10%)'}
-                {activeRole === 'staff' && ' (khusus daftar order Kasir)'}
-                {activeRole === 'admin' && ' (kelola katalog, HPP & laporan)'}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveRole('owner');
-                  showToast('Kembali ke tampilan Owner.', 'info');
-                }}
-                className="font-semibold text-amber-900 underline whitespace-nowrap min-h-[36px] flex items-center"
-              >
-                Kembali ke Owner
               </button>
             </div>
           )}
@@ -2218,21 +2191,6 @@ function MainApp() {
               isOwnerSession={isOwnerSession}
               sessionActorName={actorName}
               sessionUsername={staffMembership?.username}
-              onChangeActiveRole={(nextRole) => {
-                setActiveRole(nextRole);
-                const roleLabel =
-                  nextRole === 'owner'
-                    ? 'Owner (akses penuh)'
-                    : nextRole === 'admin'
-                      ? 'Admin (katalog, HPP & laporan)'
-                      : nextRole === 'cashier'
-                        ? 'Kasir (tanpa HPP, maks diskon 10%)'
-                        : 'Staf (khusus daftar order Kasir)';
-                showToast(`Simulasi tampilan: ${roleLabel}.`, 'info');
-              }}
-              onOpenRolePreview={(role) => {
-                setTab(role === 'staff' || role === 'cashier' ? 'pos' : 'home');
-              }}
               onSwitchBusiness={handleSwitchBusiness}
               onCreateBusiness={(name, category, businessCode) =>
                 handleCreateBlankBusiness(name, category, false, 'PPN', 11, businessCode)

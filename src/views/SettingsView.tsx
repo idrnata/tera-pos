@@ -39,14 +39,6 @@ const ROLE_LABELS: Record<StaffRole, string> = {
 };
 
 const ASSIGNABLE_STAFF_ROLES: ('admin' | 'cashier' | 'staff')[] = ['admin', 'cashier', 'staff'];
-const SIMULABLE_ROLES: ('owner' | 'admin' | 'cashier' | 'staff')[] = ['owner', 'admin', 'cashier', 'staff'];
-const ROLE_PREVIEW_HINTS: Record<StaffRole, string> = {
-  owner: 'Akses penuh: semua menu, HPP, pengaturan & hapus transaksi.',
-  admin: 'Kelola katalog, HPP, transaksi, dan laporan tanpa hapus usaha.',
-  cashier: 'Menu Beranda, Kasir & Katalog (tanpa HPP, maks diskon 10%).',
-  staff: 'Khusus daftar order di Kasir (tanpa HPP & tanpa checkout).',
-  customer: 'Akses terbatas.',
-};
 
 export const SettingsView: React.FC<{
   business: Business;
@@ -56,8 +48,6 @@ export const SettingsView: React.FC<{
   isOwnerSession: boolean;
   sessionActorName?: string;
   sessionUsername?: string;
-  onChangeActiveRole: (role: StaffRole) => void;
-  onOpenRolePreview?: (role: StaffRole) => void;
   onSwitchBusiness: (businessId: string) => void;
   onCreateBusiness: (name: string, category: string, businessCode?: string) => Promise<void>;
   onLoadTemplate: (
@@ -93,8 +83,6 @@ export const SettingsView: React.FC<{
   isOwnerSession,
   sessionActorName,
   sessionUsername,
-  onChangeActiveRole,
-  onOpenRolePreview,
   onSwitchBusiness,
   onCreateBusiness,
   onLoadTemplate,
@@ -1216,31 +1204,6 @@ export const SettingsView: React.FC<{
       {/* Tab: Tim & Lainnya */}
       {settingsTab === 'team' && (
         <div className="space-y-4">
-          <div className="solid-card rounded-2xl p-4 sm:p-6">
-            <Field label="Simulasi Tampilan Role" hint={ROLE_PREVIEW_HINTS[activeRole]}>
-              <div className="flex items-center gap-2">
-                <select
-                  value={SIMULABLE_ROLES.includes(activeRole as 'owner' | 'admin' | 'cashier' | 'staff') ? activeRole : 'owner'}
-                  onChange={(e) => onChangeActiveRole(e.target.value as StaffRole)}
-                  className={selectCls}
-                >
-                  {SIMULABLE_ROLES.map((r) => (
-                    <option key={r} value={r}>{ROLE_LABELS[r]}</option>
-                  ))}
-                </select>
-                {activeRole !== 'owner' && onOpenRolePreview && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenRolePreview(activeRole)}
-                    className={`${secondaryBtnCls} shrink-0 whitespace-nowrap`}
-                  >
-                    Lihat
-                  </button>
-                )}
-              </div>
-            </Field>
-          </div>
-
           <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-[#102120] flex items-center gap-2">
