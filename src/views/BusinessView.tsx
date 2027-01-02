@@ -637,8 +637,8 @@ export const BusinessView: React.FC<{
                   )}
                 </div>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 h-[44px]">
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 h-[44px] shrink-0">
                   {(
                     [
                       ['unpaid', 'Belum Lunas'],
@@ -665,7 +665,7 @@ export const BusinessView: React.FC<{
                     emptyOptionLabel="Semua Supplier"
                     searchPlaceholder="Cari supplier..."
                     ariaLabel="Filter supplier pembelian"
-                    wrapperClassName="w-auto min-w-[160px]"
+                    wrapperClassName="flex-1 min-w-0 max-w-[240px]"
                     align="right"
                   />
                 )}

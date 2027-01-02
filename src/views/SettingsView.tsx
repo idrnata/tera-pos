@@ -16,6 +16,7 @@ import {
   normalizeBusinessCode,
   normalizeStaffUsername,
 } from '../lib/staffAuth';
+import { readStoredEnum, VIEW_STATE_KEYS, writeStoredValue } from '../lib/viewState';
 import type { Business, StaffMember, StaffRole } from '../types/models';
 import {
   dangerBtnCls,
@@ -139,6 +140,17 @@ export const SettingsView: React.FC<{
   const [copiedPublicUrl, setCopiedPublicUrl] = useState(false);
   const [publicQrOpen, setPublicQrOpen] = useState(false);
   const [publicQrDataUrl, setPublicQrDataUrl] = useState('');
+  const [settingsTab, setSettingsTab] = useState<'business' | 'payment' | 'tax' | 'team'>(() =>
+    readStoredEnum<'business' | 'payment' | 'tax' | 'team'>(
+      VIEW_STATE_KEYS.settingsSubTab,
+      ['business', 'payment', 'tax', 'team'],
+      'business'
+    )
+  );
+  const handleChangeSettingsTab = (next: 'business' | 'payment' | 'tax' | 'team') => {
+    setSettingsTab(next);
+    writeStoredValue(VIEW_STATE_KEYS.settingsSubTab, next);
+  };
 
   // Staff creation form
   const [stName, setStName] = useState('');
@@ -674,15 +686,12 @@ export const SettingsView: React.FC<{
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-end md:justify-between gap-4">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-end md:justify-between gap-3">
         <div className="hidden md:block">
           <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Pengaturan</h1>
-          <p className="text-xs text-[#556b68] mt-1">
-            Identitas usaha, pajak, QRIS, tim, dan akun.
-          </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2">
           <button type="button" onClick={() => setNewBizModal(true)} className={secondaryBtnCls}>
             <Store className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
             <span>Usaha Baru</span>
@@ -694,433 +703,443 @@ export const SettingsView: React.FC<{
         </div>
       </div>
 
-      {/* Switch business & Role preview */}
-      <div className="solid-card rounded-2xl p-4 sm:p-6 grid sm:grid-cols-2 gap-4">
-        <Field label="Pindah Usaha Aktif">
-          <SearchableSelect
-            value={business.id}
-            onChange={onSwitchBusiness}
-            options={businesses.map((b) => ({
-              value: b.id,
-              label: b.name,
-              sublabel: b.category || undefined,
-            }))}
-            searchPlaceholder="Cari usaha..."
-            ariaLabel="Pindah usaha aktif"
-          />
-        </Field>
-        <Field label="Simulasi Tampilan Role" hint={ROLE_PREVIEW_HINTS[activeRole]}>
-          <div className="flex items-center gap-2">
-            <select
-              value={SIMULABLE_ROLES.includes(activeRole as 'owner' | 'admin' | 'cashier' | 'staff') ? activeRole : 'owner'}
-              onChange={(e) => onChangeActiveRole(e.target.value as StaffRole)}
-              className={selectCls}
-            >
-              {SIMULABLE_ROLES.map((r) => (
-                <option key={r} value={r}>{ROLE_LABELS[r]}</option>
-              ))}
-            </select>
-            {activeRole !== 'owner' && onOpenRolePreview && (
-              <button
-                type="button"
-                onClick={() => onOpenRolePreview(activeRole)}
-                className={`${secondaryBtnCls} shrink-0 whitespace-nowrap`}
-              >
-                Lihat
-              </button>
-            )}
-          </div>
-        </Field>
-      </div>
-
-      <form onSubmit={handleSaveSettings} className="solid-card rounded-2xl p-4 sm:p-6 space-y-6">
-        <h3 className="text-sm font-semibold text-[#102120]">Identitas, Pajak, Pembulatan &amp; Modul</h3>
-        <div className="grid sm:grid-cols-2 gap-4">
-          <Field label="Nama Usaha"><input type="text" required value={cfg.name} onChange={(e) => setCfg({ ...cfg, name: e.target.value })} className={inputCls} /></Field>
-          <Field label="Bidang / Kategori Usaha"><input type="text" value={cfg.category || ''} onChange={(e) => setCfg({ ...cfg, category: e.target.value })} placeholder="F&B, Retail, Jasa, dll." className={inputCls} /></Field>
-          <Field
-            label="Kode Toko (Untuk Login Tim)"
-            hint="Dipakai kasir/admin saat masuk dengan User ID + Password tanpa email."
-          >
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                required
-                autoCapitalize="none"
-                autoCorrect="off"
-                value={cfg.businessCode || ''}
-                onChange={(e) => setCfg({ ...cfg, businessCode: e.target.value })}
-                onBlur={() => setCfg((prev) => ({ ...prev, businessCode: normalizeBusinessCode(prev.businessCode || effectiveDefaultCode) }))}
-                placeholder="kopi-senja-a1b2"
-                className={inputCls}
-              />
-              <button
-                type="button"
-                onClick={handleCopyCode}
-                title="Salin Kode Toko"
-                className={secondaryBtnCls}
-              >
-                {copiedCode ? <Check className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} /> : <Copy className="w-4 h-4" strokeWidth={1.75} />}
-                <span className="hidden sm:inline">{copiedCode ? 'Tersalin' : 'Salin'}</span>
-              </button>
-            </div>
-            {staff.some((m) => !!m.authUid) &&
-              normalizeBusinessCode(cfg.businessCode || '') !== normalizeBusinessCode(business.businessCode || '') && (
-                <div className="mt-2 rounded-xl px-3 py-2 bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed">
-                  Kode Toko diubah. Akun tim yang sudah dibuat sebelumnya tetap memakai kode lama, jadi hapus &amp; buat ulang akun tim jika ingin login pakai kode baru.
-                </div>
-              )}
-          </Field>
-          <Field label="Telepon"><input type="text" value={cfg.phone || ''} onChange={(e) => setCfg({ ...cfg, phone: e.target.value })} className={inputCls} /></Field>
-          <Field label="Zona Waktu">
-            <select value={cfg.timezone || 'Asia/Jakarta'} onChange={(e) => setCfg({ ...cfg, timezone: e.target.value as Business['timezone'] })} className={selectCls}>
-              <option value="Asia/Jakarta">WIB (Asia/Jakarta)</option>
-              <option value="Asia/Makassar">WITA (Asia/Makassar)</option>
-              <option value="Asia/Jayapura">WIT (Asia/Jayapura)</option>
-            </select>
-          </Field>
-          <Field label="Alamat"><input type="text" value={cfg.address || ''} onChange={(e) => setCfg({ ...cfg, address: e.target.value })} className={inputCls} /></Field>
-          <Field label="NPWP (Opsional)"><input type="text" value={cfg.npwp || ''} onChange={(e) => setCfg({ ...cfg, npwp: e.target.value })} className={inputCls} /></Field>
-          <Field label="Footer Struk"><input type="text" value={cfg.receiptFooter || ''} onChange={(e) => setCfg({ ...cfg, receiptFooter: e.target.value })} className={inputCls} /></Field>
-        </div>
-
-        {/* QRIS Statis */}
-        <div className="pt-4 border-t border-[#102120]/10 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h4 className="text-sm font-semibold text-[#102120] flex items-center gap-2">
-                <QrCode className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
-                <span>QRIS Statis (Pembayaran Utama)</span>
-              </h4>
-              <p className="text-xs text-[#556b68] mt-1">
-                Tempel payload atau unggah gambar QRIS statis.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 max-w-full">
-              <label
-                title={qrisScanBusy ? 'Membaca gambar QRIS...' : 'Unggah Gambar QRIS'}
-                aria-label={qrisScanBusy ? 'Membaca gambar QRIS...' : 'Unggah Gambar QRIS'}
-                className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl bg-white border border-[#102120]/12 text-[#102120] hover:bg-[#f4f8f7] transition-all shrink-0 cursor-pointer"
-              >
-                {qrisScanBusy ? (
-                  <RefreshCw className="w-4 h-4 animate-spin text-[#0F766E]" strokeWidth={1.75} />
-                ) : (
-                  <Upload className="w-4 h-4" strokeWidth={1.75} />
-                )}
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleUploadQrisImage}
-                  disabled={qrisScanBusy}
-                  className="sr-only"
-                />
-              </label>
-              {qrisCheck?.valid && (
-                <button type="button" onClick={() => setQrisPreviewOpen(true)} className={secondaryBtnCls}>
-                  <QrCode className="w-4 h-4" strokeWidth={1.75} />
-                  <span>Uji Rp 10.000</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          <Field
-            label="String Payload QRIS Statis"
-            hint="Diproses di perangkat. Cek dana masuk tetap manual di aplikasi merchant."
-          >
-            <textarea
-              rows={2}
-              value={cfg.qrisStaticPayload || ''}
-              onChange={(e) => setCfg({ ...cfg, qrisStaticPayload: e.target.value })}
-              placeholder="00020101021126..."
-              className={`${textareaCls} text-xs break-all`}
-            />
-          </Field>
-
-          {qrisCheck && (
-            <div
-              className={`rounded-xl px-4 py-3 text-xs border ${
-                qrisCheck.valid
-                  ? 'inset-surface text-[#0F766E]'
-                  : 'bg-rose-50 border-rose-200 text-rose-700'
+      {/* Sub-tab navigasi compact */}
+      <div className="overflow-x-auto pb-1">
+        <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 min-w-max">
+          {(
+            [
+              ['business', 'Usaha'],
+              ['payment', 'QRIS & Etalase'],
+              ['tax', 'Pajak & Modul'],
+              ['team', 'Tim & Lainnya'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => handleChangeSettingsTab(key)}
+              className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                settingsTab === key
+                  ? 'bg-white text-[#102120] shadow-xs'
+                  : 'text-[#556b68] hover:text-[#102120]'
               }`}
             >
-              {qrisCheck.valid && qrisCheck.parsed ? (
-                <div className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
-                  <span className="font-semibold">QRIS Valid ({qrisCheck.parsed.type === 'static' ? 'Statis' : 'Dinamis'})</span>
-                  <span>Merchant: {qrisCheck.parsed.merchantName}</span>
-                  {qrisCheck.parsed.merchantCity && <span>Kota: {qrisCheck.parsed.merchantCity}</span>}
-                  {qrisCheck.parsed.nmid && <span>NMID: {qrisCheck.parsed.nmid}</span>}
-                </div>
-              ) : (
-                <span>{qrisCheck.errors.join(' ')}</span>
-              )}
-            </div>
-          )}
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
 
-          <SwitchRow
-            label="Biaya Layanan QRIS (Opsional)"
-            checked={!!cfg.qrisFeeEnabled}
-            onChange={(v) => setCfg({ ...cfg, qrisFeeEnabled: v })}
-          />
-          {cfg.qrisFeeEnabled && (
-            <div className="grid sm:grid-cols-2 gap-3">
-              <Field label="Tipe Biaya QRIS">
-                <select
-                  value={cfg.qrisFeeType || 'fixed'}
-                  onChange={(e) => setCfg({ ...cfg, qrisFeeType: e.target.value as 'fixed' | 'percentage' })}
-                  className={selectCls}
-                >
-                  <option value="fixed">Nominal Tetap (Rp)</option>
-                  <option value="percentage">Persentase (%)</option>
-                </select>
-              </Field>
-              <Field label={cfg.qrisFeeType === 'percentage' ? 'Nilai Persen (%)' : 'Nilai Nominal (Rp)'}>
-                <NumericInput
-                  allowDecimal={cfg.qrisFeeType === 'percentage'}
-                  maxDecimals={2}
-                  min={0}
-                  value={cfg.qrisFeeValue ?? 0}
-                  onValueChange={(num) => setCfg({ ...cfg, qrisFeeValue: num })}
-                  calcTitle={cfg.qrisFeeType === 'percentage' ? 'Biaya QRIS (%)' : 'Biaya QRIS (Rp)'}
+      {/* Shared form across Usaha / QRIS & Etalase / Pajak & Modul */}
+      <form
+        onSubmit={handleSaveSettings}
+        className={settingsTab === 'team' ? 'hidden' : 'solid-card rounded-2xl p-4 sm:p-6 space-y-4'}
+      >
+        {settingsTab === 'business' && (
+          <div className="space-y-4">
+            <div className="grid sm:grid-cols-2 gap-4">
+              <Field label="Usaha Aktif">
+                <SearchableSelect
+                  value={business.id}
+                  onChange={onSwitchBusiness}
+                  options={businesses.map((b) => ({
+                    value: b.id,
+                    label: b.name,
+                    sublabel: b.category || undefined,
+                  }))}
+                  searchPlaceholder="Cari usaha..."
+                  ariaLabel="Pindah usaha aktif"
                 />
               </Field>
-            </div>
-          )}
-        </div>
-
-        {/* Katalog Publik (Etalase Online) */}
-        <div className="pt-4 border-t border-[#102120]/10 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h4 className="text-sm font-semibold text-[#102120] flex items-center gap-2">
-                <Globe className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
-                <span>Katalog Publik (Etalase Online)</span>
-              </h4>
-              <p className="text-xs text-[#556b68] mt-1">
-                Pelanggan dapat melihat foto produk, ketersediaan, bertanya via WhatsApp, dan mengirim pesanan tanpa login.
-              </p>
-            </div>
-          </div>
-
-          <SwitchRow
-            label="Aktifkan Katalog Publik"
-            description="Terbitkan katalog produk ke link toko yang bisa dibagikan ke pelanggan."
-            checked={!!cfg.publicCatalogEnabled}
-            onChange={(v) => setCfg({ ...cfg, publicCatalogEnabled: v })}
-          />
-
-          {cfg.publicCatalogEnabled && (
-            <div className="space-y-4">
-              <div className="grid sm:grid-cols-2 gap-4">
-                <Field
-                  label="Nomor WhatsApp Toko"
-                  hint="Nomor tujuan tanya produk dan konfirmasi order. Kosongkan jika sama dengan Telepon usaha."
-                >
-                  <input
-                    type="tel"
-                    value={cfg.publicCatalogWhatsapp || ''}
-                    onChange={(e) => setCfg({ ...cfg, publicCatalogWhatsapp: e.target.value })}
-                    placeholder={cfg.phone || '0812xxxxxxxx'}
-                    className={inputCls}
-                  />
-                </Field>
-                <Field
-                  label="Info / Tagline Toko (Opsional)"
-                  hint="Tampil di header katalog pelanggan (maks. 240 karakter)."
-                >
+              <Field label="Kode Toko" hint="Untuk login tim & link katalog.">
+                <div className="flex items-center gap-2">
                   <input
                     type="text"
-                    maxLength={240}
-                    value={cfg.publicCatalogTagline || ''}
-                    onChange={(e) => setCfg({ ...cfg, publicCatalogTagline: e.target.value })}
-                    placeholder="Contoh: Buka tiap hari 08.00–21.00 · Pesan antar area kota"
+                    required
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    value={cfg.businessCode || ''}
+                    onChange={(e) => setCfg({ ...cfg, businessCode: e.target.value })}
+                    onBlur={() =>
+                      setCfg((prev) => ({
+                        ...prev,
+                        businessCode: normalizeBusinessCode(prev.businessCode || effectiveDefaultCode),
+                      }))
+                    }
+                    placeholder="kopi-senja-a1b2"
                     className={inputCls}
                   />
-                </Field>
-              </div>
-
-              <div className="inset-surface rounded-xl px-4 divide-y divide-[#102120]/7">
-                <SwitchRow
-                  label="Layanan Diantar ke Alamat"
-                  description="Pelanggan mengisi alamat kirim; ongkir & pembayaran diinfo toko lewat WhatsApp."
-                  checked={cfg.publicCatalogAllowDelivery ?? true}
-                  onChange={(v) =>
-                    setCfg((prev) => ({
-                      ...prev,
-                      publicCatalogAllowDelivery: v,
-                      publicCatalogAllowPickup:
-                        !v && !(prev.publicCatalogAllowPickup ?? true)
-                          ? true
-                          : (prev.publicCatalogAllowPickup ?? true),
-                    }))
-                  }
-                />
-                <SwitchRow
-                  label="Layanan Ambil di Toko"
-                  description="Pelanggan mengambil pesanan di lokasi setelah dikonfirmasi toko."
-                  checked={cfg.publicCatalogAllowPickup ?? true}
-                  onChange={(v) =>
-                    setCfg((prev) => ({
-                      ...prev,
-                      publicCatalogAllowPickup: v,
-                      publicCatalogAllowDelivery:
-                        !v && !(prev.publicCatalogAllowDelivery ?? true)
-                          ? true
-                          : (prev.publicCatalogAllowDelivery ?? true),
-                    }))
-                  }
-                />
-              </div>
-
-              <div className="inset-surface rounded-xl p-4 space-y-3">
-                <div className="text-xs font-semibold text-[#102120]">Link &amp; QR Katalog Publik</div>
-                <div className="bg-white border border-[#102120]/10 rounded-xl px-3 py-2 text-xs font-medium text-[#102120] break-all">
-                  {publicCatalogUrl}
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={handleCopyPublicUrl}
+                    onClick={handleCopyCode}
+                    title="Salin Kode Toko"
                     className={secondaryBtnCls}
                   >
-                    {copiedPublicUrl ? (
+                    {copiedCode ? (
                       <Check className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
                     ) : (
                       <Copy className="w-4 h-4" strokeWidth={1.75} />
                     )}
-                    <span>{copiedPublicUrl ? 'Link Disalin' : 'Salin Link'}</span>
+                    <span className="hidden sm:inline">{copiedCode ? 'Tersalin' : 'Salin'}</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleOpenPublicQr}
-                    className={secondaryBtnCls}
-                  >
-                    <QrCode className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
-                    <span>QR Code</span>
-                  </button>
-                  {onOpenPublicPreview && (
-                    <button
-                      type="button"
-                      onClick={onOpenPublicPreview}
-                      className={secondaryBtnCls}
-                    >
-                      <ExternalLink className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
-                      <span>Pratinjau Katalog</span>
-                    </button>
-                  )}
                 </div>
-                <p className="text-xs text-[#556b68]">
-                  Klik &ldquo;Simpan Pengaturan Usaha&rdquo; di bawah untuk mempublikasikan perubahan katalog ke link ini.
-                </p>
+                {staff.some((m) => !!m.authUid) &&
+                  normalizeBusinessCode(cfg.businessCode || '') !== normalizeBusinessCode(business.businessCode || '') && (
+                    <div className="mt-2 rounded-xl px-3 py-2 bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                      Akun tim lama tetap pakai kode lama. Buat ulang akun jika ingin login dengan kode baru.
+                    </div>
+                  )}
+              </Field>
+            </div>
+
+            <div className="pt-4 border-t border-[#102120]/8 grid sm:grid-cols-2 gap-4">
+              <Field label="Nama Usaha">
+                <input type="text" required value={cfg.name} onChange={(e) => setCfg({ ...cfg, name: e.target.value })} className={inputCls} />
+              </Field>
+              <Field label="Kategori Usaha">
+                <input type="text" value={cfg.category || ''} onChange={(e) => setCfg({ ...cfg, category: e.target.value })} placeholder="F&B, Retail, Jasa" className={inputCls} />
+              </Field>
+              <Field label="Telepon">
+                <input type="text" value={cfg.phone || ''} onChange={(e) => setCfg({ ...cfg, phone: e.target.value })} className={inputCls} />
+              </Field>
+              <Field label="Zona Waktu">
+                <select value={cfg.timezone || 'Asia/Jakarta'} onChange={(e) => setCfg({ ...cfg, timezone: e.target.value as Business['timezone'] })} className={selectCls}>
+                  <option value="Asia/Jakarta">WIB (Asia/Jakarta)</option>
+                  <option value="Asia/Makassar">WITA (Asia/Makassar)</option>
+                  <option value="Asia/Jayapura">WIT (Asia/Jayapura)</option>
+                </select>
+              </Field>
+              <Field label="Alamat">
+                <input type="text" value={cfg.address || ''} onChange={(e) => setCfg({ ...cfg, address: e.target.value })} className={inputCls} />
+              </Field>
+              <Field label="NPWP">
+                <input type="text" value={cfg.npwp || ''} onChange={(e) => setCfg({ ...cfg, npwp: e.target.value })} placeholder="Opsional" className={inputCls} />
+              </Field>
+              <div className="sm:col-span-2">
+                <Field label="Footer Struk">
+                  <input type="text" value={cfg.receiptFooter || ''} onChange={(e) => setCfg({ ...cfg, receiptFooter: e.target.value })} placeholder="Terima kasih sudah berbelanja" className={inputCls} />
+                </Field>
               </div>
             </div>
-          )}
-        </div>
-
-        <div className="pt-4 border-t border-[#102120]/8 divide-y divide-[#102120]/7">
-          <SwitchRow label="Aktifkan Pajak Default" checked={cfg.taxEnabled} onChange={(v) => setCfg({ ...cfg, taxEnabled: v })} />
-          <SwitchRow label="Aktifkan Biaya Layanan Default" checked={!!cfg.serviceEnabled} onChange={(v) => setCfg({ ...cfg, serviceEnabled: v })} />
-          {cfg.serviceEnabled && cfg.taxEnabled && (
-            <SwitchRow label="Biaya Layanan Ikut Kena Pajak" checked={!!cfg.serviceTaxable} onChange={(v) => setCfg({ ...cfg, serviceTaxable: v })} />
-          )}
-          <SwitchRow label="Aktifkan Potongan PPh Default" checked={!!cfg.pphEnabled} onChange={(v) => setCfg({ ...cfg, pphEnabled: v })} />
-          <SwitchRow label="Aktifkan Pembulatan di Struk" checked={!!cfg.roundingEnabled} onChange={(v) => setCfg({ ...cfg, roundingEnabled: v })} />
-          <SwitchRow label="Modul Biaya Titipan / Non-Omzet" checked={!!cfg.enablePassThrough} onChange={(v) => setCfg({ ...cfg, enablePassThrough: v })} />
-          <SwitchRow label="Modul Order Berstatus" checked={!!cfg.enableOrderStatus} onChange={(v) => setCfg({ ...cfg, enableOrderStatus: v })} />
-          <SwitchRow label="Modul Invoice & Termin" checked={!!cfg.enableInvoices} onChange={(v) => setCfg({ ...cfg, enableInvoices: v })} />
-          <SwitchRow label="Modul Shift & Kas Kasir" checked={!!cfg.enableShifts} onChange={(v) => setCfg({ ...cfg, enableShifts: v })} />
-        </div>
-
-        {(cfg.taxEnabled || cfg.serviceEnabled || cfg.pphEnabled) && (
-          <div className="pt-4 border-t border-[#102120]/8 grid sm:grid-cols-3 gap-4">
-            {cfg.taxEnabled && (
-              <>
-                <Field label="Label Pajak"><input type="text" value={cfg.taxLabel} onChange={(e) => setCfg({ ...cfg, taxLabel: e.target.value })} className={inputCls} /></Field>
-                <Field label="Tarif Pajak (%)">
-                  <NumericInput
-                    allowDecimal
-                    maxDecimals={2}
-                    min={0}
-                    max={100}
-                    value={cfg.taxRate}
-                    onValueChange={(num) => setCfg({ ...cfg, taxRate: num })}
-                    calcTitle="Tarif Pajak (%)"
-                  />
-                </Field>
-                <Field label="Mode Pajak">
-                  <select value={cfg.taxMode} onChange={(e) => setCfg({ ...cfg, taxMode: e.target.value as 'exclusive' | 'inclusive' })} className={selectCls}>
-                    <option value="exclusive">Eksklusif</option>
-                    <option value="inclusive">Inklusif</option>
-                  </select>
-                </Field>
-              </>
-            )}
-            {cfg.serviceEnabled && (
-              <>
-                <Field label="Label Biaya Layanan"><input type="text" value={cfg.serviceLabel || ''} onChange={(e) => setCfg({ ...cfg, serviceLabel: e.target.value })} className={inputCls} /></Field>
-                <Field label="Tarif Layanan (%)">
-                  <NumericInput
-                    allowDecimal
-                    maxDecimals={2}
-                    min={0}
-                    max={100}
-                    value={cfg.serviceRate ?? 0}
-                    onValueChange={(num) => setCfg({ ...cfg, serviceRate: num })}
-                    calcTitle="Tarif Layanan (%)"
-                  />
-                </Field>
-              </>
-            )}
-            {cfg.pphEnabled && (
-              <>
-                <Field label="Label PPh"><input type="text" value={cfg.pphLabel || 'PPh 23'} onChange={(e) => setCfg({ ...cfg, pphLabel: e.target.value })} className={inputCls} /></Field>
-                <Field label="Tarif PPh (%)">
-                  <NumericInput
-                    allowDecimal
-                    maxDecimals={2}
-                    min={0}
-                    max={100}
-                    value={cfg.pphRate ?? 2}
-                    onValueChange={(num) => setCfg({ ...cfg, pphRate: num })}
-                    calcTitle="Tarif PPh (%)"
-                  />
-                </Field>
-              </>
-            )}
           </div>
         )}
 
-        <div className="grid sm:grid-cols-2 gap-4 pt-2">
-          {cfg.roundingEnabled && (
-            <Field label="Kelipatan Pembulatan">
-              <select value={cfg.roundingStep ?? 100} onChange={(e) => setCfg({ ...cfg, roundingStep: Number(e.target.value) })} className={selectCls}>
-                <option value={100}>Rp 100</option>
-                <option value={500}>Rp 500</option>
-                <option value={1000}>Rp 1.000</option>
-              </select>
-            </Field>
-          )}
-          {cfg.enableOrderStatus && (
-            <Field label="Urutan Status Order (pisah koma)">
-              <input type="text" value={statusesText} onChange={(e) => setStatusesText(e.target.value)} className={inputCls} />
-            </Field>
-          )}
-          <Field label="Prefix Struk / Order / Invoice / Quotation">
-            <div className="grid grid-cols-4 gap-2">
-              <input type="text" value={cfg.prefixSale || 'SL'} onChange={(e) => setCfg({ ...cfg, prefixSale: e.target.value })} className={inputCls} />
-              <input type="text" value={cfg.prefixOrder || 'ORD'} onChange={(e) => setCfg({ ...cfg, prefixOrder: e.target.value })} className={inputCls} />
-              <input type="text" value={cfg.prefixInvoice || 'INV'} onChange={(e) => setCfg({ ...cfg, prefixInvoice: e.target.value })} className={inputCls} />
-              <input type="text" value={cfg.prefixQuotation || 'QUO'} onChange={(e) => setCfg({ ...cfg, prefixQuotation: e.target.value })} className={inputCls} />
+        {settingsTab === 'payment' && (
+          <div className="space-y-4">
+            {/* QRIS Statis */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-[#102120] flex items-center gap-2">
+                  <QrCode className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+                  <span>QRIS Statis</span>
+                </h3>
+                <div className="flex items-center gap-2">
+                  <label
+                    title={qrisScanBusy ? 'Membaca gambar QRIS...' : 'Unggah Gambar QRIS'}
+                    aria-label={qrisScanBusy ? 'Membaca gambar QRIS...' : 'Unggah Gambar QRIS'}
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-3 rounded-xl bg-white border border-[#102120]/12 text-xs font-medium text-[#102120] hover:bg-[#f4f8f7] transition-all shrink-0 cursor-pointer"
+                  >
+                    {qrisScanBusy ? (
+                      <RefreshCw className="w-4 h-4 animate-spin text-[#0F766E]" strokeWidth={1.75} />
+                    ) : (
+                      <Upload className="w-4 h-4" strokeWidth={1.75} />
+                    )}
+                    <span>Scan Gambar</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleUploadQrisImage}
+                      disabled={qrisScanBusy}
+                      className="sr-only"
+                    />
+                  </label>
+                  {qrisCheck?.valid && (
+                    <button type="button" onClick={() => setQrisPreviewOpen(true)} className={secondaryBtnCls}>
+                      <QrCode className="w-4 h-4" strokeWidth={1.75} />
+                      <span>Uji 10rb</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <Field label="Payload QRIS">
+                <textarea
+                  rows={2}
+                  value={cfg.qrisStaticPayload || ''}
+                  onChange={(e) => setCfg({ ...cfg, qrisStaticPayload: e.target.value })}
+                  placeholder="00020101021126..."
+                  className={`${textareaCls} text-xs break-all`}
+                />
+              </Field>
+
+              {qrisCheck && (
+                <div
+                  className={`rounded-xl px-3 py-2 text-xs border ${
+                    qrisCheck.valid
+                      ? 'inset-surface text-[#0F766E]'
+                      : 'bg-rose-50 border-rose-200 text-rose-700'
+                  }`}
+                >
+                  {qrisCheck.valid && qrisCheck.parsed ? (
+                    <div className="flex flex-wrap gap-x-3 gap-y-1 tabular-nums">
+                      <span className="font-semibold">Valid ({qrisCheck.parsed.type === 'static' ? 'Statis' : 'Dinamis'})</span>
+                      <span>{qrisCheck.parsed.merchantName}</span>
+                      {qrisCheck.parsed.merchantCity && <span>· {qrisCheck.parsed.merchantCity}</span>}
+                      {qrisCheck.parsed.nmid && <span>· {qrisCheck.parsed.nmid}</span>}
+                    </div>
+                  ) : (
+                    <span>{qrisCheck.errors.join(' ')}</span>
+                  )}
+                </div>
+              )}
+
+              <SwitchRow
+                label="Biaya Layanan QRIS"
+                checked={!!cfg.qrisFeeEnabled}
+                onChange={(v) => setCfg({ ...cfg, qrisFeeEnabled: v })}
+              />
+              {cfg.qrisFeeEnabled && (
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <Field label="Tipe Biaya">
+                    <select
+                      value={cfg.qrisFeeType || 'fixed'}
+                      onChange={(e) => setCfg({ ...cfg, qrisFeeType: e.target.value as 'fixed' | 'percentage' })}
+                      className={selectCls}
+                    >
+                      <option value="fixed">Nominal (Rp)</option>
+                      <option value="percentage">Persen (%)</option>
+                    </select>
+                  </Field>
+                  <Field label={cfg.qrisFeeType === 'percentage' ? 'Nilai (%)' : 'Nilai (Rp)'}>
+                    <NumericInput
+                      allowDecimal={cfg.qrisFeeType === 'percentage'}
+                      maxDecimals={2}
+                      min={0}
+                      value={cfg.qrisFeeValue ?? 0}
+                      onValueChange={(num) => setCfg({ ...cfg, qrisFeeValue: num })}
+                      calcTitle={cfg.qrisFeeType === 'percentage' ? 'Biaya QRIS (%)' : 'Biaya QRIS (Rp)'}
+                    />
+                  </Field>
+                </div>
+              )}
             </div>
-          </Field>
-          <Field label="PIN Otorisasi Manager/Owner (min 4 digit)" hint={business.managerPinHash ? 'PIN sudah aktif — isi hanya untuk mengganti.' : 'Kosongkan jika belum diperlukan.'}>
-            <input type="password" inputMode="numeric" value={newPin} onChange={(e) => setNewPin(e.target.value)} placeholder="****" className={inputCls} />
-          </Field>
-        </div>
+
+            {/* Katalog Publik */}
+            <div className="pt-4 border-t border-[#102120]/10 space-y-3">
+              <h3 className="text-sm font-semibold text-[#102120] flex items-center gap-2">
+                <Globe className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+                <span>Katalog Publik</span>
+              </h3>
+
+              <SwitchRow
+                label="Aktifkan Katalog Publik"
+                checked={!!cfg.publicCatalogEnabled}
+                onChange={(v) => setCfg({ ...cfg, publicCatalogEnabled: v })}
+              />
+
+              {cfg.publicCatalogEnabled && (
+                <div className="space-y-3">
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <Field label="WhatsApp Toko">
+                      <input
+                        type="tel"
+                        value={cfg.publicCatalogWhatsapp || ''}
+                        onChange={(e) => setCfg({ ...cfg, publicCatalogWhatsapp: e.target.value })}
+                        placeholder={cfg.phone || '0812xxxxxxxx'}
+                        className={inputCls}
+                      />
+                    </Field>
+                    <Field label="Tagline Toko">
+                      <input
+                        type="text"
+                        maxLength={240}
+                        value={cfg.publicCatalogTagline || ''}
+                        onChange={(e) => setCfg({ ...cfg, publicCatalogTagline: e.target.value })}
+                        placeholder="Buka 08.00–21.00 · Area kota"
+                        className={inputCls}
+                      />
+                    </Field>
+                  </div>
+
+                  <div className="inset-surface rounded-xl px-4 divide-y divide-[#102120]/7">
+                    <SwitchRow
+                      label="Diantar ke Alamat"
+                      checked={cfg.publicCatalogAllowDelivery ?? true}
+                      onChange={(v) =>
+                        setCfg((prev) => ({
+                          ...prev,
+                          publicCatalogAllowDelivery: v,
+                          publicCatalogAllowPickup:
+                            !v && !(prev.publicCatalogAllowPickup ?? true)
+                              ? true
+                              : (prev.publicCatalogAllowPickup ?? true),
+                        }))
+                      }
+                    />
+                    <SwitchRow
+                      label="Ambil di Toko"
+                      checked={cfg.publicCatalogAllowPickup ?? true}
+                      onChange={(v) =>
+                        setCfg((prev) => ({
+                          ...prev,
+                          publicCatalogAllowPickup: v,
+                          publicCatalogAllowDelivery:
+                            !v && !(prev.publicCatalogAllowDelivery ?? true)
+                              ? true
+                              : (prev.publicCatalogAllowDelivery ?? true),
+                        }))
+                      }
+                    />
+                  </div>
+
+                  <div className="inset-surface rounded-xl p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-semibold text-[#102120]">Link &amp; QR</div>
+                      <div className="text-xs text-[#556b68]">Domain diatur admin platform.</div>
+                    </div>
+                    <div className="bg-white border border-[#102120]/10 rounded-xl px-3 py-2 text-xs font-medium text-[#102120] break-all">
+                      {publicCatalogUrl}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button type="button" onClick={handleCopyPublicUrl} className={secondaryBtnCls}>
+                        {copiedPublicUrl ? (
+                          <Check className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+                        ) : (
+                          <Copy className="w-4 h-4" strokeWidth={1.75} />
+                        )}
+                        <span>{copiedPublicUrl ? 'Disalin' : 'Salin Link'}</span>
+                      </button>
+                      <button type="button" onClick={handleOpenPublicQr} className={secondaryBtnCls}>
+                        <QrCode className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+                        <span>QR Code</span>
+                      </button>
+                      {onOpenPublicPreview && (
+                        <button type="button" onClick={onOpenPublicPreview} className={secondaryBtnCls}>
+                          <ExternalLink className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+                          <span>Pratinjau</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {settingsTab === 'tax' && (
+          <div className="space-y-4">
+            <div className="inset-surface rounded-xl px-4 divide-y divide-[#102120]/7">
+              <SwitchRow label="Pajak Default" checked={cfg.taxEnabled} onChange={(v) => setCfg({ ...cfg, taxEnabled: v })} />
+              <SwitchRow label="Biaya Layanan" checked={!!cfg.serviceEnabled} onChange={(v) => setCfg({ ...cfg, serviceEnabled: v })} />
+              {cfg.serviceEnabled && cfg.taxEnabled && (
+                <SwitchRow label="Biaya Layanan Kena Pajak" checked={!!cfg.serviceTaxable} onChange={(v) => setCfg({ ...cfg, serviceTaxable: v })} />
+              )}
+              <SwitchRow label="Potongan PPh" checked={!!cfg.pphEnabled} onChange={(v) => setCfg({ ...cfg, pphEnabled: v })} />
+              <SwitchRow label="Pembulatan Struk" checked={!!cfg.roundingEnabled} onChange={(v) => setCfg({ ...cfg, roundingEnabled: v })} />
+              <SwitchRow label="Biaya Titipan / Non-Omzet" checked={!!cfg.enablePassThrough} onChange={(v) => setCfg({ ...cfg, enablePassThrough: v })} />
+              <SwitchRow label="Order Berstatus" checked={!!cfg.enableOrderStatus} onChange={(v) => setCfg({ ...cfg, enableOrderStatus: v })} />
+              <SwitchRow label="Invoice & Termin" checked={!!cfg.enableInvoices} onChange={(v) => setCfg({ ...cfg, enableInvoices: v })} />
+              <SwitchRow label="Shift & Kas Kasir" checked={!!cfg.enableShifts} onChange={(v) => setCfg({ ...cfg, enableShifts: v })} />
+            </div>
+
+            {(cfg.taxEnabled || cfg.serviceEnabled || cfg.pphEnabled) && (
+              <div className="grid sm:grid-cols-3 gap-3">
+                {cfg.taxEnabled && (
+                  <>
+                    <Field label="Label Pajak">
+                      <input type="text" value={cfg.taxLabel} onChange={(e) => setCfg({ ...cfg, taxLabel: e.target.value })} className={inputCls} />
+                    </Field>
+                    <Field label="Tarif Pajak (%)">
+                      <NumericInput
+                        allowDecimal
+                        maxDecimals={2}
+                        min={0}
+                        max={100}
+                        value={cfg.taxRate}
+                        onValueChange={(num) => setCfg({ ...cfg, taxRate: num })}
+                        calcTitle="Tarif Pajak (%)"
+                      />
+                    </Field>
+                    <Field label="Mode Pajak">
+                      <select value={cfg.taxMode} onChange={(e) => setCfg({ ...cfg, taxMode: e.target.value as 'exclusive' | 'inclusive' })} className={selectCls}>
+                        <option value="exclusive">Eksklusif</option>
+                        <option value="inclusive">Inklusif</option>
+                      </select>
+                    </Field>
+                  </>
+                )}
+                {cfg.serviceEnabled && (
+                  <>
+                    <Field label="Label Layanan">
+                      <input type="text" value={cfg.serviceLabel || ''} onChange={(e) => setCfg({ ...cfg, serviceLabel: e.target.value })} className={inputCls} />
+                    </Field>
+                    <Field label="Tarif Layanan (%)">
+                      <NumericInput
+                        allowDecimal
+                        maxDecimals={2}
+                        min={0}
+                        max={100}
+                        value={cfg.serviceRate ?? 0}
+                        onValueChange={(num) => setCfg({ ...cfg, serviceRate: num })}
+                        calcTitle="Tarif Layanan (%)"
+                      />
+                    </Field>
+                  </>
+                )}
+                {cfg.pphEnabled && (
+                  <>
+                    <Field label="Label PPh">
+                      <input type="text" value={cfg.pphLabel || 'PPh 23'} onChange={(e) => setCfg({ ...cfg, pphLabel: e.target.value })} className={inputCls} />
+                    </Field>
+                    <Field label="Tarif PPh (%)">
+                      <NumericInput
+                        allowDecimal
+                        maxDecimals={2}
+                        min={0}
+                        max={100}
+                        value={cfg.pphRate ?? 2}
+                        onValueChange={(num) => setCfg({ ...cfg, pphRate: num })}
+                        calcTitle="Tarif PPh (%)"
+                      />
+                    </Field>
+                  </>
+                )}
+              </div>
+            )}
+
+            <div className="grid sm:grid-cols-2 gap-3">
+              {cfg.roundingEnabled && (
+                <Field label="Kelipatan Pembulatan">
+                  <select value={cfg.roundingStep ?? 100} onChange={(e) => setCfg({ ...cfg, roundingStep: Number(e.target.value) })} className={selectCls}>
+                    <option value={100}>Rp 100</option>
+                    <option value={500}>Rp 500</option>
+                    <option value={1000}>Rp 1.000</option>
+                  </select>
+                </Field>
+              )}
+              {cfg.enableOrderStatus && (
+                <Field label="Status Order (pisah koma)">
+                  <input type="text" value={statusesText} onChange={(e) => setStatusesText(e.target.value)} className={inputCls} />
+                </Field>
+              )}
+              <Field label="Prefix Nomor (Struk / Order / Inv / Quo)">
+                <div className="grid grid-cols-4 gap-2">
+                  <input type="text" value={cfg.prefixSale || 'SL'} onChange={(e) => setCfg({ ...cfg, prefixSale: e.target.value })} aria-label="Prefix Struk" className={inputCls} />
+                  <input type="text" value={cfg.prefixOrder || 'ORD'} onChange={(e) => setCfg({ ...cfg, prefixOrder: e.target.value })} aria-label="Prefix Order" className={inputCls} />
+                  <input type="text" value={cfg.prefixInvoice || 'INV'} onChange={(e) => setCfg({ ...cfg, prefixInvoice: e.target.value })} aria-label="Prefix Invoice" className={inputCls} />
+                  <input type="text" value={cfg.prefixQuotation || 'QUO'} onChange={(e) => setCfg({ ...cfg, prefixQuotation: e.target.value })} aria-label="Prefix Quotation" className={inputCls} />
+                </div>
+              </Field>
+              <Field label="PIN Otorisasi (min 4 digit)" hint={business.managerPinHash ? 'Aktif — isi untuk mengganti.' : undefined}>
+                <input type="password" inputMode="numeric" value={newPin} onChange={(e) => setNewPin(e.target.value)} placeholder="****" className={inputCls} />
+              </Field>
+            </div>
+          </div>
+        )}
 
         {saveErrorDetail && (
-          <div className="rounded-xl p-4 bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-2">
+          <div className="rounded-xl p-3 bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-2">
             <div className="break-words leading-relaxed">{saveErrorDetail}</div>
             <button
               type="button"
@@ -1135,14 +1154,16 @@ export const SettingsView: React.FC<{
               className="inline-flex items-center gap-2 min-h-[36px] px-3 rounded-lg bg-white border border-rose-200 text-rose-800 font-semibold hover:bg-rose-100 transition-colors"
             >
               <Copy className="w-4 h-4" strokeWidth={1.75} />
-              <span>Salin Detail Error</span>
+              <span>Salin Detail</span>
             </button>
           </div>
         )}
 
-        <button type="submit" disabled={savingSettings} className={primaryBtnCls}>
-          {savingSettings ? 'Menyimpan...' : 'Simpan Pengaturan Usaha'}
-        </button>
+        <div className="pt-2 border-t border-[#102120]/8">
+          <button type="submit" disabled={savingSettings} className={primaryBtnCls}>
+            {savingSettings ? 'Menyimpan...' : 'Simpan Pengaturan'}
+          </button>
+        </div>
       </form>
 
       <QRISModal
@@ -1192,223 +1213,239 @@ export const SettingsView: React.FC<{
         </div>
       </Modal>
 
-      {/* Staff / Role management */}
-      <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-[#102120] flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
-              <span>Akun Login Tim &amp; Role (Admin, Kasir, Staf)</span>
-            </h3>
-            <p className="text-xs text-[#556b68] mt-1">
-              Buat User ID &amp; Password langsung untuk tim tanpa butuh email atau nomor HP pribadi.
-            </p>
+      {/* Tab: Tim & Lainnya */}
+      {settingsTab === 'team' && (
+        <div className="space-y-4">
+          <div className="solid-card rounded-2xl p-4 sm:p-6">
+            <Field label="Simulasi Tampilan Role" hint={ROLE_PREVIEW_HINTS[activeRole]}>
+              <div className="flex items-center gap-2">
+                <select
+                  value={SIMULABLE_ROLES.includes(activeRole as 'owner' | 'admin' | 'cashier' | 'staff') ? activeRole : 'owner'}
+                  onChange={(e) => onChangeActiveRole(e.target.value as StaffRole)}
+                  className={selectCls}
+                >
+                  {SIMULABLE_ROLES.map((r) => (
+                    <option key={r} value={r}>{ROLE_LABELS[r]}</option>
+                  ))}
+                </select>
+                {activeRole !== 'owner' && onOpenRolePreview && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenRolePreview(activeRole)}
+                    className={`${secondaryBtnCls} shrink-0 whitespace-nowrap`}
+                  >
+                    Lihat
+                  </button>
+                )}
+              </div>
+            </Field>
           </div>
-          <div className="inset-surface rounded-xl px-3 py-2 flex items-center gap-2 text-xs">
-            <span className="text-[#556b68]">Kode Toko:</span>
-            <span className="font-bold text-[#102120]">{normalizeBusinessCode(cfg.businessCode || effectiveDefaultCode)}</span>
-            <button
-              type="button"
-              onClick={handleCopyCode}
-              className="text-[#0F766E] font-semibold hover:underline ml-1"
-            >
-              Salin
+
+          <div className="solid-card rounded-2xl p-4 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[#102120] flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+                <span>Akun Tim</span>
+              </h3>
+              <div className="inset-surface rounded-xl px-3 py-2 flex items-center gap-2 text-xs">
+                <span className="text-[#556b68]">Kode:</span>
+                <span className="font-bold text-[#102120]">{normalizeBusinessCode(cfg.businessCode || effectiveDefaultCode)}</span>
+                <button
+                  type="button"
+                  onClick={handleCopyCode}
+                  className="text-[#0F766E] font-semibold hover:underline"
+                >
+                  Salin
+                </button>
+              </div>
+            </div>
+
+            <form onSubmit={handleCreateStaff} className="inset-surface rounded-2xl p-4 space-y-3">
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <Field label="Nama">
+                  <input
+                    type="text"
+                    required
+                    value={stName}
+                    onChange={(e) => setStName(e.target.value)}
+                    placeholder="Budi Santoso"
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="User ID" hint={stUsername ? `@${normalizeStaffUsername(stUsername) || '...'}` : undefined}>
+                  <input
+                    type="text"
+                    required
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    value={stUsername}
+                    onChange={(e) => setStUsername(e.target.value)}
+                    onBlur={() => setStUsername((v) => normalizeStaffUsername(v))}
+                    placeholder="kasir1"
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Password (min 6)">
+                  <div className="relative">
+                    <input
+                      type={stShowPassword ? 'text' : 'password'}
+                      required
+                      value={stPassword}
+                      onChange={(e) => setStPassword(e.target.value)}
+                      placeholder="••••••"
+                      className={`${inputCls} pr-11`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setStShowPassword((v) => !v)}
+                      aria-label={stShowPassword ? 'Sembunyikan password' : 'Lihat password'}
+                      className="absolute right-0 top-0 h-[44px] w-[44px] flex items-center justify-center text-[#556b68] hover:text-[#102120]"
+                    >
+                      {stShowPassword ? (
+                        <EyeOff className="w-4 h-4" strokeWidth={1.75} />
+                      ) : (
+                        <Eye className="w-4 h-4" strokeWidth={1.75} />
+                      )}
+                    </button>
+                  </div>
+                </Field>
+                <Field label="Role">
+                  <select
+                    value={stRole}
+                    onChange={(e) => handleStaffRoleChange(e.target.value as 'admin' | 'cashier' | 'staff')}
+                    className={selectCls}
+                  >
+                    {ASSIGNABLE_STAFF_ROLES.map((r) => (
+                      <option key={r} value={r}>{ROLE_LABELS[r]}</option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label="Maks Diskon (%)">
+                  <NumericInput
+                    allowDecimal
+                    maxDecimals={2}
+                    min={0}
+                    max={100}
+                    value={stMaxDisc}
+                    onValueChange={(_, raw) => setStMaxDisc(raw)}
+                    calcTitle="Batas Diskon (%)"
+                  />
+                </Field>
+                <div className="flex items-end">
+                  <button
+                    type="submit"
+                    disabled={creatingStaff || !stName.trim() || !stUsername.trim() || stPassword.length < 6}
+                    className={`${primaryBtnCls} w-full`}
+                  >
+                    {creatingStaff ? 'Membuat...' : 'Tambah Akun'}
+                  </button>
+                </div>
+              </div>
+
+              <SwitchRow
+                label="Izinkan lihat HPP & Modal"
+                checked={stCanViewHpp}
+                onChange={setStCanViewHpp}
+              />
+            </form>
+
+            <div className="divide-y divide-[#102120]/7">
+              {staff.length === 0 ? (
+                <div className="py-3 text-xs text-[#556b68]">Belum ada akun tim tambahan.</div>
+              ) : (
+                staff.map((m) => {
+                  const isRowBusy = busyStaffId === m.id;
+                  return (
+                    <div key={m.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-[#102120]">{m.name}</span>
+                          {m.username && (
+                            <span className="px-2 py-1 rounded-lg bg-[#f4f8f7] border border-[#102120]/10 text-xs font-medium text-[#102120]">
+                              @{m.username}
+                            </span>
+                          )}
+                          <span
+                            className={`px-2 py-1 rounded-lg text-xs font-semibold ${
+                              m.active
+                                ? 'bg-[#0F766E]/10 text-[#0F766E]'
+                                : 'bg-rose-50 text-rose-700'
+                            }`}
+                          >
+                            {m.active ? 'Aktif' : 'Nonaktif'}
+                          </span>
+                        </div>
+                        <div className="text-xs text-[#556b68]">
+                          {ROLE_LABELS[m.role]} · Diskon {m.maxDiscountPercent}% · {m.canViewHpp ? 'HPP' : 'Tanpa HPP'}
+                        </div>
+                      </div>
+                      {m.role !== 'owner' && (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isRowBusy}
+                            onClick={async () => {
+                              setBusyStaffId(m.id);
+                              try {
+                                await onUpdateStaffAccount(m, { active: !m.active });
+                              } finally {
+                                setBusyStaffId('');
+                              }
+                            }}
+                            className={secondaryBtnCls}
+                            title={m.active ? 'Nonaktifkan akses login staf' : 'Aktifkan kembali akses login staf'}
+                          >
+                            {m.active ? (
+                              <>
+                                <UserX className="w-4 h-4 text-amber-700" strokeWidth={1.75} />
+                                <span>Nonaktifkan</span>
+                              </>
+                            ) : (
+                              <>
+                                <UserCheck className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
+                                <span>Aktifkan</span>
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isRowBusy}
+                            onClick={async () => {
+                              setBusyStaffId(m.id);
+                              try {
+                                await onDeleteStaffAccount(m);
+                              } finally {
+                                setBusyStaffId('');
+                              }
+                            }}
+                            aria-label={`Hapus ${m.name}`}
+                            className="min-h-[44px] min-w-[44px] flex items-center justify-center text-rose-600 rounded-xl hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          <div className="solid-card rounded-2xl p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <h3 className="text-sm font-semibold text-[#102120]">Hapus Usaha</h3>
+              <p className="text-xs text-[#556b68]">
+                Hapus permanen <span className="font-semibold text-[#102120]">{business.name}</span> dan seluruh datanya.
+              </p>
+            </div>
+            <button type="button" onClick={() => setDeleteBizOpen(true)} className={dangerBtnCls}>
+              <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+              <span>Hapus Usaha</span>
             </button>
           </div>
         </div>
-
-        <form onSubmit={handleCreateStaff} className="inset-surface rounded-2xl p-4 space-y-4">
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            <Field label="Nama Lengkap">
-              <input
-                type="text"
-                required
-                value={stName}
-                onChange={(e) => setStName(e.target.value)}
-                placeholder="Misal: Budi Santoso"
-                className={inputCls}
-              />
-            </Field>
-            <Field label="User ID Login" hint={stUsername ? `Masuk sebagai @${normalizeStaffUsername(stUsername) || '...'}` : 'Huruf kecil/angka, min 3 karakter.'}>
-              <input
-                type="text"
-                required
-                autoCapitalize="none"
-                autoCorrect="off"
-                value={stUsername}
-                onChange={(e) => setStUsername(e.target.value)}
-                onBlur={() => setStUsername((v) => normalizeStaffUsername(v))}
-                placeholder="Misal: kasir1"
-                className={inputCls}
-              />
-            </Field>
-            <Field label="Password Awal (min 6 karakter)">
-              <div className="relative">
-                <input
-                  type={stShowPassword ? 'text' : 'password'}
-                  required
-                  value={stPassword}
-                  onChange={(e) => setStPassword(e.target.value)}
-                  placeholder="Minimal 6 karakter"
-                  className={`${inputCls} pr-11`}
-                />
-                <button
-                  type="button"
-                  onClick={() => setStShowPassword((v) => !v)}
-                  aria-label={stShowPassword ? 'Sembunyikan password' : 'Lihat password'}
-                  className="absolute right-0 top-0 h-[44px] w-[44px] flex items-center justify-center text-[#556b68] hover:text-[#102120]"
-                >
-                  {stShowPassword ? (
-                    <EyeOff className="w-4 h-4" strokeWidth={1.75} />
-                  ) : (
-                    <Eye className="w-4 h-4" strokeWidth={1.75} />
-                  )}
-                </button>
-              </div>
-            </Field>
-            <Field label="Role">
-              <select
-                value={stRole}
-                onChange={(e) => handleStaffRoleChange(e.target.value as 'admin' | 'cashier' | 'staff')}
-                className={selectCls}
-              >
-                {ASSIGNABLE_STAFF_ROLES.map((r) => (
-                  <option key={r} value={r}>{ROLE_LABELS[r]}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Batas Diskon (%)">
-              <NumericInput
-                allowDecimal
-                maxDecimals={2}
-                min={0}
-                max={100}
-                value={stMaxDisc}
-                onValueChange={(_, raw) => setStMaxDisc(raw)}
-                calcTitle="Batas Diskon (%)"
-              />
-            </Field>
-            <div className="flex items-end">
-              <button
-                type="submit"
-                disabled={creatingStaff || !stName.trim() || !stUsername.trim() || stPassword.length < 6}
-                className={`${primaryBtnCls} w-full`}
-              >
-                {creatingStaff ? 'Membuat Akun...' : 'Buat Akun Tim'}
-              </button>
-            </div>
-          </div>
-
-          <SwitchRow
-            label="Izinkan lihat HPP & Modal"
-            description="Disarankan aktif hanya untuk Admin/Manajer."
-            checked={stCanViewHpp}
-            onChange={setStCanViewHpp}
-          />
-        </form>
-
-        <div className="divide-y divide-[#102120]/7">
-          {staff.length === 0 ? (
-            <div className="py-4 text-xs text-[#556b68]">
-              Belum ada akun tim tambahan. Tambahkan di atas supaya kasir atau admin bisa login dari HP/komputer sendiri.
-            </div>
-          ) : (
-            staff.map((m) => {
-              const isRowBusy = busyStaffId === m.id;
-              return (
-                <div key={m.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-[#102120]">{m.name}</span>
-                      {m.username && (
-                        <span className="px-2 py-1 rounded-lg bg-[#f4f8f7] border border-[#102120]/10 text-xs font-medium text-[#102120]">
-                          @{m.username}
-                        </span>
-                      )}
-                      <span
-                        className={`px-2 py-1 rounded-lg text-xs font-semibold ${
-                          m.active
-                            ? 'bg-[#0F766E]/10 text-[#0F766E]'
-                            : 'bg-rose-50 text-rose-700'
-                        }`}
-                      >
-                        {m.active ? 'Aktif' : 'Nonaktif'}
-                      </span>
-                    </div>
-                    <div className="text-xs text-[#556b68]">
-                      {ROLE_LABELS[m.role]} · Maks diskon {m.maxDiscountPercent}% · {m.canViewHpp ? 'Boleh lihat HPP' : 'Tanpa HPP'}
-                      {m.role !== 'owner' && !m.authUid && ' · Belum punya kredensial login'}
-                    </div>
-                  </div>
-                  {m.role !== 'owner' && (
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        disabled={isRowBusy}
-                        onClick={async () => {
-                          setBusyStaffId(m.id);
-                          try {
-                            await onUpdateStaffAccount(m, { active: !m.active });
-                          } finally {
-                            setBusyStaffId('');
-                          }
-                        }}
-                        className={secondaryBtnCls}
-                        title={m.active ? 'Nonaktifkan akses login staf' : 'Aktifkan kembali akses login staf'}
-                      >
-                        {m.active ? (
-                          <>
-                            <UserX className="w-4 h-4 text-amber-700" strokeWidth={1.75} />
-                            <span>Nonaktifkan</span>
-                          </>
-                        ) : (
-                          <>
-                            <UserCheck className="w-4 h-4 text-[#0F766E]" strokeWidth={1.75} />
-                            <span>Aktifkan</span>
-                          </>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isRowBusy}
-                        onClick={async () => {
-                          setBusyStaffId(m.id);
-                          try {
-                            await onDeleteStaffAccount(m);
-                          } finally {
-                            setBusyStaffId('');
-                          }
-                        }}
-                        aria-label={`Hapus ${m.name}`}
-                        className="min-h-[44px] min-w-[44px] flex items-center justify-center text-rose-600 rounded-xl hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-colors"
-                      >
-                        <Trash2 className="w-4 h-4" strokeWidth={1.75} />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </div>
-        <p className="text-xs text-[#617774]">
-          Catatan keamanan: password tidak pernah disimpan sebagai teks polos. Jika staf lupa password, nonaktifkan atau hapus akun lama lalu buat ulang.
-        </p>
-      </div>
-
-      {/* Delete Business Zone */}
-      <div className="solid-card rounded-2xl p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <h3 className="text-sm font-semibold text-[#102120]">Hapus Usaha</h3>
-          <p className="text-xs text-[#556b68] max-w-xl leading-relaxed">
-            Hapus usaha <span className="font-semibold text-[#102120]">{business.name}</span> dan seluruh datanya secara permanen.
-          </p>
-        </div>
-        <button type="button" onClick={() => setDeleteBizOpen(true)} className={dangerBtnCls}>
-          <Trash2 className="w-4 h-4" strokeWidth={1.75} />
-          <span>Hapus Usaha</span>
-        </button>
-      </div>
+      )}
 
       {/* Delete Business Confirmation Modal */}
       <Modal

@@ -7,6 +7,7 @@ export const VIEW_STATE_KEYS = {
   simulationSubTab: 'tera_simulation_subtab',
   catalogModeFilter: 'tera_catalog_mode_filter',
   adminSubTab: 'tera_admin_subtab',
+  settingsSubTab: 'tera_settings_subtab',
   lastStaffBusinessCode: 'tera_last_staff_business_code',
   homeRangePreset: 'tera_home_range_preset',
   reportsRangePreset: 'tera_reports_range_preset',

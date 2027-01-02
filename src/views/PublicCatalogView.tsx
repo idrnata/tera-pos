@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -16,6 +16,7 @@ import {
   Truck,
 } from 'lucide-react';
 import { NumericInput } from '../components/NumericInput';
+import { VariantImageCarousel } from '../components/VariantImageCarousel';
 import {
   Field,
   Modal,
@@ -119,6 +120,7 @@ export const PublicCatalogView: React.FC<{
   const [selectedVariantId, setSelectedVariantId] = useState('');
   const [detailQty, setDetailQty] = useState(1);
   const [detailNote, setDetailNote] = useState('');
+  const activeCardVariantRef = useRef<Record<string, string | undefined>>({});
 
   // Cart & checkout state
   const [cart, setCart] = useState<CartEntry[]>([]);
@@ -220,9 +222,13 @@ export const PublicCatalogView: React.FC<{
     return { itemCount, subtotal };
   }, [cart]);
 
-  const openProductDetail = (p: PublicCatalogProduct) => {
+  const openProductDetail = (p: PublicCatalogProduct, preferredVariantId?: string) => {
+    const preferred =
+      preferredVariantId && p.variants
+        ? p.variants.find((v) => v.id === preferredVariantId && v.available)
+        : undefined;
     const firstAvailVar =
-      p.variants?.find((v) => v.available) || p.variants?.[0] || undefined;
+      preferred || p.variants?.find((v) => v.available) || p.variants?.[0] || undefined;
     const minOrd = p.minOrder && p.minOrder > 0 ? p.minOrder : 1;
     setDetailProduct(p);
     setSelectedVariantId(firstAvailVar?.id || '');
@@ -559,32 +565,23 @@ export const PublicCatalogView: React.FC<{
               return (
                 <div
                   key={product.id}
-                  onClick={() => openProductDetail(product)}
+                  onClick={() =>
+                    openProductDetail(product, activeCardVariantRef.current[product.id])
+                  }
                   className="solid-card rounded-2xl p-3 flex flex-col justify-between gap-3 cursor-pointer hover:border-[#0F766E]/40 transition-colors"
                 >
                   <div className="space-y-2 min-w-0">
-                    <div className="relative w-full aspect-square rounded-xl overflow-hidden bg-[#eef3f2] border border-[#102120]/8 flex items-center justify-center">
-                      {product.imageUrl ? (
-                        <img
-                          src={product.imageUrl}
-                          alt={product.name}
-                          loading="lazy"
-                          className={`w-full h-full object-cover ${
-                            !product.available ? 'opacity-60 grayscale' : ''
-                          }`}
-                        />
-                      ) : (
-                        <Package
-                          className="w-8 h-8 text-[#556b68]/60"
-                          strokeWidth={1.5}
-                        />
-                      )}
-                      {!product.available && (
-                        <div className="absolute inset-x-0 bottom-0 bg-[#102120]/80 text-white text-[11px] font-semibold text-center py-1">
-                          Habis
-                        </div>
-                      )}
-                    </div>
+                    <VariantImageCarousel
+                      seedId={product.id}
+                      alt={product.name}
+                      parentImageUrl={product.imageUrl}
+                      variants={product.variants}
+                      dimmed={!product.available}
+                      showOutOfStock={!product.available}
+                      onActiveVariantChange={(varId) => {
+                        activeCardVariantRef.current[product.id] = varId;
+                      }}
+                    />
 
                     <div className="space-y-1 min-w-0">
                       <div className="text-[11px] text-[#556b68] truncate">
@@ -688,15 +685,24 @@ export const PublicCatalogView: React.FC<{
       >
         {detailProduct && (
           <div className="space-y-4">
-            <div className="w-full aspect-square sm:aspect-[4/3] rounded-2xl overflow-hidden bg-[#eef3f2] border border-[#102120]/8 flex items-center justify-center">
-              {detailProduct.imageUrl ? (
+            <div className="relative w-full aspect-square sm:aspect-[4/3] rounded-2xl overflow-hidden bg-[#eef3f2] border border-[#102120]/8 flex items-center justify-center">
+              {selectedVariant?.imageUrl || detailProduct.imageUrl ? (
                 <img
-                  src={detailProduct.imageUrl}
-                  alt={detailProduct.name}
+                  src={selectedVariant?.imageUrl || detailProduct.imageUrl}
+                  alt={
+                    selectedVariant
+                      ? `${detailProduct.name} - ${selectedVariant.name}`
+                      : detailProduct.name
+                  }
                   className="w-full h-full object-cover"
                 />
               ) : (
                 <Package className="w-12 h-12 text-[#556b68]/60" strokeWidth={1.5} />
+              )}
+              {selectedVariant && selectedVariant.imageUrl && (
+                <div className="absolute left-3 bottom-3 px-2 py-1 rounded-lg bg-[#102120]/70 text-white text-xs font-medium">
+                  {selectedVariant.name}
+                </div>
               )}
             </div>
 

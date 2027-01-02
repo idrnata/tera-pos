@@ -1,5 +1,8 @@
 export const MAX_IMAGE_DATA_URL_LENGTH = 115000;
 export const DEFAULT_IMAGE_MAX_DIM = 420;
+export const MAX_VARIANT_IMAGE_DATA_URL_LENGTH = 52000;
+export const DEFAULT_VARIANT_IMAGE_MAX_DIM = 360;
+export const MAX_ITEM_EMBEDDED_IMAGES_BYTES = 450000;
 
 export function isValidImageUrlInput(value: string): boolean {
   const trimmed = value.trim();
@@ -14,6 +17,22 @@ export function isValidImageUrlInput(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function estimateEmbeddedImagesSize(
+  parentUrl: string | undefined,
+  variantUrls: (string | undefined)[]
+): number {
+  let total = 0;
+  if (parentUrl && parentUrl.startsWith('data:')) {
+    total += parentUrl.length;
+  }
+  for (const url of variantUrls) {
+    if (url && url.startsWith('data:')) {
+      total += url.length;
+    }
+  }
+  return total;
 }
 
 export async function compressImageFileToDataUrl(
@@ -57,8 +76,9 @@ export async function compressImageFileToDataUrl(
     };
 
     const mimes: ('image/webp' | 'image/jpeg')[] = ['image/webp', 'image/jpeg'];
-    const dims = [maxDim, Math.round(maxDim * 0.8), 280];
-    const qualities = [0.82, 0.72, 0.6, 0.48, 0.36];
+    const rawDims = [maxDim, Math.round(maxDim * 0.8), 280, 220, 180];
+    const dims = Array.from(new Set(rawDims.filter((d) => d <= maxDim && d >= 180)));
+    const qualities = [0.78, 0.66, 0.54, 0.44, 0.34];
 
     for (const dim of dims) {
       for (const quality of qualities) {
@@ -71,7 +91,7 @@ export async function compressImageFileToDataUrl(
       }
     }
 
-    const fallback = renderWithDim(240, 'image/jpeg', 0.35);
+    const fallback = renderWithDim(180, 'image/jpeg', 0.32);
     if (fallback.length <= maxLength) {
       return fallback;
     }

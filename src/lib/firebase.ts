@@ -19,6 +19,7 @@ export const db = initializeFirestore(
   app,
   {
     experimentalForceLongPolling: true,
+    experimentalLongPollingOptions: { timeoutSeconds: 20 },
     ignoreUndefinedProperties: true,
   },
   firebaseConfig.firestoreDatabaseId
@@ -106,7 +107,7 @@ export function formatFirestoreErrorMessage(error: unknown, fallback: string): s
   return fallback;
 }
 
-function isOfflineOrUnavailable(error: unknown): boolean {
+export function isOfflineOrUnavailable(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const msg = error.message.toLowerCase();
   const code =
@@ -120,10 +121,38 @@ function isOfflineOrUnavailable(error: unknown): boolean {
   );
 }
 
+export async function withFirestoreRetry<T>(
+  op: () => Promise<T>,
+  retries = 2,
+  baseDelayMs = 900
+): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await op();
+    } catch (err) {
+      lastError = err;
+      if (
+        attempt === retries ||
+        !isOfflineOrUnavailable(err) ||
+        (typeof navigator !== 'undefined' && !navigator.onLine)
+      ) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, baseDelayMs * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
+
 let connectionTested = false;
 export async function testConnection(): Promise<void> {
   if (connectionTested) return;
   connectionTested = true;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+  // Brief settle delay avoids racing the initial Auth/WebChannel bootstrap inside sandboxed iframes.
+  await new Promise((resolve) => setTimeout(resolve, 1500));
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -136,7 +165,7 @@ export async function testConnection(): Promise<void> {
         return;
       }
       if (attempt === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        await new Promise((resolve) => setTimeout(resolve, 2000));
         if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       } else {
         console.warn(

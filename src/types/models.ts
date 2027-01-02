@@ -108,6 +108,7 @@ export interface ItemVariant {
   stockQtyDelta?: number;
   supplierId?: string;
   supplierName?: string;
+  imageUrl?: string;
 }
 
 export interface PriceTier {
@@ -513,6 +514,7 @@ export interface PublicCatalogProductVariant {
   price: number;
   available: boolean;
   priceTiers?: PriceTier[];
+  imageUrl?: string;
 }
 
 export interface PublicCatalogProduct {

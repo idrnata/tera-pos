@@ -34,7 +34,7 @@ import {
   roundQty,
 } from './lib/calculator';
 import { formatDocNumber, makeId } from './lib/crypto';
-import { auth, testConnection } from './lib/firebase';
+import { auth, formatFirestoreErrorMessage, testConnection } from './lib/firebase';
 import type { SampleSeedTemplate } from './lib/sampleData';
 import {
   deriveDefaultBusinessCode,
@@ -301,8 +301,8 @@ function MainApp() {
                 : list[0].id;
           setActiveBusinessId(preferred);
         }
-      } catch {
-        showToast('Gagal memuat profil usaha.', 'error');
+      } catch (err) {
+        showToast(formatFirestoreErrorMessage(err, 'Gagal memuat profil usaha.'), 'error');
       } finally {
         setDataLoading(false);
       }

@@ -54,7 +54,7 @@ import {
 } from './calculator';
 import { formatDocNumber, makeId } from './crypto';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType, withFirestoreRetry } from './firebase';
 import type { SampleSeedTemplate } from './sampleData';
 import {
   deriveDefaultBusinessCode,
@@ -278,12 +278,17 @@ export async function ensureUserProfile(user: {
   photoURL: string | null;
 }): Promise<UserProfile | null> {
   const path = `users/${user.uid}`;
+  const ref = doc(db, 'users', user.uid);
+  let snap;
   try {
-    const ref = doc(db, 'users', user.uid);
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      return snap.data() as UserProfile;
-    }
+    snap = await withFirestoreRetry(() => getDoc(ref));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+  if (snap.exists()) {
+    return snap.data() as UserProfile;
+  }
+  try {
     const profile = clean({
       uid: user.uid,
       displayName: (user.displayName || user.email?.split('@')[0] || 'Pemilik Usaha').slice(0, 120),
@@ -292,7 +297,7 @@ export async function ensureUserProfile(user: {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    await setDoc(ref, profile);
+    await withFirestoreRetry(() => setDoc(ref, profile));
     return {
       uid: user.uid,
       displayName: String(profile.displayName),
@@ -320,7 +325,7 @@ export async function fetchBusinesses(uid: string): Promise<Business[]> {
   const path = 'businesses';
   try {
     const q = query(collection(db, path), where('ownerId', '==', uid), limit(30));
-    const snap = await getDocs(q);
+    const snap = await withFirestoreRetry(() => getDocs(q));
     return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Business, 'id'>) }));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
@@ -330,7 +335,7 @@ export async function fetchBusinesses(uid: string): Promise<Business[]> {
 export async function fetchBusinessById(businessId: string): Promise<Business | null> {
   const path = `businesses/${businessId}`;
   try {
-    const snap = await getDoc(doc(db, 'businesses', businessId));
+    const snap = await withFirestoreRetry(() => getDoc(doc(db, 'businesses', businessId)));
     if (!snap.exists()) return null;
     return { id: snap.id, ...(snap.data() as Omit<Business, 'id'>) };
   } catch (err) {
@@ -341,7 +346,7 @@ export async function fetchBusinessById(businessId: string): Promise<Business | 
 export async function getStaffMembership(authUid: string): Promise<StaffMembership | null> {
   const path = `staffMemberships/${authUid}`;
   try {
-    const snap = await getDoc(doc(db, 'staffMemberships', authUid));
+    const snap = await withFirestoreRetry(() => getDoc(doc(db, 'staffMemberships', authUid)));
     if (!snap.exists()) return null;
     return snap.data() as StaffMembership;
   } catch (err) {
@@ -2525,6 +2530,7 @@ function computePublicVariantState(item: CatalogItem): {
       name: v.name,
       price: effectivePrice,
       available: varAvailable,
+      ...(v.imageUrl ? { imageUrl: clampText(v.imageUrl, 120000) } : {}),
       ...(Array.isArray(v.priceTiers) && v.priceTiers.length > 0
         ? { priceTiers: v.priceTiers.slice(0, 30) }
         : {}),

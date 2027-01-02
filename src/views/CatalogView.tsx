@@ -44,7 +44,15 @@ import type {
   Supplier,
 } from '../types/models';
 import { readStoredEnum, VIEW_STATE_KEYS, writeStoredValue } from '../lib/viewState';
-import { compressImageFileToDataUrl, isValidImageUrlInput } from '../lib/imageUtils';
+import {
+  compressImageFileToDataUrl,
+  DEFAULT_VARIANT_IMAGE_MAX_DIM,
+  estimateEmbeddedImagesSize,
+  isValidImageUrlInput,
+  MAX_ITEM_EMBEDDED_IMAGES_BYTES,
+  MAX_VARIANT_IMAGE_DATA_URL_LENGTH,
+} from '../lib/imageUtils';
+import { VariantImageCarousel } from '../components/VariantImageCarousel';
 import { NumericInput } from '../components/NumericInput';
 import { PriceMarkupInput } from '../components/PriceMarkupInput';
 import { SearchableSelect } from '../components/SearchableSelect';
@@ -210,6 +218,9 @@ export const CatalogView: React.FC<{
   const [isPassThrough, setIsPassThrough] = useState(false);
   const [active, setActive] = useState(true);
   const [variants, setVariants] = useState<ItemVariant[]>([]);
+  const [variantImgProcessingId, setVariantImgProcessingId] = useState('');
+  const [variantImgUrlMode, setVariantImgUrlMode] = useState<Record<string, boolean>>({});
+  const [variantImgErrors, setVariantImgErrors] = useState<Record<string, string>>({});
   const [priceTiers, setPriceTiers] = useState<PriceTier[]>([]);
   const [recipe, setRecipe] = useState<RecipeComponent[]>([]);
   const [onlinePrice, setOnlinePrice] = useState('');
@@ -303,6 +314,9 @@ export const CatalogView: React.FC<{
     setIsPassThrough(false);
     setActive(true);
     setVariants([]);
+    setVariantImgProcessingId('');
+    setVariantImgUrlMode({});
+    setVariantImgErrors({});
     setPriceTiers([]);
     setRecipe([]);
     setOnlinePrice('');
@@ -342,6 +356,7 @@ export const CatalogView: React.FC<{
     setVariants(
       (item.variants ?? []).map((v) => ({
         ...v,
+        id: v.id || makeId('var'),
         barcode: v.barcode || '',
         price: typeof v.price === 'number' ? v.price : Math.max(0, (item.price || 0) + (v.priceDelta || 0)),
         hpp: typeof v.hpp === 'number' ? v.hpp : Math.max(0, (item.hpp || 0) + (v.hppDelta || 0)),
@@ -349,8 +364,12 @@ export const CatalogView: React.FC<{
         minStock: item.mode === 'direct' ? (typeof v.minStock === 'number' ? v.minStock : 0) : undefined,
         channelPrices: v.channelPrices ? { ...v.channelPrices } : undefined,
         priceTiers: v.priceTiers ? v.priceTiers.map((t) => ({ ...t })) : [],
+        imageUrl: v.imageUrl || '',
       }))
     );
+    setVariantImgProcessingId('');
+    setVariantImgUrlMode({});
+    setVariantImgErrors({});
     setPriceTiers(item.priceTiers ?? []);
     setRecipe(item.recipe ?? []);
     setOnlinePrice(item.channelPrices?.online ? String(item.channelPrices.online) : '');
@@ -376,6 +395,46 @@ export const CatalogView: React.FC<{
     }
   };
 
+  const handleVariantImageFileSelect = async (
+    variantId: string,
+    variantIdx: number,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setVariantImgErrors((prev) => ({ ...prev, [variantId]: '' }));
+    setVariantImgProcessingId(variantId);
+    try {
+      const compressed = await compressImageFileToDataUrl(file, {
+        maxDim: DEFAULT_VARIANT_IMAGE_MAX_DIM,
+        maxLength: MAX_VARIANT_IMAGE_DATA_URL_LENGTH,
+      });
+      const projectedTotal = estimateEmbeddedImagesSize(
+        imageUrl.trim(),
+        variants.map((x, i) => (i === variantIdx ? compressed : x.imageUrl))
+      );
+      if (projectedTotal > MAX_ITEM_EMBEDDED_IMAGES_BYTES) {
+        setVariantImgErrors((prev) => ({
+          ...prev,
+          [variantId]: 'Total ukuran foto produk & varian melebihi batas ringan (~450 KB). Gunakan link URL https:// untuk varian tambahan.',
+        }));
+        return;
+      }
+      setVariants((arr) =>
+        arr.map((x, i) => (i === variantIdx ? { ...x, imageUrl: compressed } : x))
+      );
+      setVariantImgUrlMode((prev) => ({ ...prev, [variantId]: false }));
+    } catch (err) {
+      setVariantImgErrors((prev) => ({
+        ...prev,
+        [variantId]: err instanceof Error ? err.message : 'Gagal memproses foto varian.',
+      }));
+    } finally {
+      setVariantImgProcessingId('');
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !unit.trim()) return;
@@ -384,7 +443,28 @@ export const CatalogView: React.FC<{
       setImageError('Link foto harus diawali https:// atau http:// dan ukuran data foto tidak melebihi batas.');
       return;
     }
+    const nextVarErrors: Record<string, string> = {};
+    for (const v of variants) {
+      if (!v.name.trim()) continue;
+      const vImg = (v.imageUrl || '').trim();
+      if (vImg && !isValidImageUrlInput(vImg)) {
+        nextVarErrors[v.id] = 'Link foto varian harus diawali https:// atau http:// dan tidak melebihi batas ukuran.';
+      }
+    }
+    if (Object.keys(nextVarErrors).length > 0) {
+      setVariantImgErrors(nextVarErrors);
+      return;
+    }
+    const totalEmbeddedBytes = estimateEmbeddedImagesSize(
+      cleanImg,
+      variants.filter((v) => v.name.trim()).map((v) => v.imageUrl?.trim())
+    );
+    if (totalEmbeddedBytes > MAX_ITEM_EMBEDDED_IMAGES_BYTES) {
+      setImageError('Total ukuran foto upload (utama + varian) melebihi batas ringan (~450 KB). Hapus sebagian foto upload atau gunakan link URL https://.');
+      return;
+    }
     setImageError('');
+    setVariantImgErrors({});
     setSaving(true);
     try {
       const basePrice = Math.max(0, Number(price) || 0);
@@ -460,6 +540,7 @@ export const CatalogView: React.FC<{
             supplierName: vSup?.name || (mode === 'direct' ? v.supplierName || undefined : undefined),
             channelPrices: hasAnyCp ? cleanedCp : undefined,
             priceTiers: cleanedTiers.length > 0 ? cleanedTiers : undefined,
+            imageUrl: v.imageUrl?.trim() || undefined,
           };
         });
       const finalStock =
@@ -1016,13 +1097,13 @@ export const CatalogView: React.FC<{
                 }`}
               >
                 <div className="min-w-0 space-y-1">
-                  {item.imageUrl && (
-                    <div className="w-full aspect-square rounded-xl overflow-hidden bg-[#eef3f2] border border-[#102120]/8 mb-2">
-                      <img
-                        src={item.imageUrl}
+                  {(item.imageUrl || (item.variants ?? []).some((v) => !!v.imageUrl)) && (
+                    <div className="mb-2">
+                      <VariantImageCarousel
+                        seedId={item.id}
                         alt={item.name}
-                        loading="lazy"
-                        className="w-full h-full object-cover"
+                        parentImageUrl={item.imageUrl}
+                        variants={item.variants}
                       />
                     </div>
                   )}
@@ -1752,50 +1833,148 @@ export const CatalogView: React.FC<{
                     + Tambah Varian
                   </button>
                 </div>
+                {editing && variants.length < (editing.variants?.length ?? 0) && (
+                  <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
+                    Varian dihapus dari draf. Klik <span className="font-semibold">Simpan Item</span> di bawah agar perubahan tersimpan.
+                  </div>
+                )}
                 {variants.length === 0 ? (
                   <p className="text-xs text-[#697f7c]">Contoh: 3 Kg, 12 Kg atau Regular, Large.</p>
                 ) : (
                   <div className="space-y-3">
                     {variants.map((v, idx) => (
                       <div key={v.id} className="bg-white border border-[#102120]/10 rounded-xl p-3 space-y-3">
-                        <div className="flex items-end gap-2">
-                          <div className="grid sm:grid-cols-2 gap-3 flex-1 min-w-0">
-                            <Field label={`Nama Varian ${idx + 1}`}>
-                              <input
-                                type="text"
-                                required
-                                value={v.name}
-                                onChange={(e) =>
-                                  setVariants((arr) =>
-                                    arr.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x))
-                                  )
-                                }
-                                placeholder="Misal: 3 Kg / 12 Kg"
-                                className={inputCls}
-                              />
-                            </Field>
-                            <Field label="Kode Barcode Varian">
-                              <input
-                                type="text"
-                                value={v.barcode ?? ''}
-                                onChange={(e) =>
-                                  setVariants((arr) =>
-                                    arr.map((x, i) => (i === idx ? { ...x, barcode: e.target.value } : x))
-                                  )
-                                }
-                                placeholder="Opsional"
-                                className={`${inputCls} tabular-nums`}
-                              />
-                            </Field>
+                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#102120]/8">
+                          <div className="text-xs font-semibold text-[#102120] truncate">
+                            Varian {idx + 1}{v.name.trim() ? ` — ${v.name.trim()}` : ''}
                           </div>
                           <button
                             type="button"
                             onClick={() => setVariants((arr) => arr.filter((_, i) => i !== idx))}
-                            aria-label="Hapus varian"
-                            className="min-h-[44px] min-w-[44px] flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-xl shrink-0"
+                            aria-label={`Hapus varian ${v.name.trim() || idx + 1}`}
+                            title="Hapus varian"
+                            className="inline-flex items-center justify-center gap-1 min-h-[44px] px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 transition-colors shrink-0"
                           >
                             <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                            <span>Hapus</span>
                           </button>
+                        </div>
+                        <div className="grid sm:grid-cols-2 gap-3">
+                          <Field label="Nama Varian">
+                            <input
+                              type="text"
+                              required
+                              value={v.name}
+                              onChange={(e) =>
+                                setVariants((arr) =>
+                                  arr.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x))
+                                )
+                              }
+                              placeholder="Misal: 3 Kg / 12 Kg"
+                              className={inputCls}
+                            />
+                          </Field>
+                          <Field label="Kode Barcode Varian">
+                            <input
+                              type="text"
+                              value={v.barcode ?? ''}
+                              onChange={(e) =>
+                                setVariants((arr) =>
+                                  arr.map((x, i) => (i === idx ? { ...x, barcode: e.target.value } : x))
+                                )
+                              }
+                              placeholder="Opsional"
+                              className={`${inputCls} tabular-nums`}
+                            />
+                          </Field>
+                        </div>
+
+                        {/* Foto Varian (kompresi ringan ~35–50 KB agar katalog tetap cepat) */}
+                        <div className="inset-surface rounded-xl p-3 space-y-2">
+                          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
+                            <div className="w-14 h-14 rounded-xl overflow-hidden bg-white border border-[#102120]/10 flex items-center justify-center shrink-0">
+                              {v.imageUrl ? (
+                                <img
+                                  src={v.imageUrl}
+                                  alt={v.name || `Foto varian ${idx + 1}`}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <Package className="w-5 h-5 text-[#556b68]" strokeWidth={1.75} />
+                              )}
+                            </div>
+                            <div className="flex-1 min-w-0 w-full space-y-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <label className="h-[36px] px-3 rounded-lg bg-white border border-[#102120]/12 text-xs font-semibold text-[#102120] hover:bg-[#f4f8f7] inline-flex items-center gap-2 cursor-pointer transition-colors">
+                                  <ImagePlus className="w-4 h-4 text-[#0F766E] shrink-0" strokeWidth={1.75} />
+                                  <span>
+                                    {variantImgProcessingId === v.id
+                                      ? 'Memproses...'
+                                      : v.imageUrl
+                                        ? 'Ganti Foto'
+                                        : 'Foto Varian'}
+                                  </span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    disabled={variantImgProcessingId === v.id}
+                                    onChange={(e) => handleVariantImageFileSelect(v.id, idx, e)}
+                                    className="sr-only"
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setVariantImgUrlMode((prev) => ({ ...prev, [v.id]: !prev[v.id] }))
+                                  }
+                                  className={`h-[36px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1 border transition-colors ${
+                                    variantImgUrlMode[v.id]
+                                      ? 'bg-[#0F766E]/10 border-[#0F766E]/30 text-[#0F766E]'
+                                      : 'bg-white border-[#102120]/12 text-[#556b68] hover:text-[#102120]'
+                                  }`}
+                                >
+                                  <Link2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                                  <span>Link</span>
+                                </button>
+                                {v.imageUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setVariants((arr) =>
+                                        arr.map((x, i) => (i === idx ? { ...x, imageUrl: '' } : x))
+                                      );
+                                      setVariantImgErrors((prev) => ({ ...prev, [v.id]: '' }));
+                                    }}
+                                    className="h-[36px] px-3 rounded-lg text-xs font-medium text-rose-700 hover:bg-rose-50 inline-flex items-center gap-1 transition-colors"
+                                  >
+                                    <X className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                                    <span>Hapus</span>
+                                  </button>
+                                )}
+                              </div>
+                              {variantImgUrlMode[v.id] && (
+                                <input
+                                  type="url"
+                                  value={(v.imageUrl || '').startsWith('data:') ? '' : (v.imageUrl || '')}
+                                  onChange={(e) => {
+                                    const nextUrl = e.target.value;
+                                    setVariants((arr) =>
+                                      arr.map((x, i) => (i === idx ? { ...x, imageUrl: nextUrl } : x))
+                                    );
+                                    setVariantImgErrors((prev) => ({ ...prev, [v.id]: '' }));
+                                  }}
+                                  placeholder="https://contoh.com/foto-varian.jpg"
+                                  className={inputCls}
+                                />
+                              )}
+                              <p className="text-[11px] text-[#556b68]">
+                                Kompresi otomatis ringan (~35–50 KB) untuk slide otomatis di kartu katalog.
+                              </p>
+                              {variantImgErrors[v.id] && (
+                                <p className="text-xs text-rose-700">{variantImgErrors[v.id]}</p>
+                              )}
+                            </div>
+                          </div>
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

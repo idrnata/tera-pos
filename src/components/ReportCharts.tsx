@@ -216,17 +216,13 @@ const CompactDonutPanel: React.FC<{
             </span>
           </div>
         </div>
-        <div className="space-y-1 text-[11px] tabular-nums min-w-0">
-          {data.slice(0, 4).map((d) => (
-            <div key={d.name} className="flex items-center justify-between gap-2 min-w-0">
-              <span className="inline-flex items-center gap-1 min-w-0 text-[#102120]">
-                <span className="w-2 h-2 rounded-xs shrink-0" style={{ backgroundColor: d.color }} />
-                <span className="truncate">{d.name}</span>
-              </span>
-              <span className="text-[#556b68] whitespace-nowrap shrink-0">
-                {d.pct.toFixed(0)}%
-              </span>
-            </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#556b68] tabular-nums min-w-0">
+          {data.slice(0, 5).map((d) => (
+            <span key={d.name} className="inline-flex items-center gap-1 min-w-0 max-w-full">
+              <span className="w-2 h-2 rounded-xs shrink-0" style={{ backgroundColor: d.color }} />
+              <span className="text-[#102120] truncate">{d.name}</span>
+              <span className="whitespace-nowrap shrink-0">{d.pct.toFixed(0)}%</span>
+            </span>
           ))}
         </div>
       </>
