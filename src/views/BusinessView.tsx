@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { NumericInput } from '../components/NumericInput';
 import { SearchableSelect } from '../components/SearchableSelect';
+import { useTabSwipe } from '../hooks/useTabSwipe';
 import type { PrintableDocument } from '../components/DocumentModal';
 import {
   formatDateTimeID,
@@ -132,6 +133,11 @@ export const BusinessView: React.FC<{
     writeStoredValue(VIEW_STATE_KEYS.businessSubTab, next);
     onSubTabChange?.(next);
   };
+  const tabSwipeHandlers = useTabSwipe({
+    tabs: BUSINESS_SUB_TABS,
+    activeTab: subTab,
+    onChangeTab: handleChangeSubTab,
+  });
 
   useEffect(() => {
     if (requestedSubTab) {
@@ -391,7 +397,7 @@ export const BusinessView: React.FC<{
   };
 
   return (
-    <div className="space-y-6">
+    <div {...tabSwipeHandlers} className="space-y-6">
       <div className="hidden md:block">
         <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Bisnis &amp; Operasional</h1>
         <p className="text-xs text-[#556b68] mt-1">

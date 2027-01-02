@@ -218,7 +218,7 @@ export const HomeView: React.FC<{
             {business.name}
           </h1>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="hidden md:flex flex-wrap items-center gap-2">
           <button type="button" onClick={onOpenSimulation} className={secondaryBtnCls}>
             <Calculator className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
             <span>Simulasi Tagihan</span>

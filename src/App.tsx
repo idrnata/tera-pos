@@ -802,12 +802,12 @@ function MainApp() {
                   ...prev,
                   publicOrders: [newOrder, ...(prev.publicOrders || [])],
                 }));
-                showToast(`Pesanan uji ${newOrder.orderCode} masuk ke Antrean Pesanan Online.`);
+                showToast(`Pesanan uji ${newOrder.orderCode} masuk ke Antrean Pesanan.`);
                 return newOrder;
               }
               const created = await activeBackend.submitPublicOrder(params);
               await reloadBundle(effectiveUid, activeBusiness.id, queryRoleForBundle);
-              showToast(`Pesanan uji ${created.orderCode} masuk ke Antrean Pesanan Online.`);
+              showToast(`Pesanan uji ${created.orderCode} masuk ke Antrean Pesanan.`);
               return created;
             },
           }}

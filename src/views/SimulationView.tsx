@@ -25,6 +25,7 @@ import type {
 } from '../types/models';
 import { NumericInput } from '../components/NumericInput';
 import { SearchableSelect } from '../components/SearchableSelect';
+import { useTabSwipe } from '../hooks/useTabSwipe';
 import { readStoredEnum, VIEW_STATE_KEYS, writeStoredValue } from '../lib/viewState';
 import type { PrintableDocument } from '../components/DocumentModal';
 import {
@@ -75,6 +76,11 @@ export const SimulationView: React.FC<{
     setSubTab(next);
     writeStoredValue(VIEW_STATE_KEYS.simulationSubTab, next);
   };
+  const tabSwipeHandlers = useTabSwipe({
+    tabs: ['quotation', 'hpp'] as const,
+    activeTab: subTab,
+    onChangeTab: handleChangeSubTab,
+  });
 
   // Quotation state
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
@@ -216,7 +222,7 @@ export const SimulationView: React.FC<{
   };
 
   return (
-    <div className="space-y-6">
+    <div {...tabSwipeHandlers} className="space-y-6">
       <div className={`flex flex-wrap items-end gap-4 ${embedded ? 'justify-start' : 'justify-between'}`}>
         {!embedded && (
           <div className="hidden md:block">

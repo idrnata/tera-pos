@@ -5,6 +5,7 @@ import { fetchAllBusinessesAdmin, fetchAllUsersAdmin } from '../lib/store';
 import type { Business, UserProfile } from '../types/models';
 import { EmptyState, inputCls, secondaryBtnCls } from '../components/UI';
 import { readStoredEnum, VIEW_STATE_KEYS, writeStoredValue } from '../lib/viewState';
+import { useTabSwipe } from '../hooks/useTabSwipe';
 
 export const AdminView: React.FC<{
   adminEmail: string;
@@ -26,6 +27,11 @@ export const AdminView: React.FC<{
     setActiveTab(next);
     writeStoredValue(VIEW_STATE_KEYS.adminSubTab, next);
   };
+  const tabSwipeHandlers = useTabSwipe({
+    tabs: ['businesses', 'users'] as const,
+    activeTab,
+    onChangeTab: handleChangeActiveTab,
+  });
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -90,7 +96,7 @@ export const AdminView: React.FC<{
   );
 
   return (
-    <div className="space-y-6">
+    <div {...tabSwipeHandlers} className="space-y-6">
       <div className="flex flex-wrap items-end justify-end md:justify-between gap-4">
         <div className="hidden md:block">
           <div className="flex items-center gap-2 text-[#0F766E]">

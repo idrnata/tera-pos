@@ -27,6 +27,7 @@ import { EditTransactionModal, type TransactionEditPatch } from '../components/E
 import { NumericInput } from '../components/NumericInput';
 import { QRISModal } from '../components/QRISModal';
 import { SearchableSelect } from '../components/SearchableSelect';
+import { useTabSwipe } from '../hooks/useTabSwipe';
 import { parseRecordDate } from '../lib/dateRange';
 import { formatFirestoreErrorMessage } from '../lib/firebase';
 import { evaluateNumericExpression } from '../lib/numberInput';
@@ -316,6 +317,19 @@ export const POSView: React.FC<{
     setSubTab(next);
     writeStoredValue(VIEW_STATE_KEYS.posSubTab, next);
   };
+  const posSwipeTabs = useMemo(
+    () =>
+      activeRole === 'staff'
+        ? (['history'] as const)
+        : (['register', 'online_orders', 'history'] as const),
+    [activeRole]
+  );
+  const tabSwipeHandlers = useTabSwipe({
+    tabs: posSwipeTabs,
+    activeTab: subTab,
+    onChangeTab: handleChangeSubTab,
+    disabled: activeRole === 'staff',
+  });
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => {
     try {
@@ -1177,7 +1191,7 @@ export const POSView: React.FC<{
   );
 
   return (
-    <div className="space-y-4">
+    <div {...tabSwipeHandlers} className="space-y-4">
       {/* Top toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 overflow-x-auto no-scrollbar max-w-full">
@@ -1200,7 +1214,7 @@ export const POSView: React.FC<{
                 subTab === 'online_orders' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
               }`}
             >
-              <span>Pesanan Online</span>
+              <span>Pending Order</span>
               {pendingPublicOrders.length > 0 && (
                 <span className="px-2 py-1 rounded-md text-[11px] font-bold leading-none bg-[#0F766E] text-white tabular-nums">
                   {pendingPublicOrders.length}
@@ -1428,17 +1442,12 @@ export const POSView: React.FC<{
           )}
         </div>
       ) : subTab === 'online_orders' && activeRole !== 'staff' ? (
-        /* Pesanan Online (Katalog Publik) */
+        /* Antrean Pesanan (Katalog Publik / kanal eksternal) */
         <div className="space-y-4">
           <div className="solid-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-[#102120]">
-                Antrean Pesanan Online ({pendingPublicOrders.length})
-              </h2>
-              <p className="text-xs text-[#556b68]">
-                Stok FIFO belum terpotong saat pesanan masuk. Hubungi pelanggan via WhatsApp untuk info ongkir &amp; metode bayar, lalu konfirmasi pesanan agar masuk ke Order &amp; Riwayat.
-              </p>
-            </div>
+            <h2 className="text-sm font-semibold text-[#102120]">
+              Antrean Pesanan ({pendingPublicOrders.length})
+            </h2>
             {processedPublicOrders.length > 0 && (
               <button
                 type="button"
@@ -1455,8 +1464,8 @@ export const POSView: React.FC<{
           {pendingPublicOrders.length === 0 ? (
             <EmptyState
               icon={<ShoppingBag className="w-6 h-6" strokeWidth={1.75} />}
-              title="Belum ada pesanan online masuk"
-              description="Pesanan baru dari tautan Katalog Publik akan muncul di sini sebelum stok dipotong."
+              title="Belum ada pesanan masuk"
+              description="Pesanan baru dari Katalog Publik atau kanal pesanan lainnya akan muncul di sini."
             />
           ) : (
             <div className="space-y-3">
@@ -1663,7 +1672,7 @@ export const POSView: React.FC<{
             <div className="solid-card rounded-2xl overflow-hidden">
               <div className="px-4 py-3 bg-[#f4f8f7] border-b border-[#102120]/8">
                 <h3 className="text-xs font-semibold text-[#556b68]">
-                  Riwayat Pesanan Online Diproses ({processedPublicOrders.length})
+                  Riwayat Pesanan Diproses ({processedPublicOrders.length})
                 </h3>
               </div>
               <div className="divide-y divide-[#102120]/6">
@@ -2827,7 +2836,7 @@ export const POSView: React.FC<{
       <Modal
         open={!!cancelPublicOrderTarget}
         onClose={() => setCancelPublicOrderTarget(null)}
-        title="Batalkan Pesanan Online?"
+        title="Batalkan Pesanan?"
         subtitle={
           cancelPublicOrderTarget
             ? `${cancelPublicOrderTarget.orderCode} · ${cancelPublicOrderTarget.customerName}`

@@ -17,6 +17,7 @@ import {
   normalizeStaffUsername,
 } from '../lib/staffAuth';
 import { readStoredEnum, VIEW_STATE_KEYS, writeStoredValue } from '../lib/viewState';
+import { useTabSwipe } from '../hooks/useTabSwipe';
 import type { Business, StaffMember, StaffRole } from '../types/models';
 import {
   dangerBtnCls,
@@ -139,6 +140,12 @@ export const SettingsView: React.FC<{
     setSettingsTab(next);
     writeStoredValue(VIEW_STATE_KEYS.settingsSubTab, next);
   };
+  const tabSwipeHandlers = useTabSwipe({
+    tabs: ['business', 'payment', 'tax', 'team'] as const,
+    activeTab: settingsTab,
+    onChangeTab: handleChangeSettingsTab,
+    disabled: !isOwnerSession,
+  });
 
   // Staff creation form
   const [stName, setStName] = useState('');
@@ -674,7 +681,7 @@ export const SettingsView: React.FC<{
   }
 
   return (
-    <div className="space-y-4">
+    <div {...tabSwipeHandlers} className="space-y-4">
       <div className="flex flex-wrap items-center justify-end md:justify-between gap-3">
         <div className="hidden md:block">
           <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Pengaturan</h1>
