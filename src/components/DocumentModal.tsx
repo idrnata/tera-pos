@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Bluetooth, Check, Copy, Download, FileText, MessageCircle, Printer, Receipt, Share2 } from 'lucide-react';
+import { Bluetooth, Check, Copy, Download, FileText, MessageCircle, Printer, Receipt } from 'lucide-react';
 import {
   buildWhatsAppSummary,
   formatDateTimeID,
@@ -51,12 +51,12 @@ export const DocumentModal: React.FC<{
   onCopied?: (msg: string) => void;
 }> = ({ open, onClose, business, docData, onCopied }) => {
   const [format, setFormat] = useState<'thermal58' | 'thermal80' | 'a4'>('thermal80');
-  const [copied, setCopied] = useState(false);
   const [copiedImg, setCopiedImg] = useState(false);
   const [imgBusy, setImgBusy] = useState<'copy' | 'save' | null>(null);
   const [qrisImg, setQrisImg] = useState<string>('');
   const [waPhoneInput, setWaPhoneInput] = useState('');
   const [waBoxOpen, setWaBoxOpen] = useState(false);
+  const [printMenuOpen, setPrintMenuOpen] = useState(false);
   const [btBusy, setBtBusy] = useState(false);
   const btSupported = useMemo(() => isBluetoothPrintSupported(), []);
 
@@ -109,6 +109,7 @@ export const DocumentModal: React.FC<{
     if (open && docData) {
       setWaPhoneInput(docData.customerPhone || '');
       setWaBoxOpen(false);
+      setPrintMenuOpen(false);
     }
   }, [open, docData]);
 
@@ -134,32 +135,6 @@ export const DocumentModal: React.FC<{
       ? 'Belum Lunas (DP)'
       : 'Belum Dibayar';
   const showPaymentSection = !!hasPaymentTracking;
-
-  const handleCopyWA = async () => {
-    const text = buildWhatsAppSummary({
-      businessName: business.name,
-      docNumber: docData.docNumber,
-      docLabel: docData.docLabel,
-      customerName: docData.customerName,
-      dueDate: docData.dueDate,
-      orderStatus: docData.orderStatus,
-      estimatedFinish: docData.estimatedFinish,
-      lines: docData.lines,
-      settings: docData.settings,
-      summary: docData.summary,
-      paidTotal: docData.paidTotal,
-      balanceDue: docData.balanceDue,
-      notes: docData.notes,
-    });
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      onCopied?.('Ringkasan WhatsApp disalin (tanpa HPP/margin).');
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      onCopied?.('Tidak dapat menyalin otomatis.');
-    }
-  };
 
   const handleSaveImage = async () => {
     setImgBusy('save');
@@ -299,17 +274,16 @@ export const DocumentModal: React.FC<{
             ) : (
               <button
                 type="button"
-                onClick={() => setWaBoxOpen((v) => !v)}
+                onClick={() => {
+                  setPrintMenuOpen(false);
+                  setWaBoxOpen((v) => !v);
+                }}
                 className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-[#0F766E] text-white text-xs font-semibold hover:bg-[#0D625C] transition-colors whitespace-nowrap"
               >
                 <MessageCircle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
                 <span className="truncate">Kirim Struk WA</span>
               </button>
             )}
-            <button type="button" onClick={handleCopyWA} className={secondaryBtnCls}>
-              {copied ? <Check className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} /> : <Share2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />}
-              <span className="truncate">{copied ? 'Tersalin' : 'Salin Teks'}</span>
-            </button>
             <button
               type="button"
               onClick={handleCopyImage}
@@ -330,22 +304,50 @@ export const DocumentModal: React.FC<{
               <Download className="w-4 h-4 shrink-0" strokeWidth={1.75} />
               <span className="truncate">{imgBusy === 'save' ? 'Menyimpan...' : 'Simpan PNG'}</span>
             </button>
-            {btSupported && format !== 'a4' && (
+            <button
+              type="button"
+              disabled={btBusy}
+              onClick={() => {
+                if (format !== 'a4' && btSupported) {
+                  setWaBoxOpen(false);
+                  setPrintMenuOpen((v) => !v);
+                } else {
+                  window.print();
+                }
+              }}
+              className={primaryBtnCls}
+            >
+              <Printer className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+              <span className="truncate">{btBusy ? 'Mencetak...' : 'Cetak'}</span>
+            </button>
+          </div>
+          {printMenuOpen && format !== 'a4' && btSupported && (
+            <div className="inset-surface rounded-xl p-3 grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={handleBluetoothPrint}
                 disabled={btBusy}
+                onClick={async () => {
+                  setPrintMenuOpen(false);
+                  await handleBluetoothPrint();
+                }}
                 className={secondaryBtnCls}
               >
                 <Bluetooth className="w-4 h-4 text-[#0F766E] shrink-0" strokeWidth={1.75} />
-                <span className="truncate">{btBusy ? 'Mencetak...' : 'Cetak BT'}</span>
+                <span className="truncate">Printer Bluetooth</span>
               </button>
-            )}
-            <button type="button" onClick={() => window.print()} className={primaryBtnCls}>
-              <Printer className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-              <span className="truncate">Cetak / PDF</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPrintMenuOpen(false);
+                  window.print();
+                }}
+                className={secondaryBtnCls}
+              >
+                <Printer className="w-4 h-4 text-[#556b68] shrink-0" strokeWidth={1.75} />
+                <span className="truncate">Cetak / PDF</span>
+              </button>
+            </div>
+          )}
           {waBoxOpen && (
             <div className="inset-surface rounded-xl p-3 flex flex-wrap items-center gap-2">
               <input
@@ -638,8 +640,8 @@ export const DocumentModal: React.FC<{
         </div>
 
         <div className="flex items-center justify-center gap-2 text-xs text-[#556b68] text-center no-print">
-          <Copy className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-          <span>Salin teks WA, salin/simpan gambar PNG, atau cetak / PDF.</span>
+          <Printer className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+          <span>Kirim struk WA, salin/simpan PNG, atau cetak.</span>
         </div>
       </div>
     </Modal>

@@ -1040,7 +1040,7 @@ export const POSView: React.FC<{
             return (
               <div key={l.id} className="p-3 rounded-xl inset-surface space-y-2">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium text-[#102120] truncate">
                       {l.name}
                       {l.variantName ? ` — ${l.variantName}` : ''}
@@ -1050,21 +1050,31 @@ export const POSView: React.FC<{
                       {!isAmountMode && l.minOrder > 0 && l.qty < l.minOrder ? ` · Ditagih min ${l.minOrder}` : ''}
                     </div>
                   </div>
-                  <div className="text-sm font-semibold text-[#102120] tabular-nums shrink-0">
-                    {formatRupiah(res?.netAfterItemDiscount ?? 0)}
+                  <div className="flex items-center gap-1 shrink-0">
+                    <div className="text-sm font-semibold text-[#102120] tabular-nums">
+                      {formatRupiah(res?.netAfterItemDiscount ?? 0)}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setLines((arr) => arr.filter((x) => x.id !== l.id))}
+                      aria-label={`Hapus ${l.name}`}
+                      className="h-[36px] w-9 rounded-lg flex items-center justify-center text-rose-600 hover:bg-rose-50 shrink-0"
+                    >
+                      <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 min-w-0">
                   {l.unitPrice > 0 && !l.isPassThrough ? (
                     <div
-                      className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1"
+                      className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 shrink-0"
                       role="group"
                       aria-label={`Mode input ${l.name}`}
                     >
                       <button
                         type="button"
                         onClick={() => setLineEntryMode(l.id, 'qty')}
-                        className={`h-[36px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                        className={`h-[36px] px-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                           !isAmountMode ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
                         }`}
                       >
@@ -1073,28 +1083,16 @@ export const POSView: React.FC<{
                       <button
                         type="button"
                         onClick={() => setLineEntryMode(l.id, 'amount')}
-                        className={`h-[36px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                        className={`h-[36px] px-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                           isAmountMode ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
                         }`}
                       >
                         Harga
                       </button>
                     </div>
-                  ) : (
-                    <div />
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setLines((arr) => arr.filter((x) => x.id !== l.id))}
-                    aria-label={`Hapus ${l.name}`}
-                    className="h-[36px] w-9 rounded-lg flex items-center justify-center text-rose-600 hover:bg-rose-50 shrink-0"
-                  >
-                    <Trash2 className="w-4 h-4" strokeWidth={1.75} />
-                  </button>
-                </div>
-                {isAmountMode ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 flex-1 min-w-[160px]">
+                  ) : null}
+                  {isAmountMode ? (
+                    <div className="flex items-center gap-1 flex-1 min-w-0 justify-end">
                       <span className="text-xs font-medium text-[#556b68] shrink-0">Rp</span>
                       <NumericInput
                         compact
@@ -1106,13 +1104,8 @@ export const POSView: React.FC<{
                         ariaLabel={`Nominal harga ${l.name}`}
                       />
                     </div>
-                    <span className="text-xs font-medium text-[#0F766E] tabular-nums whitespace-nowrap">
-                      = {formatQty(l.qty, true)} {l.unit}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="inline-flex items-center gap-1">
+                  ) : (
+                    <div className="inline-flex items-center gap-1 shrink-0">
                       <button
                         type="button"
                         onClick={() => updateLineQty(l.id, l.qty - 1)}
@@ -1127,7 +1120,7 @@ export const POSView: React.FC<{
                         value={l.qty}
                         onValueChange={(qty) => updateLineQty(l.id, qty)}
                         hideCalcButton
-                        wrapperClassName="w-16"
+                        wrapperClassName="w-14"
                         className="px-1 text-center"
                         ariaLabel={`Qty ${l.name}`}
                       />
@@ -1139,7 +1132,11 @@ export const POSView: React.FC<{
                         <Plus className="w-4 h-4" strokeWidth={1.75} />
                       </button>
                     </div>
-                    <span className="text-xs text-[#556b68] truncate">{l.unit}</span>
+                  )}
+                </div>
+                {isAmountMode && (
+                  <div className="text-right text-xs font-medium text-[#0F766E] tabular-nums">
+                    = {formatQty(l.qty, true)} {l.unit}
                   </div>
                 )}
               </div>
