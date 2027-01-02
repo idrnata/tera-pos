@@ -24,6 +24,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { EditTransactionModal, type TransactionEditPatch } from '../components/EditTransactionModal';
+import { InlineQRISCard } from '../components/InlineQRISCard';
 import { NumericInput } from '../components/NumericInput';
 import { QRISModal } from '../components/QRISModal';
 import { SearchableSelect } from '../components/SearchableSelect';
@@ -304,6 +305,7 @@ export const POSView: React.FC<{
   onPreviewDoc,
   onToast,
 }) => {
+  const isSimpleMode = business.posSimpleMode !== false;
   const [subTab, setSubTab] = useState<'register' | 'online_orders' | 'history'>(() =>
     activeRole === 'staff'
       ? 'history'
@@ -773,6 +775,9 @@ export const POSView: React.FC<{
 
   const openCheckout = () => {
     if (lines.length === 0) return;
+    if (isSimpleMode) {
+      setDocType('sale');
+    }
     setPayments([{ id: makeId('pay'), method: 'Tunai', amount: String(summary.grandTotal) }]);
     setPinInput('');
     setMobileCartOpen(false);
@@ -969,55 +974,57 @@ export const POSView: React.FC<{
         )}
       </div>
 
-      {/* Customer & channel selectors */}
-      <div className="grid grid-cols-2 gap-2 py-3 border-b border-[#102120]/8">
-        <Field label="Pelanggan">
-          <SearchableSelect
-            value={customerId}
-            onChange={(nextId) => {
-              setCustomerId(nextId);
-              repriceCartLines(channel, nextId);
-            }}
-            emptyOptionLabel="Umum"
-            searchPlaceholder="Cari nama atau no. HP pelanggan..."
-            ariaLabel="Pilih pelanggan"
-            options={customers.map((c) => ({
-              value: c.id,
-              label: `${c.name}${c.tier !== 'retail' ? ` (${c.tier === 'member' ? 'Member' : 'Grosir'})` : ''}`,
-              sublabel: c.phone || undefined,
-            }))}
-            quickAction={
-              onSaveCustomer
-                ? {
-                    label: 'Pelanggan Baru',
-                    onSelect: () => {
-                      setQuickCustName('');
-                      setQuickCustPhone('');
-                      setQuickCustTier('retail');
-                      setQuickCustOpen(true);
-                    },
-                  }
-                : undefined
-            }
-          />
-        </Field>
-        <Field label="Kanal Jual">
-          <select
-            value={channel}
-            onChange={(e) => {
-              const nextChannel = e.target.value as Channel;
-              setChannel(nextChannel);
-              repriceCartLines(nextChannel, customerId);
-            }}
-            className={selectCls}
-            aria-label="Kanal jual"
-          >
-            <option value="takeaway">Reguler / Takeaway</option>
-            <option value="dine_in">Dine-in</option>
-            <option value="online">Online / Ojol</option>
-          </select>
-        </Field>
-      </div>
+      {/* Customer & channel selectors (hidden in Mode Simpel) */}
+      {!isSimpleMode && (
+        <div className="grid grid-cols-2 gap-2 py-3 border-b border-[#102120]/8">
+          <Field label="Pelanggan">
+            <SearchableSelect
+              value={customerId}
+              onChange={(nextId) => {
+                setCustomerId(nextId);
+                repriceCartLines(channel, nextId);
+              }}
+              emptyOptionLabel="Umum"
+              searchPlaceholder="Cari nama atau no. HP pelanggan..."
+              ariaLabel="Pilih pelanggan"
+              options={customers.map((c) => ({
+                value: c.id,
+                label: `${c.name}${c.tier !== 'retail' ? ` (${c.tier === 'member' ? 'Member' : 'Grosir'})` : ''}`,
+                sublabel: c.phone || undefined,
+              }))}
+              quickAction={
+                onSaveCustomer
+                  ? {
+                      label: 'Pelanggan Baru',
+                      onSelect: () => {
+                        setQuickCustName('');
+                        setQuickCustPhone('');
+                        setQuickCustTier('retail');
+                        setQuickCustOpen(true);
+                      },
+                    }
+                  : undefined
+              }
+            />
+          </Field>
+          <Field label="Kanal Jual">
+            <select
+              value={channel}
+              onChange={(e) => {
+                const nextChannel = e.target.value as Channel;
+                setChannel(nextChannel);
+                repriceCartLines(nextChannel, customerId);
+              }}
+              className={selectCls}
+              aria-label="Kanal jual"
+            >
+              <option value="takeaway">Reguler / Takeaway</option>
+              <option value="dine_in">Dine-in</option>
+              <option value="online">Online / Ojol</option>
+            </select>
+          </Field>
+        </div>
+      )}
 
       {/* Line items */}
       <div className="flex-1 overflow-y-auto py-3 space-y-2 min-h-[120px]">
@@ -1184,7 +1191,7 @@ export const POSView: React.FC<{
           className={`${primaryBtnCls} w-full min-h-[48px] text-sm font-semibold`}
         >
           <CreditCard className="w-4 h-4" strokeWidth={1.75} />
-          <span>Bayar / Proses</span>
+          <span>{isSimpleMode ? 'Bayar' : 'Bayar / Proses'}</span>
         </button>
       </div>
     </div>
@@ -2000,14 +2007,156 @@ export const POSView: React.FC<{
         </div>
       </Modal>
 
-      {/* Checkout Modal with Split Payment & Tax/Discount Controls */}
+      {/* Checkout Modal — Simple Mode vs Full Mode */}
       <Modal
         open={checkoutOpen}
         onClose={() => setCheckoutOpen(false)}
-        title="Proses & Pembayaran"
+        title={isSimpleMode ? 'Bayar' : 'Proses & Pembayaran'}
         subtitle={`Total tagihan: ${formatRupiah(summary.grandTotal)}`}
-        maxWidth="max-w-lg"
+        maxWidth={isSimpleMode ? 'max-w-md' : 'max-w-lg'}
       >
+        {isSimpleMode ? (
+          <form onSubmit={submitCheckout} className="space-y-4">
+            {(() => {
+              const activePay = payments[0] || {
+                id: 'simple_pay',
+                method: 'Tunai',
+                amount: String(summary.grandTotal),
+              };
+              const isCash = activePay.method === 'Tunai';
+              const isQris = activePay.method === 'QRIS';
+              const cashPresets = Array.from(
+                new Set(
+                  [
+                    summary.grandTotal,
+                    Math.ceil(summary.grandTotal / 10000) * 10000,
+                    Math.ceil(summary.grandTotal / 50000) * 50000,
+                    Math.ceil(summary.grandTotal / 100000) * 100000,
+                  ].filter((v) => v >= summary.grandTotal && v > 0)
+                )
+              ).slice(0, 4);
+
+              return (
+                <>
+                  <div className="space-y-2">
+                    <div className="text-xs font-semibold text-[#556b68]">Metode Pembayaran</div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {PAYMENT_METHODS.map((m) => {
+                        const selected = activePay.method === m;
+                        return (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() =>
+                              setPayments([
+                                {
+                                  id: activePay.id,
+                                  method: m,
+                                  amount: String(summary.grandTotal),
+                                },
+                              ])
+                            }
+                            className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold border transition-colors ${
+                              selected
+                                ? 'bg-[#0F766E] border-[#0F766E] text-white'
+                                : 'bg-white border-[#102120]/12 text-[#102120] hover:bg-[#f4f8f7]'
+                            }`}
+                          >
+                            {m}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {isCash && (
+                    <div className="space-y-3">
+                      <Field label="Uang Diterima (Rp)">
+                        <NumericInput
+                          min={0}
+                          value={activePay.amount}
+                          onValueChange={(_, raw) =>
+                            setPayments([{ ...activePay, amount: raw }])
+                          }
+                          placeholder="Nominal Rp"
+                          calcTitle="Uang Diterima (Rp)"
+                        />
+                      </Field>
+                      {cashPresets.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {cashPresets.map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() =>
+                                setPayments([{ ...activePay, amount: String(preset) }])
+                              }
+                              className="min-h-[36px] px-3 rounded-lg text-xs font-semibold bg-[#f4f8f7] border border-[#102120]/10 text-[#102120] hover:border-[#0F766E] tabular-nums"
+                            >
+                              {preset === summary.grandTotal ? 'Uang Pas' : formatRupiah(preset)}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="p-4 rounded-xl inset-surface space-y-1 text-sm tabular-nums">
+                        <div className="flex justify-between font-bold text-[#102120]">
+                          <span>Total</span>
+                          <span>{formatRupiah(summary.grandTotal)}</span>
+                        </div>
+                        {changeAmount > 0 && (
+                          <div className="flex justify-between text-sm font-semibold text-[#0F766E]">
+                            <span>Kembalian</span>
+                            <span>{formatRupiah(changeAmount)}</span>
+                          </div>
+                        )}
+                        {balanceDuePreview > 0 && (
+                          <div className="flex justify-between text-xs font-semibold text-amber-700">
+                            <span>Kurang</span>
+                            <span>{formatRupiah(balanceDuePreview)}</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {isQris && (
+                    <InlineQRISCard business={business} amount={summary.grandTotal} />
+                  )}
+
+                  {!isCash && !isQris && (
+                    <div className="p-4 rounded-xl inset-surface flex items-center justify-between text-sm tabular-nums">
+                      <span className="font-medium text-[#556b68]">Total ({activePay.method})</span>
+                      <span className="text-lg font-bold text-[#102120]">
+                        {formatRupiah(summary.grandTotal)}
+                      </span>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+
+            {checkDiscountExceedsLimit() && business.managerPinHash && (
+              <Field label={`PIN Otorisasi (Diskon > ${maxDiscountPct}%)`}>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  value={pinInput}
+                  onChange={(e) => setPinInput(e.target.value)}
+                  placeholder="Masukkan PIN Manager/Owner"
+                  className={inputCls}
+                />
+              </Field>
+            )}
+
+            <button
+              type="submit"
+              disabled={busy || (payments[0]?.method === 'Tunai' && balanceDuePreview > 0)}
+              className={`${primaryBtnCls} w-full min-h-[48px]`}
+            >
+              {busy ? 'Memproses...' : 'Selesai'}
+            </button>
+          </form>
+        ) : (
         <form onSubmit={submitCheckout} className="space-y-4">
           <div className="grid grid-flow-col auto-cols-fr gap-1 p-1 rounded-xl bg-[#102120]/6 h-[44px]">
             <button
@@ -2258,6 +2407,7 @@ export const POSView: React.FC<{
             {busy ? 'Memproses...' : 'Selesaikan & Terbitkan Dokumen'}
           </button>
         </form>
+        )}
       </Modal>
 
       {/* Installment Payment Modal */}

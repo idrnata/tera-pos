@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, Download, FileText, Printer, Receipt, Share2 } from 'lucide-react';
+import { Bluetooth, Check, Copy, Download, FileText, MessageCircle, Printer, Receipt, Share2 } from 'lucide-react';
 import {
   buildWhatsAppSummary,
   formatDateTimeID,
@@ -12,6 +12,8 @@ import {
   downloadReceiptBlob,
   renderReceiptBlob,
 } from '../lib/receiptImage';
+import { isBluetoothPrintSupported, printReceiptBluetooth } from '../lib/thermalPrint';
+import { buildWhatsAppLink } from '../lib/whatsapp';
 import type {
   BillingLine,
   BillingSettings,
@@ -53,6 +55,10 @@ export const DocumentModal: React.FC<{
   const [copiedImg, setCopiedImg] = useState(false);
   const [imgBusy, setImgBusy] = useState<'copy' | 'save' | null>(null);
   const [qrisImg, setQrisImg] = useState<string>('');
+  const [waPhoneInput, setWaPhoneInput] = useState('');
+  const [waBoxOpen, setWaBoxOpen] = useState(false);
+  const [btBusy, setBtBusy] = useState(false);
+  const btSupported = useMemo(() => isBluetoothPrintSupported(), []);
 
   const payableAmount = useMemo(() => {
     if (!docData) return 0;
@@ -98,6 +104,13 @@ export const DocumentModal: React.FC<{
       alive = false;
     };
   }, [open, docData, business.qrisStaticPayload, payableAmount, feeOption]);
+
+  useEffect(() => {
+    if (open && docData) {
+      setWaPhoneInput(docData.customerPhone || '');
+      setWaBoxOpen(false);
+    }
+  }, [open, docData]);
 
   if (!docData) return null;
 
@@ -191,6 +204,38 @@ export const DocumentModal: React.FC<{
     }
   };
 
+  const waSummaryText = buildWhatsAppSummary({
+    businessName: business.name,
+    docNumber: docData.docNumber,
+    docLabel: docData.docLabel,
+    customerName: docData.customerName,
+    dueDate: docData.dueDate,
+    orderStatus: docData.orderStatus,
+    estimatedFinish: docData.estimatedFinish,
+    lines: docData.lines,
+    settings: docData.settings,
+    summary: docData.summary,
+    paidTotal: docData.paidTotal,
+    balanceDue: docData.balanceDue,
+    notes: docData.notes,
+  });
+  const directWaLink = buildWhatsAppLink(waPhoneInput || docData.customerPhone, waSummaryText);
+
+  const handleBluetoothPrint = async () => {
+    setBtBusy(true);
+    try {
+      await printReceiptBluetooth(business, docData, format === 'thermal80' ? '80' : '58');
+      onCopied?.(`Struk dikirim ke printer thermal ${format === 'thermal80' ? '80mm' : '58mm'}.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal mencetak lewat Bluetooth.';
+      if (!/cancel/i.test(msg)) {
+        onCopied?.(msg);
+      }
+    } finally {
+      setBtBusy(false);
+    }
+  };
+
   const widthClass =
     format === 'thermal58'
       ? 'max-w-[260px]'
@@ -241,9 +286,29 @@ export const DocumentModal: React.FC<{
             </button>
           </div>
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+            {directWaLink ? (
+              <a
+                href={directWaLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-[#0F766E] text-white text-xs font-semibold hover:bg-[#0D625C] transition-colors whitespace-nowrap"
+              >
+                <MessageCircle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                <span className="truncate">Kirim Struk WA</span>
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setWaBoxOpen((v) => !v)}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-[#0F766E] text-white text-xs font-semibold hover:bg-[#0D625C] transition-colors whitespace-nowrap"
+              >
+                <MessageCircle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                <span className="truncate">Kirim Struk WA</span>
+              </button>
+            )}
             <button type="button" onClick={handleCopyWA} className={secondaryBtnCls}>
               {copied ? <Check className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} /> : <Share2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />}
-              <span className="truncate">{copied ? 'Tersalin' : 'Salin Teks WA'}</span>
+              <span className="truncate">{copied ? 'Tersalin' : 'Salin Teks'}</span>
             </button>
             <button
               type="button"
@@ -263,13 +328,57 @@ export const DocumentModal: React.FC<{
               className={secondaryBtnCls}
             >
               <Download className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-              <span className="truncate">{imgBusy === 'save' ? 'Menyimpan...' : 'Simpan Gambar'}</span>
+              <span className="truncate">{imgBusy === 'save' ? 'Menyimpan...' : 'Simpan PNG'}</span>
             </button>
+            {btSupported && format !== 'a4' && (
+              <button
+                type="button"
+                onClick={handleBluetoothPrint}
+                disabled={btBusy}
+                className={secondaryBtnCls}
+              >
+                <Bluetooth className="w-4 h-4 text-[#0F766E] shrink-0" strokeWidth={1.75} />
+                <span className="truncate">{btBusy ? 'Mencetak...' : 'Cetak BT'}</span>
+              </button>
+            )}
             <button type="button" onClick={() => window.print()} className={primaryBtnCls}>
               <Printer className="w-4 h-4 shrink-0" strokeWidth={1.75} />
               <span className="truncate">Cetak / PDF</span>
             </button>
           </div>
+          {waBoxOpen && (
+            <div className="inset-surface rounded-xl p-3 flex flex-wrap items-center gap-2">
+              <input
+                type="tel"
+                value={waPhoneInput}
+                onChange={(e) => setWaPhoneInput(e.target.value)}
+                placeholder="No. WA pelanggan (0812...)"
+                className="flex-1 min-w-[180px] h-[44px] px-3 rounded-xl bg-white border border-[#102120]/12 text-[#102120] focus:outline-none focus:border-[#0F766E]"
+              />
+              {buildWhatsAppLink(waPhoneInput, waSummaryText) ? (
+                <a
+                  href={buildWhatsAppLink(waPhoneInput, waSummaryText) || '#'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setWaBoxOpen(false)}
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-[#0F766E] text-white text-xs font-semibold hover:bg-[#0D625C] whitespace-nowrap"
+                >
+                  <MessageCircle className="w-4 h-4" strokeWidth={1.75} />
+                  <span>Buka WA</span>
+                </a>
+              ) : (
+                <a
+                  href={`https://wa.me/?text=${encodeURIComponent(waSummaryText)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setWaBoxOpen(false)}
+                  className={secondaryBtnCls}
+                >
+                  Pilih Kontak WA
+                </a>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Printable Document Sheet */}

@@ -143,6 +143,7 @@ service cloud.firestore {
         isOptBool(data, 'enableInvoices') &&
         isOptBool(data, 'enableShifts') &&
         isOptBool(data, 'enablePassThrough') &&
+        isOptBool(data, 'posSimpleMode') &&
         isOptBoundedList(data, 'orderStatuses', 20) &&
         isOptString(data, 'prefixSale', 24) &&
         isOptString(data, 'prefixOrder', 24) &&
@@ -191,6 +192,7 @@ service cloud.firestore {
         (!( 'publicCatalogTagline' in affected ) || isOptString(data, 'publicCatalogTagline', 240)) &&
         (!( 'publicCatalogAllowDelivery' in affected ) || isOptBool(data, 'publicCatalogAllowDelivery')) &&
         (!( 'publicCatalogAllowPickup' in affected ) || isOptBool(data, 'publicCatalogAllowPickup')) &&
+        (!( 'posSimpleMode' in affected ) || isOptBool(data, 'posSimpleMode')) &&
         data.updatedAt is timestamp;
     }
 
@@ -752,7 +754,7 @@ service cloud.firestore {
           'serviceEnabled', 'serviceLabel', 'serviceRate', 'serviceTaxable',
           'pphEnabled', 'pphLabel', 'pphRate',
           'roundingEnabled', 'roundingStep', 'allowStackDiscount',
-          'enableOrderStatus', 'enableInvoices', 'enableShifts', 'enablePassThrough', 'orderStatuses',
+          'enableOrderStatus', 'enableInvoices', 'enableShifts', 'enablePassThrough', 'posSimpleMode', 'orderStatuses',
           'prefixSale', 'prefixOrder', 'prefixInvoice', 'prefixQuotation', 'nextSequence',
           'managerPinHash',
           'qrisStaticPayload', 'qrisMerchantName', 'qrisMerchantCity',
@@ -782,7 +784,7 @@ service cloud.firestore {
               'serviceEnabled', 'serviceLabel', 'serviceRate', 'serviceTaxable',
               'pphEnabled', 'pphLabel', 'pphRate',
               'roundingEnabled', 'roundingStep', 'allowStackDiscount',
-              'enableOrderStatus', 'enableInvoices', 'enableShifts', 'enablePassThrough', 'orderStatuses',
+              'enableOrderStatus', 'enableInvoices', 'enableShifts', 'enablePassThrough', 'posSimpleMode', 'orderStatuses',
               'prefixSale', 'prefixOrder', 'prefixInvoice', 'prefixQuotation', 'nextSequence',
               'managerPinHash',
               'qrisStaticPayload', 'qrisMerchantName', 'qrisMerchantCity',

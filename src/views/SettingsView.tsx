@@ -213,6 +213,7 @@ export const SettingsView: React.FC<{
       enableInvoices: cfg.enableInvoices !== false,
       enableShifts: cfg.enableShifts !== false,
       enablePassThrough: !!cfg.enablePassThrough,
+      posSimpleMode: cfg.posSimpleMode !== false,
       orderStatuses: orderStatuses.length > 0 ? orderStatuses : ['Masuk', 'Proses', 'Selesai'],
       prefixSale: ((cfg.prefixSale || '').trim() || 'SL').slice(0, 24),
       prefixOrder: ((cfg.prefixOrder || '').trim() || 'ORD').slice(0, 24),
@@ -333,7 +334,7 @@ export const SettingsView: React.FC<{
         const boolKeys = [
           'taxEnabled', 'serviceEnabled', 'serviceTaxable', 'pphEnabled',
           'roundingEnabled', 'allowStackDiscount', 'enableOrderStatus',
-          'enableInvoices', 'enableShifts', 'enablePassThrough', 'qrisFeeEnabled',
+          'enableInvoices', 'enableShifts', 'enablePassThrough', 'posSimpleMode', 'qrisFeeEnabled',
           'publicCatalogEnabled', 'publicCatalogAllowDelivery', 'publicCatalogAllowPickup',
         ];
         for (const k of boolKeys) {
@@ -354,7 +355,7 @@ export const SettingsView: React.FC<{
           'serviceEnabled', 'serviceLabel', 'serviceRate', 'serviceTaxable',
           'pphEnabled', 'pphLabel', 'pphRate',
           'roundingEnabled', 'roundingStep', 'allowStackDiscount',
-          'enableOrderStatus', 'enableInvoices', 'enableShifts', 'enablePassThrough', 'orderStatuses',
+          'enableOrderStatus', 'enableInvoices', 'enableShifts', 'enablePassThrough', 'posSimpleMode', 'orderStatuses',
           'prefixSale', 'prefixOrder', 'prefixInvoice', 'prefixQuotation', 'nextSequence',
           'managerPinHash',
           'qrisStaticPayload', 'qrisMerchantName', 'qrisMerchantCity',
@@ -471,6 +472,7 @@ export const SettingsView: React.FC<{
           checkOptBool('enableInvoices');
           checkOptBool('enableShifts');
           checkOptBool('enablePassThrough');
+          checkOptBool('posSimpleMode');
           checkOptBool('qrisFeeEnabled');
           checkOptBool('publicCatalogEnabled');
           checkOptBool('publicCatalogAllowDelivery');
@@ -1026,6 +1028,7 @@ export const SettingsView: React.FC<{
         {settingsTab === 'tax' && (
           <div className="space-y-4">
             <div className="inset-surface rounded-xl px-4 divide-y divide-[#102120]/7">
+              <SwitchRow label="Mode Kasir Simpel" checked={cfg.posSimpleMode !== false} onChange={(v) => setCfg({ ...cfg, posSimpleMode: v })} />
               <SwitchRow label="Pajak Default" checked={cfg.taxEnabled} onChange={(v) => setCfg({ ...cfg, taxEnabled: v })} />
               <SwitchRow label="Biaya Layanan" checked={!!cfg.serviceEnabled} onChange={(v) => setCfg({ ...cfg, serviceEnabled: v })} />
               {cfg.serviceEnabled && cfg.taxEnabled && (

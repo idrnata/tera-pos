@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   ArrowDownToLine,
   Boxes,
   Edit3,
+  FileSpreadsheet,
   ImagePlus,
   LayoutGrid,
   Link2,
@@ -52,6 +54,8 @@ import {
   MAX_ITEM_EMBEDDED_IMAGES_BYTES,
   MAX_VARIANT_IMAGE_DATA_URL_LENGTH,
 } from '../lib/imageUtils';
+import { CatalogCsvModal } from '../components/CatalogCsvModal';
+import { collectLowStockEntries, LowStockPoModal } from '../components/LowStockPoModal';
 import { VariantImageCarousel } from '../components/VariantImageCarousel';
 import { NumericInput } from '../components/NumericInput';
 import { PriceMarkupInput } from '../components/PriceMarkupInput';
@@ -123,6 +127,7 @@ export const CatalogView: React.FC<{
     notes?: string;
     purchasePayment: RestockPaymentInput;
   }) => Promise<void>;
+  onToast?: (msg: string, tone?: 'success' | 'error' | 'info') => void;
 }> = ({
   business,
   items,
@@ -134,6 +139,7 @@ export const CatalogView: React.FC<{
   onDeleteItem,
   onAdjustStock,
   onReceivePurchase,
+  onToast = () => {},
 }) => {
   const [search, setSearch] = useState('');
   const [modeFilter, setModeFilter] = useState<'all' | ItemMode>(() =>
@@ -172,6 +178,12 @@ export const CatalogView: React.FC<{
     bottom?: number;
   } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [csvModalOpen, setCsvModalOpen] = useState(false);
+  const [lowStockModalOpen, setLowStockModalOpen] = useState(false);
+  const lowStockEntries = useMemo(
+    () => collectLowStockEntries(items, suppliers),
+    [items, suppliers]
+  );
 
   useEffect(() => {
     if (!catalogActionMenu) return;
@@ -895,6 +907,29 @@ export const CatalogView: React.FC<{
               <List className="w-4 h-4" strokeWidth={1.75} />
             </button>
           </div>
+          {lowStockEntries.length > 0 && canManageCatalog && (
+            <button
+              type="button"
+              onClick={() => setLowStockModalOpen(true)}
+              aria-label="Stok menipis dan PO supplier"
+              title="Stok Menipis & PO Supplier"
+              className="h-[44px] px-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 text-xs font-semibold inline-flex items-center gap-2 shrink-0 transition-colors whitespace-nowrap"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+              <span className="tabular-nums">{lowStockEntries.length}</span>
+            </button>
+          )}
+          {canManageCatalog && (
+            <button
+              type="button"
+              onClick={() => setCsvModalOpen(true)}
+              aria-label="Impor atau ekspor katalog CSV"
+              title="Impor / Ekspor CSV (Excel)"
+              className="h-[44px] w-11 rounded-xl bg-white border border-[#102120]/12 text-[#102120] hover:bg-[#f4f8f7] flex items-center justify-center shrink-0 transition-colors"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-[#556b68]" strokeWidth={1.75} />
+            </button>
+          )}
           {canManageCatalog && onReceivePurchase && directItems.length > 0 && (
             <button
               type="button"
@@ -3237,6 +3272,24 @@ export const CatalogView: React.FC<{
           </div>
         </form>
       </Modal>
+
+      <CatalogCsvModal
+        open={csvModalOpen}
+        onClose={() => setCsvModalOpen(false)}
+        business={business}
+        items={items}
+        onSaveItem={onSaveItem}
+        onToast={onToast}
+      />
+
+      <LowStockPoModal
+        open={lowStockModalOpen}
+        onClose={() => setLowStockModalOpen(false)}
+        business={business}
+        entries={lowStockEntries}
+        suppliers={suppliers}
+        onToast={onToast}
+      />
     </div>
   );
 };

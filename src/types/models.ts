@@ -51,6 +51,7 @@ export interface Business {
   enableInvoices?: boolean;
   enableShifts?: boolean;
   enablePassThrough?: boolean;
+  posSimpleMode?: boolean;
   orderStatuses?: string[];
   prefixSale?: string;
   prefixOrder?: string;

@@ -1044,6 +1044,7 @@ function MainApp() {
               suppliers={suppliers}
               canViewHpp={canViewHpp}
               canManageCatalog={effectiveRole === 'owner' || effectiveRole === 'admin'}
+              onToast={showToast}
               onSaveSupplier={async (payload) => {
                 if (isTesterMode) {
                   const id = makeId('sup');
