@@ -397,7 +397,7 @@ export const BusinessView: React.FC<{
   };
 
   return (
-    <div {...tabSwipeHandlers} className="space-y-6">
+    <div {...tabSwipeHandlers} className="space-y-6 min-h-[65dvh]">
       <div className="hidden md:block">
         <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Bisnis &amp; Operasional</h1>
         <p className="text-xs text-[#556b68] mt-1">
@@ -418,6 +418,7 @@ export const BusinessView: React.FC<{
           <button
             key={key}
             type="button"
+            data-tab-active={subTab === key ? 'true' : undefined}
             onClick={() => handleChangeSubTab(key)}
             className={`min-h-[36px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors ${
               subTab === key ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68] hover:text-[#102120]'
@@ -980,6 +981,9 @@ export const BusinessView: React.FC<{
           onConvertToTransaction={onConvertToTransaction}
           onApplyPriceToItem={onApplyPriceToItem}
           onPreviewDoc={onPreviewDoc}
+          onBoundarySwipe={(dir) => {
+            if (dir === 'prev') handleChangeSubTab('shifts');
+          }}
         />
       )}
 

@@ -52,6 +52,7 @@ export const SimulationView: React.FC<{
   onApplyPriceToItem: (itemId: string, newPrice: number) => Promise<void>;
   onPreviewDoc: (docData: PrintableDocument) => void;
   embedded?: boolean;
+  onBoundarySwipe?: (direction: 'prev' | 'next') => void;
 }> = ({
   business,
   items,
@@ -64,6 +65,7 @@ export const SimulationView: React.FC<{
   onApplyPriceToItem,
   onPreviewDoc,
   embedded = false,
+  onBoundarySwipe,
 }) => {
   const [subTab, setSubTab] = useState<'quotation' | 'hpp'>(() =>
     readStoredEnum<'quotation' | 'hpp'>(
@@ -80,6 +82,7 @@ export const SimulationView: React.FC<{
     tabs: ['quotation', 'hpp'] as const,
     activeTab: subTab,
     onChangeTab: handleChangeSubTab,
+    onBoundarySwipe,
   });
 
   // Quotation state
@@ -235,6 +238,7 @@ export const SimulationView: React.FC<{
         <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1">
           <button
             type="button"
+            data-tab-active={subTab === 'quotation' ? 'true' : undefined}
             onClick={() => handleChangeSubTab('quotation')}
             className={`min-h-[36px] px-3 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
               subTab === 'quotation' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
@@ -245,6 +249,7 @@ export const SimulationView: React.FC<{
           </button>
           <button
             type="button"
+            data-tab-active={subTab === 'hpp' ? 'true' : undefined}
             onClick={() => handleChangeSubTab('hpp')}
             className={`min-h-[36px] px-3 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap ${
               subTab === 'hpp' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'

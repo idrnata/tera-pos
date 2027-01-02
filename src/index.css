@@ -232,6 +232,22 @@ textarea::placeholder {
   scrollbar-width: none;
 }
 
+/* Allow horizontal swipe tab switching even when starting on cards/buttons */
+[data-tab-swipe-root] {
+  touch-action: pan-y;
+}
+[data-tab-swipe-root] button,
+[data-tab-swipe-root] a,
+[data-tab-swipe-root] [role="button"] {
+  touch-action: pan-y;
+}
+[data-tab-swipe-root] .overflow-x-auto,
+[data-tab-swipe-root] .overflow-x-auto button,
+[data-tab-swipe-root] .overflow-x-auto a,
+[data-tab-swipe-root] [data-no-tab-swipe] {
+  touch-action: pan-x pan-y;
+}
+
 /* Compact landscape mobile header/nav adaptation */
 @media (max-height: 500px) and (orientation: landscape) {
   .compact-landscape-hide {

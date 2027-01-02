@@ -681,7 +681,7 @@ export const SettingsView: React.FC<{
   }
 
   return (
-    <div {...tabSwipeHandlers} className="space-y-4">
+    <div {...tabSwipeHandlers} className="space-y-4 min-h-[65dvh]">
       <div className="flex flex-wrap items-center justify-end md:justify-between gap-3">
         <div className="hidden md:block">
           <h1 className="text-2xl font-bold tracking-tight text-[#102120]">Pengaturan</h1>
@@ -712,6 +712,7 @@ export const SettingsView: React.FC<{
             <button
               key={key}
               type="button"
+              data-tab-active={settingsTab === key ? 'true' : undefined}
               onClick={() => handleChangeSettingsTab(key)}
               className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
                 settingsTab === key

@@ -96,7 +96,7 @@ export const AdminView: React.FC<{
   );
 
   return (
-    <div {...tabSwipeHandlers} className="space-y-6">
+    <div {...tabSwipeHandlers} className="space-y-6 min-h-[65dvh]">
       <div className="flex flex-wrap items-end justify-end md:justify-between gap-4">
         <div className="hidden md:block">
           <div className="flex items-center gap-2 text-[#0F766E]">
@@ -156,6 +156,7 @@ export const AdminView: React.FC<{
         <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1">
           <button
             type="button"
+            data-tab-active={activeTab === 'businesses' ? 'true' : undefined}
             onClick={() => handleChangeActiveTab('businesses')}
             className={`min-h-[36px] px-4 rounded-lg text-xs font-semibold transition-colors ${
               activeTab === 'businesses' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
@@ -165,6 +166,7 @@ export const AdminView: React.FC<{
           </button>
           <button
             type="button"
+            data-tab-active={activeTab === 'users' ? 'true' : undefined}
             onClick={() => handleChangeActiveTab('users')}
             className={`min-h-[36px] px-4 rounded-lg text-xs font-semibold transition-colors ${
               activeTab === 'users' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'

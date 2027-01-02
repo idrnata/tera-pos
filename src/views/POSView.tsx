@@ -1191,13 +1191,14 @@ export const POSView: React.FC<{
   );
 
   return (
-    <div {...tabSwipeHandlers} className="space-y-4">
+    <div {...tabSwipeHandlers} className="space-y-4 min-h-[65dvh]">
       {/* Top toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex items-center p-1 rounded-xl bg-[#102120]/6 gap-1 overflow-x-auto no-scrollbar max-w-full">
           {activeRole !== 'staff' && (
             <button
               type="button"
+              data-tab-active={subTab === 'register' ? 'true' : undefined}
               onClick={() => handleChangeSubTab('register')}
               className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                 subTab === 'register' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
@@ -1209,6 +1210,7 @@ export const POSView: React.FC<{
           {activeRole !== 'staff' && (
             <button
               type="button"
+              data-tab-active={subTab === 'online_orders' ? 'true' : undefined}
               onClick={() => handleChangeSubTab('online_orders')}
               className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap inline-flex items-center gap-2 ${
                 subTab === 'online_orders' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
@@ -1224,6 +1226,7 @@ export const POSView: React.FC<{
           )}
           <button
             type="button"
+            data-tab-active={subTab === 'history' ? 'true' : undefined}
             onClick={() => handleChangeSubTab('history')}
             className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
               subTab === 'history' ? 'bg-white text-[#102120] shadow-xs' : 'text-[#556b68]'
